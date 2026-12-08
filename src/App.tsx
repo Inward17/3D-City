@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Dashboard } from './features/dashboard/Dashboard';
+import { Landing } from './features/landing/Landing';
 import { ProjectCreation } from './components/ProjectCreation';
 import { EditProject } from './components/EditProject';
 import { CityViewer } from './components/CityViewer';
@@ -21,7 +22,8 @@ function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<Dashboard />} />
+        <Route path="/" element={<Landing />} />
+        <Route path="/projects" element={<Dashboard />} />
         <Route path="/create" element={<ProjectCreation />} />
         <Route path="/edit/:id" element={<EditProject />} />
         <Route path="/project/:id" element={<CityViewer />} />

@@ -4,6 +4,11 @@ export default {
   darkMode: 'class',
   theme: {
     extend: {
+      fontFamily: {
+        display: ['Archivo', 'Arial Narrow', 'Helvetica Neue', 'Arial', 'sans-serif'],
+        plex: ['"IBM Plex Sans"', 'Segoe UI', 'system-ui', 'sans-serif'],
+        plexmono: ['"IBM Plex Mono"', 'ui-monospace', 'Consolas', 'monospace']
+      },
       colors: {
         gray: {
           50: '#f9fafb',

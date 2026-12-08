@@ -246,6 +246,14 @@ function InstancedVegetationType({
 
 export function InstancedVegetation({ locations, roads }: InstancedVegetationProps) {
   // Create spatial grid for collision detection
+  /*
+    Rebuilt when the ground changes, not only when the layout does. Trees stand
+    on `elevationAt`, which reports the finished ground — regrading digs its
+    cutting after the network is rebuilt, so a memo keyed on the layout alone
+    leaves them buried in, or hovering over, ground that no longer exists.
+  */
+  const groundEpoch = useCityStore(s => s.groundEpoch);
+
   const spatialGrid = useMemo(() => {
     const grid = new SpatialGrid(10);
 
@@ -326,7 +334,11 @@ export function InstancedVegetation({ locations, roads }: InstancedVegetationPro
     });
 
     return data;
-  }, [locations, spatialGrid]);
+  /* eslint-disable-next-line react-hooks/exhaustive-deps --
+     groundEpoch is not read here: it is the version of the module-level
+     terrain that `elevationAt` samples, which the linter cannot see. Without
+     it this memo never notices the ground being excavated underneath it. */
+  }, [locations, spatialGrid, groundEpoch]);
 
   return (
     <group name="instanced-vegetation">

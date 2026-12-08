@@ -3,6 +3,7 @@ import { Location } from '../types/city';
 import { RoadNetwork, NetworkRoad } from './roadNetwork';
 import { buildingCapacity, occupancyFactor } from './cityMetrics';
 import { FREE_FLOW_SPEED } from './scale';
+import { corridorSection } from './corridor';
 
 /**
  * Trips.
@@ -265,8 +266,30 @@ export function buildTrips(
  * A trip as something to drive: one continuous curve from origin to
  * destination, with the length and speed needed to travel it at a real rate.
  */
+/**
+ * One road within a journey, and where along the journey it falls.
+ *
+ * Recorded because two vehicles on the same street are usually not on the same
+ * *journey*: a couple of hundred origin-destination routes share a couple of
+ * dozen roads. Without knowing which road a vehicle is on, car following can
+ * only relate vehicles that happen to share an entire route — which is almost
+ * none of them, so traffic drove straight through itself.
+ */
+export interface DrivableLeg {
+  roadId: string;
+  /** Travelling against the road's stored direction. */
+  reversed: boolean;
+  /** Distance along the journey at which this leg starts and ends. */
+  start: number;
+  end: number;
+  /** Half the carriageway, for placing a vehicle in its own lane. */
+  halfWidth: number;
+}
+
 export interface DrivablePath {
   curve: THREE.CatmullRomCurve3;
+  /** The roads this journey runs over, in order. */
+  legs: DrivableLeg[];
   /** Metres, so progress can advance at a speed rather than a fraction. */
   length: number;
   /** Length-weighted free-flow speed over the roads used, m/s. */
@@ -341,6 +364,7 @@ export function toDrivablePath(
   const buildingById = new Map(locations.map(l => [l.id, l]));
 
   const points: THREE.Vector3[] = [];
+  const legs: DrivableLeg[] = [];
   let speedDistance = 0;
 
   trip.route.legs.forEach((leg, index) => {
@@ -356,7 +380,18 @@ export function toDrivablePath(
       if (junction) points.push(...arcAround(junction, previous, legPoints[0]));
     }
 
+    // Measured after the joining arc, so a leg's span covers its own road.
+    const start = pathLength(points);
     points.push(...legPoints);
+
+    legs.push({
+      roadId: leg.roadId,
+      reversed: leg.reversed,
+      start,
+      end: pathLength(points),
+      halfWidth: corridorSection(entry.road.type).kerb
+    });
+
     speedDistance += pathLength(entry.path) * FREE_FLOW_SPEED[entry.road.type];
   });
 
@@ -367,12 +402,27 @@ export function toDrivablePath(
 
   return {
     curve: new THREE.CatmullRomCurve3(points),
+    legs,
     length,
     speed: speedDistance / trip.route.length,
     flow: trip.flow,
     fromId: trip.fromId,
     toId: trip.toId
   };
+}
+
+/**
+ * Which road a vehicle is on, given how far it has travelled.
+ *
+ * Returns null in the gaps — the arcs that carry a journey round a building
+ * from one road to the next, where the vehicle is between roads and belongs to
+ * neither.
+ */
+export function legAt(path: DrivablePath, distance: number): DrivableLeg | null {
+  for (const leg of path.legs) {
+    if (distance >= leg.start && distance <= leg.end) return leg;
+  }
+  return null;
 }
 
 /** Turn routed trips into driving lines, dropping any that cannot be built. */

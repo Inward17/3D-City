@@ -140,3 +140,69 @@
     border-color: rgb(30 41 59);
   }
 }
+
+/*
+  Landing page. A drafting sheet: warm grey-green paper, ink, contour lines,
+  and the app's sky blue as the one accent. Scoped to .landing so none of it
+  reaches the viewer's glass panels.
+*/
+@layer components {
+  .landing {
+    --paper: #f2f3ee;
+    --paper-2: #e9ebe4;
+    --ink: #17201c;
+    --muted: #55615b;
+    --rule: #d3d8cf;
+    --accent: #0369a1;
+    --plan-paper: #f7f8f3;
+    --plan-grid: #e7eae2;
+    --plan-contour: #c3cbbd;
+    --plan-contour-index: #95a28f;
+    --plan-label: #6c7a69;
+    --plan-road: #39433f;
+    --plan-road-edge: #17201c;
+    --plan-building: #c9cfc4;
+    --plan-car: #f7f8f3;
+    --plan-slow: #d97706;
+    --plan-ink: #17201c;
+  }
+
+  .dark .landing {
+    --paper: #101614;
+    --paper-2: #151c19;
+    --ink: #e4eae6;
+    --muted: #97a59e;
+    --rule: #27312d;
+    --accent: #38bdf8;
+    --plan-paper: #0c1110;
+    --plan-grid: #18201d;
+    --plan-contour: #24312c;
+    --plan-contour-index: #3b4c45;
+    --plan-label: #6f8279;
+    --plan-road: #4d5a55;
+    --plan-road-edge: #6c7a74;
+    --plan-building: #2b3632;
+    --plan-car: #e4eae6;
+    --plan-slow: #f59e0b;
+    --plan-ink: #e4eae6;
+  }
+
+  .landing-btn {
+    @apply inline-flex items-center gap-2 rounded-[3px] px-4 py-2.5 text-sm font-semibold transition-colors
+           focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2;
+    background: var(--ink);
+    color: var(--paper);
+    --tw-ring-color: var(--accent);
+    --tw-ring-offset-color: var(--paper);
+  }
+  .landing-btn:hover { background: var(--accent); }
+
+  .landing-btn-quiet {
+    @apply inline-flex items-center gap-2 rounded-[3px] border px-4 py-2.5 text-sm font-semibold transition-colors
+           focus:outline-none focus-visible:ring-2;
+    border-color: var(--ink);
+    color: var(--ink);
+    --tw-ring-color: var(--accent);
+  }
+  .landing-btn-quiet:hover { background: var(--paper-2); }
+}

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Location, Road } from '../types/city';
 import { useCityStore } from '../store/cityStore';
 import { buildRoadNetwork, RoadNetwork } from '../utils/roadNetwork';
@@ -29,24 +29,52 @@ let cache: {
   locations: Location[];
   roads: Road[];
   styles: Record<string, string>;
+  graded: string[];
+  /** Which version of the ground this was routed over. */
+  epoch: number;
   result: RoadNetwork;
 } | null = null;
 
 export function useRoadNetwork(locations: Location[], roads: Road[]): RoadNetwork {
   const crossingStyles = useCityStore(s => s.crossingStyles);
+  // Regrading rewrites a road's vertical profile, so a network built before it
+  // was applied is as stale as one built over the wrong terrain.
+  const gradedRoads = useCityStore(s => s.gradedRoads);
+  /*
+    The *natural* epoch, not the finished one. Roads are routed over untouched
+    ground and their earthworks are derived from the result, so keying on the
+    finished ground would have the roads and their own excavations invalidating
+    each other without ever settling.
+  */
+  const epoch = useCityStore(s => s.terrainEpoch);
+  const applyEarthworks = useCityStore(s => s.applyEarthworks);
 
-  return useMemo(() => {
+  const network = useMemo(() => {
     if (
       cache &&
       cache.locations === locations &&
       cache.roads === roads &&
-      cache.styles === crossingStyles
+      cache.styles === crossingStyles &&
+      cache.graded === gradedRoads &&
+      cache.epoch === epoch
     ) {
       return cache.result;
     }
 
-    const result = buildRoadNetwork(locations, roads, crossingStyles);
-    cache = { locations, roads, styles: crossingStyles, result };
+    const result = buildRoadNetwork(locations, roads, crossingStyles, gradedRoads);
+    cache = { locations, roads, styles: crossingStyles, graded: gradedRoads, epoch, result };
     return result;
-  }, [locations, roads, crossingStyles]);
+  }, [locations, roads, crossingStyles, gradedRoads, epoch]);
+
+  /*
+    Dig the cuttings the graded roads need.
+
+    In an effect rather than in the memo above: installing earthworks changes
+    the ground, and changing the ground during a render that is computing the
+    roads is how the two end up fighting. Idempotent, so the repeat calls from
+    every consumer of this hook cost one comparison each.
+  */
+  useEffect(() => applyEarthworks(network.earthworks), [network, applyEarthworks]);
+
+  return network;
 }

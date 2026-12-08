@@ -1,8 +1,9 @@
+import { GROUND_LAYER, groundLayer } from '../../utils/groundLayers';
 import { useEffect, useMemo, useState } from 'react';
 import { ThreeEvent } from '@react-three/fiber';
 import { useCityStore } from '../../store/cityStore';
 import { groundLevelFor } from '../../utils/terrain';
-import { createTerrainDisc } from '../../utils/roadGeometry';
+import { createTerrainDisc, parkOuterRadius, PARK_PATH_WIDTH } from '../../utils/roadGeometry';
 import { Location } from '../../types/city';
 import { InstancedWindows } from '../optimized/InstancedWindows';
 import { InstancedTrees } from '../optimized/InstancedTrees';
@@ -163,7 +164,7 @@ function Building({ location }: { location: Location }) {
   );
 }
 
-function Park({ location }: { location: Location }) {
+function Park({ location, outer }: { location: Location; outer: number }) {
   const { selectedLocation, setSelectedLocation, isPlacingBuilding } = useCityStore();
   const isSelected = selectedLocation?.id === location.id;
 
@@ -175,17 +176,23 @@ function Park({ location }: { location: Location }) {
     the real surface by over a metre at the rim.
   */
   const { lawn, path } = useMemo(() => ({
-    lawn: createTerrainDisc(location.position[0], location.position[2], 0, 30, level),
-    path: createTerrainDisc(location.position[0], location.position[2], 30, 32.5, level)
-  }), [location.position, level]);
+    lawn: createTerrainDisc(location.position[0], location.position[2], 0, outer - PARK_PATH_WIDTH, level),
+    path: createTerrainDisc(location.position[0], location.position[2], outer - PARK_PATH_WIDTH, outer, level)
+  }), [location.position, level, outer]);
 
   useEffect(() => () => { lawn.dispose(); path.dispose(); }, [lawn, path]);
 
   return (
     <group position={[location.position[0], level, location.position[2]]}>
+      {/*
+        Below the carriageway, not above it. Roads run onto every lawn to reach
+        their building, and at +12 cm the lawn lay 4 cm above the tarmac's +8,
+        so the last thirty metres of every road vanished under grass up close
+        and flickered with it from further out. The layer order decides ties.
+      */}
       <mesh
         geometry={lawn}
-        position={[0, 0.12, 0]}
+        position={[0, 0.02, 0]}
         receiveShadow
         onClick={(e) => {
           if (isPlacingBuilding) return;
@@ -198,11 +205,12 @@ function Park({ location }: { location: Location }) {
           roughness={0.95}
           emissive="#22c55e"
           emissiveIntensity={isSelected ? 0.3 : 0}
+          {...groundLayer(GROUND_LAYER.lawn)}
         />
       </mesh>
       {/* Path ring around the lawn */}
-      <mesh geometry={path} position={[0, 0.16, 0]}>
-        <meshStandardMaterial color="#8b7a5e" roughness={1} side={THREE.DoubleSide} />
+      <mesh geometry={path} position={[0, 0.035, 0]}>
+        <meshStandardMaterial color="#8b7a5e" roughness={1} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.lawnPath)} />
       </mesh>
     </group>
   );
@@ -229,7 +237,7 @@ export function BuildingsLayer({ locations }: BuildingsLayerProps) {
       <InstancedWindows locations={buildings} />
 
       {parks.map(location => (
-        <Park key={location.id} location={location} />
+        <Park key={location.id} location={location} outer={parkOuterRadius(location, parks)} />
       ))}
 
       <InstancedTrees locations={parks} />

@@ -70,8 +70,8 @@ export function SectorSelector({
               onClick={() => toggleSector(sector.id)}
               className={`inline-flex items-center px-3 py-1 rounded-full text-sm transition-colors ${
                 isSelected
-                  ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300'
-                  : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
+                  ? 'bg-sky-100 dark:bg-sky-900/30 text-sky-800 dark:text-sky-300'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
               }`}
             >
               <Icon className="h-4 w-4 mr-1" />
@@ -98,19 +98,19 @@ export function SectorSelector({
             onClick={() => toggleSector(sector.id)}
             className={`flex items-center p-3 border-2 rounded-lg transition-colors ${
               isSelected
-                ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/30'
-                : 'border-gray-200 dark:border-gray-600 hover:border-gray-300 dark:hover:border-gray-500 bg-white dark:bg-gray-700'
+                ? 'border-sky-500 bg-sky-50 dark:bg-sky-900/30'
+                : 'border-slate-200 dark:border-slate-600 hover:border-slate-300 dark:hover:border-slate-500 bg-white dark:bg-slate-700'
             }`}
           >
-            <Icon className="h-5 w-5 mr-2 text-gray-700 dark:text-gray-300" />
+            <Icon className="h-5 w-5 mr-2 text-slate-700 dark:text-slate-300" />
             <div className="flex-1 text-left">
-              <div className="font-medium text-gray-900 dark:text-white">{sector.label}</div>
+              <div className="font-medium text-slate-900 dark:text-white">{sector.label}</div>
               {showDescription && sector.description && (
-                <div className="text-sm text-gray-500 dark:text-gray-400">{sector.description}</div>
+                <div className="text-sm text-slate-500 dark:text-slate-400">{sector.description}</div>
               )}
             </div>
             {isSelected && (
-              <Check className="h-5 w-5 text-blue-500" />
+              <Check className="h-5 w-5 text-sky-500" />
             )}
           </button>
         );

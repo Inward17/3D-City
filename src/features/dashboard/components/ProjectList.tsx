@@ -40,19 +40,19 @@ export function ProjectList({
 }: ProjectListProps) {
     if (projects.length === 0) {
         return (
-            <div className="backdrop-blur-md bg-white/80 dark:bg-gray-800/80 rounded-xl border border-gray-200/50 dark:border-gray-700/50 p-16 text-center shadow-lg animate-fade-in">
+            <div className="backdrop-blur-md bg-white/80 dark:bg-slate-800/80 rounded-xl border border-slate-200/50 dark:border-slate-700/50 p-16 text-center shadow-lg animate-fade-in">
                 <div className="relative w-32 h-32 mx-auto mb-6">
-                    <div className="absolute inset-0 bg-gradient-to-br from-blue-100 to-indigo-100 dark:from-blue-900/30 dark:to-indigo-900/30 rounded-full"></div>
-                    <div className="absolute inset-4 bg-gradient-to-br from-blue-200 to-indigo-200 dark:from-blue-800/50 dark:to-indigo-800/50 rounded-full"></div>
-                    <div className="absolute inset-8 bg-gradient-to-br from-blue-300 to-indigo-300 dark:from-blue-700/70 dark:to-indigo-700/70 rounded-full flex items-center justify-center">
-                        <Map className="h-12 w-12 text-blue-600 dark:text-blue-400" />
+                    <div className="absolute inset-0 bg-gradient-to-br from-sky-100 to-indigo-100 dark:from-sky-900/30 dark:to-indigo-900/30 rounded-full"></div>
+                    <div className="absolute inset-4 bg-gradient-to-br from-sky-200 to-indigo-200 dark:from-sky-800/50 dark:to-indigo-800/50 rounded-full"></div>
+                    <div className="absolute inset-8 bg-gradient-to-br from-sky-300 to-indigo-300 dark:from-sky-700/70 dark:to-indigo-700/70 rounded-full flex items-center justify-center">
+                        <Map className="h-12 w-12 text-sky-600 dark:text-sky-400" />
                     </div>
                 </div>
 
-                <h3 className="text-2xl font-semibold text-gray-900 dark:text-white mb-3">
+                <h3 className="text-2xl font-semibold text-slate-900 dark:text-white mb-3">
                     {searchTerm || filterType !== 'all' ? 'No projects found' : 'You haven\'t created any projects yet'}
                 </h3>
-                <p className="text-lg text-gray-500 dark:text-gray-400 mb-8 max-w-md mx-auto leading-relaxed">
+                <p className="text-lg text-slate-500 dark:text-slate-400 mb-8 max-w-md mx-auto leading-relaxed">
                     {searchTerm || filterType !== 'all'
                         ? 'Try adjusting your search criteria or filters to find what you\'re looking for'
                         : 'Start your urban planning journey by creating your first project. Design cities, manage corporate campuses, and bring your vision to life.'
@@ -61,9 +61,9 @@ export function ProjectList({
                 {!searchTerm && filterType === 'all' && (
                     <Link
                         to="/create"
-                        className="inline-flex items-center px-8 py-4 bg-gradient-to-r from-blue-600 to-blue-700 dark:from-blue-700 dark:to-blue-800 text-white font-medium rounded-xl hover:from-blue-700 hover:to-blue-800 dark:hover:from-blue-600 dark:hover:to-blue-700 transition-all duration-200 shadow-lg hover:shadow-xl hover:scale-105 backdrop-blur-sm"
+                        className="btn-primary !px-6 !py-3 !text-base"
                     >
-                        <Plus className="h-5 w-5 mr-2" />
+                        <Plus className="h-5 w-5" />
                         Create Your First Project
                     </Link>
                 )}

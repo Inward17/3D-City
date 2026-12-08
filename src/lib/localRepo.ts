@@ -55,6 +55,8 @@ interface DemoDatabase {
   seededSectors: Record<string, string[]>;
   /** How each road crossing is resolved, per project, keyed by crossingKey(). */
   crossingStyles: Record<string, Record<string, CrossingStyle>>;
+  /** Roads regraded to a buildable gradient, per project, as road ids. */
+  gradedRoads: Record<string, string[]>;
 }
 
 const emptyDb = (): DemoDatabase => ({
@@ -62,7 +64,8 @@ const emptyDb = (): DemoDatabase => ({
   locations: {},
   roads: {},
   seededSectors: {},
-  crossingStyles: {}
+  crossingStyles: {},
+  gradedRoads: {}
 });
 
 function read(): DemoDatabase {
@@ -75,7 +78,10 @@ function read(): DemoDatabase {
       locations: parsed.locations ?? {},
       roads: parsed.roads ?? {},
       seededSectors: parsed.seededSectors ?? {},
-      crossingStyles: parsed.crossingStyles ?? {}
+      crossingStyles: parsed.crossingStyles ?? {},
+      // Absent in projects saved before regrading existed, which simply means
+      // nothing has been graded yet.
+      gradedRoads: parsed.gradedRoads ?? {}
     };
   } catch {
     // Corrupted or unavailable storage shouldn't hard-fail the app.
@@ -89,6 +95,72 @@ function write(db: DemoDatabase) {
   } catch {
     // Quota or private-mode failures are non-fatal; state stays in memory.
   }
+}
+
+const LOCATION_TYPES = new Set<string>([
+  'Park', 'Museum', 'Restaurant', 'Building', 'Shop', 'School', 'Hospital', 'Library', 'Cafe', 'Hotel'
+]);
+const ROAD_TYPES = new Set<string>(['main', 'secondary', 'residential']);
+
+/**
+ * Why a stored project can no longer be opened, or null if it can.
+ *
+ * Projects saved by older builds can carry data the current one cannot draw:
+ * roads to buildings that no longer exist, positions that are not three
+ * numbers, types the renderer has no geometry for. Such a project crashes or
+ * renders garbage, so it is removed rather than offered.
+ */
+export function incompatibility(project: StoredProject, db: Pick<DemoDatabase, 'locations' | 'roads'>): string | null {
+  if (typeof project?.id !== 'string' || !project.id) return 'no id';
+  if (typeof project.name !== 'string') return 'no name';
+  if (typeof project.created_at !== 'string') return 'no creation date';
+  if (project.model_type !== 'planning' && project.model_type !== 'corporate') {
+    return `unknown project type ${String(project.model_type)}`;
+  }
+
+  const locations = db.locations[project.id] ?? [];
+  const roads = db.roads[project.id] ?? [];
+  if (!Array.isArray(locations) || !Array.isArray(roads)) return 'malformed city data';
+
+  const ids = new Set<string>();
+  for (const l of locations) {
+    if (typeof l?.id !== 'string') return 'a building without an id';
+    if (!LOCATION_TYPES.has(l.type)) return `building ${l.id} has unknown type ${String(l.type)}`;
+    if (!Array.isArray(l.position) || l.position.length !== 3 ||
+      l.position.some(v => typeof v !== 'number' || !Number.isFinite(v))) {
+      return `building ${l.id} has an invalid position`;
+    }
+    ids.add(l.id);
+  }
+  for (const r of roads) {
+    if (typeof r?.id !== 'string') return 'a road without an id';
+    if (!ROAD_TYPES.has(r.type)) return `road ${r.id} has unknown type ${String(r.type)}`;
+    if (!ids.has(r.from) || !ids.has(r.to)) return `road ${r.id} leads to a missing building`;
+  }
+  return null;
+}
+
+/** Remove every project the current build cannot open. Returns what went. */
+function purgeIncompatible(db: DemoDatabase): Array<{ name: string; reason: string }> {
+  const removed: Array<{ id: string; name: string; reason: string }> = [];
+  for (const project of db.projects) {
+    const reason = incompatibility(project, db);
+    if (reason) removed.push({ id: project?.id, name: String(project?.name ?? '(unnamed)'), reason });
+  }
+  if (removed.length === 0) return [];
+
+  const gone = new Set(removed.map(r => r.id));
+  db.projects = db.projects.filter(p => !gone.has(p?.id));
+  for (const { id } of removed) {
+    if (typeof id !== 'string') continue;
+    delete db.locations[id];
+    delete db.roads[id];
+    delete db.seededSectors[id];
+    delete db.crossingStyles[id];
+    delete db.gradedRoads[id];
+  }
+  write(db);
+  return removed.map(({ name, reason }) => ({ name, reason }));
 }
 
 const newId = () =>
@@ -132,6 +204,8 @@ function seedFromTemplate(project: StoredProject) {
 export const localRepo = {
   async listProjects(): Promise<StoredProject[]> {
     const db = read();
+    const removed = purgeIncompatible(db);
+    if (removed.length > 0) console.warn('Removed projects this version cannot open:', removed);
     return [...db.projects].sort((a, b) => b.created_at.localeCompare(a.created_at));
   },
 
@@ -169,6 +243,7 @@ export const localRepo = {
     delete db.roads[id];
     delete db.seededSectors[id];
     delete db.crossingStyles[id];
+    delete db.gradedRoads[id];
     write(db);
   },
 
@@ -291,6 +366,16 @@ export const localRepo = {
   ): Promise<void> {
     const db = read();
     db.crossingStyles[projectId] = styles;
+    write(db);
+  },
+
+  async getGradedRoads(projectId: string): Promise<string[]> {
+    return read().gradedRoads[projectId] ?? [];
+  },
+
+  async setGradedRoads(projectId: string, roadIds: string[]): Promise<void> {
+    const db = read();
+    db.gradedRoads[projectId] = roadIds;
     write(db);
   },
 

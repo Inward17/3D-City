@@ -105,7 +105,7 @@ export function useProjectForm(mode: 'create' | 'edit', initialData?: ProjectFor
                     updated_at: new Date().toISOString()
                 });
                 setHasUnsavedChanges(false);
-                navigate('/');
+                navigate('/projects');
             }
         } catch (err) {
             console.error('Project operation error:', err);
@@ -122,7 +122,7 @@ export function useProjectForm(mode: 'create' | 'edit', initialData?: ProjectFor
         if (hasUnsavedChanges) {
             setShowExitPrompt(true);
         } else {
-            navigate('/');
+            navigate('/projects');
         }
     };
 

@@ -1,29 +1,9 @@
 import React, { useMemo, useRef, useEffect, useCallback } from 'react';
-import { Compass, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import { Compass, ZoomIn, ZoomOut, RotateCcw, ChevronDown } from 'lucide-react';
 import { Location, Road } from '../types/city';
 import { useCityStore } from '../store/cityStore';
+import { useIsDarkClass } from '../hooks/useIsDarkClass';
 
-/**
- * Tracks the `dark` class on <html>. useDarkMode() keeps its state locally per
- * call site, so calling it here would spin up a second, independent copy that
- * fights the toggle over localStorage — observing the class is the honest read.
- */
-function useIsDarkClass(): boolean {
-  const [isDark, setIsDark] = React.useState(
-    () => document.documentElement.classList.contains('dark')
-  );
-
-  useEffect(() => {
-    const el = document.documentElement;
-    const observer = new MutationObserver(() =>
-      setIsDark(el.classList.contains('dark'))
-    );
-    observer.observe(el, { attributes: true, attributeFilter: ['class'] });
-    return () => observer.disconnect();
-  }, []);
-
-  return isDark;
-}
 
 interface MiniMapProps {
   locations: Location[];
@@ -37,6 +17,20 @@ const CANVAS_H = 156;
 export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [zoom, setZoom] = React.useState(1);
+
+  /*
+    Folds to its header. The map sits under the view controls in the same
+    column, and on a screen shorter than about a thousand pixels the two do not
+    both fit — the controls' last rows end up behind a scroll. Folding the map
+    hands that height back. Remembered per viewer; storage may be unavailable,
+    in which case it simply starts open.
+  */
+  const [collapsed, setCollapsed] = React.useState(() => {
+    try { return localStorage.getItem('minimap-collapsed') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('minimap-collapsed', collapsed ? '1' : '0'); } catch { /* not persisted */ }
+  }, [collapsed]);
   const isDarkMode = useIsDarkClass();
   const { flyToCameraLocation, selectedLocation } = useCityStore();
 
@@ -169,18 +163,26 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
   };
 
   return (
-    <div className="panel absolute bottom-4 right-4 z-10 p-3">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="panel-heading flex items-center gap-1.5">
+    <div className="panel shrink-0 p-3">
+      <div className={`flex items-center justify-between ${collapsed ? '' : 'mb-2'}`}>
+        <button
+          type="button"
+          onClick={() => setCollapsed(c => !c)}
+          aria-expanded={!collapsed}
+          className="panel-heading -m-1 flex items-center gap-1.5 rounded p-1 transition-colors
+                     hover:text-slate-700 dark:hover:text-slate-200"
+        >
           <Compass className="h-3.5 w-3.5" />
           Mini map
-        </span>
-        <div className="flex items-center gap-0.5">
+          <ChevronDown className={`h-3 w-3 transition-transform ${collapsed ? '-rotate-90' : ''}`} />
+        </button>
+        <div className={`items-center gap-0.5 ${collapsed ? 'hidden' : 'flex'}`}>
           <button
             type="button"
             onClick={() => setZoom(z => Math.min(3, z * 1.25))}
             className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-900/5 hover:text-slate-700 dark:hover:bg-white/5 dark:hover:text-slate-200"
             title="Zoom in"
+            aria-label="Zoom in"
           >
             <ZoomIn className="h-3 w-3" />
           </button>
@@ -189,6 +191,7 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
             onClick={() => setZoom(z => Math.max(0.5, z / 1.25))}
             className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-900/5 hover:text-slate-700 dark:hover:bg-white/5 dark:hover:text-slate-200"
             title="Zoom out"
+            aria-label="Zoom out"
           >
             <ZoomOut className="h-3 w-3" />
           </button>
@@ -197,12 +200,15 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
             onClick={() => setZoom(1)}
             className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-900/5 hover:text-slate-700 dark:hover:bg-white/5 dark:hover:text-slate-200"
             title="Reset zoom"
+            aria-label="Reset zoom"
           >
             <RotateCcw className="h-3 w-3" />
           </button>
         </div>
       </div>
 
+      {/* Hidden rather than unmounted, so the drawing survives a fold. */}
+      <div className={collapsed ? 'hidden' : ''}>
       <div className="relative">
         <canvas
           ref={canvasRef}
@@ -226,6 +232,7 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
         <span className="flex items-center gap-1">
           <span className="h-2 w-2 rounded-full bg-rose-500" /> Camera
         </span>
+      </div>
       </div>
     </div>
   );

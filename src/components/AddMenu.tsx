@@ -25,7 +25,7 @@ const roadTypes = [
   { id: 'residential', label: 'Local' }
 ] as const;
 
-export function AddMenu() {
+export function AddMenu({ children }: { children?: React.ReactNode }) {
   const {
     isPlacingBuilding,
     setIsPlacingBuilding,
@@ -72,7 +72,7 @@ export function AddMenu() {
   const isPlacingAnything = isPlacingBuilding || isPlacingRoute;
 
   return (
-    <div className="absolute top-4 left-4 z-10 flex w-[290px] flex-col items-start gap-2">
+    <div className="flex w-[290px] max-w-full flex-col items-start gap-2">
       <div className="relative w-full">
         {isPlacingAnything ? (
           <button
@@ -103,7 +103,7 @@ export function AddMenu() {
         )}
 
         {isDropdownOpen && !isPlacingAnything && (
-          <div className="panel absolute left-0 top-full mt-2 w-full overflow-hidden p-1">
+          <div className="panel absolute left-0 top-full z-30 mt-2 w-full overflow-hidden p-1">
             <button
               onClick={handleAddBuildingClick}
               className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left
@@ -229,6 +229,8 @@ export function AddMenu() {
           )}
         </div>
       )}
+
+      {children}
     </div>
   );
 }

@@ -1,30 +1,6 @@
 import * as THREE from 'three';
 import { elevationAt } from './terrain';
-import { ROAD_SURFACE_Y } from './scale';
-
-/**
- * Height of the road surface at a point offset sideways from the centre-line.
- *
- * At grade this is simply the ground under that point, so a kerb, a pavement or
- * a lamp post sits on the hillside rather than on a horizontal plane through
- * the road's middle. On a bridge it stays level with the deck, because a deck
- * is a structure and there is no ground beneath it to follow — the transition
- * fades in over the first metre and a half of the ramp.
- *
- * Shared by the carriageway geometry and by anything placed beside it, so the
- * two cannot drift apart.
- */
-export function surfaceHeightBeside(
-  centre: THREE.Vector3,
-  x: number,
-  z: number
-): number {
-  const groundUnderCentre = elevationAt(centre.x, centre.z);
-  const lift = centre.y - groundUnderCentre;
-  const follow = Math.max(0, Math.min(1, 1 - (lift - ROAD_SURFACE_Y) / 1.5));
-
-  return centre.y + follow * (elevationAt(x, z) - groundUnderCentre);
-}
+import { levelAt, nearestCentre } from './corridor';
 
 /** A point along a road, with the direction of travel there. */
 export interface PathSample {
@@ -100,9 +76,18 @@ export function sampleAlongPath(
 export function createRoadRibbon(
   points: THREE.Vector3[],
   width: number,
-  y: number | null
+  y: number | null,
+  /** Stretches to leave out, as planar distances along the path. */
+  gaps: Array<[number, number]> = [],
+  /**
+   * Stretches where the road runs over others: there it clears each road
+   * named by RAISE_BY times its tier, so a stack of three still lies at
+   * three heights.
+   */
+  raised: Array<{ from: number; to: number; over: THREE.Vector3[]; tier: number }> = []
 ): THREE.BufferGeometry | null {
   if (points.length < 2) return null;
+  points = refine(points);
 
   const half = width / 2;
   const positions: number[] = [];
@@ -126,6 +111,8 @@ export function createRoadRibbon(
   }
 
   let travelled = 0;
+  // Planar, matching how the gaps are measured.
+  let along = 0;
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
     const o = offsets[i];
@@ -140,28 +127,54 @@ export function createRoadRibbon(
       Each edge now takes its own ground height. `lift` fades that out as the
       road climbs a bridge ramp, because a deck really is flat across its width.
     */
-    const height = y ?? p.y;
+    // The crown too is never below the ground: between road samples the
+    // mesh can bulge above the straight line joining them.
+    const height = y ?? levelAt(p, p.x, p.z);
 
-    let leftY = height;
-    let rightY = height;
-
-    if (y === null) {
-      leftY = surfaceHeightBeside(p, p.x - o.x, p.z - o.z);
-      rightY = surfaceHeightBeside(p, p.x + o.x, p.z + o.z);
+    /*
+      Five columns across, at the kerbs, the crown and halfway between. With
+      three, each half of the carriageway was one flat chord up to seven metres
+      wide, and the ground under it bulged through by a centimetre or two
+      wherever the terrain mesh creased between the crown and the kerb.
+    */
+    const covering = raised.filter(r => along >= r.from && along <= r.to);
+    for (const t of [-1, -0.5, 0, 0.5, 1]) {
+      const x = p.x + o.x * t;
+      const z = p.z + o.z * t;
+      const h = t === 0 ? height : y === null ? levelAt(p, x, z) : height;
+      /*
+        Clearing the other road's own level, not just rising a fixed step:
+        two roads each tilt with the ground under their own centre-line, and
+        a few centimetres of difference in cross-fall cancelled a fixed step.
+      */
+      const tier = Math.max(0, ...covering.map(r => r.tier));
+      let lifted = h + RAISE_BY * tier;
+      for (const r of covering) {
+        const centre = nearestCentre([r.over], x, z);
+        if (centre) lifted = Math.max(lifted, levelAt(centre, x, z) + RAISE_BY * tier);
+      }
+      positions.push(x, lifted, z);
     }
-
-    positions.push(p.x - o.x, leftY, p.z - o.z);
-    positions.push(p.x + o.x, rightY, p.z + o.z);
 
     if (i > 0) travelled += points[i].distanceTo(points[i - 1]);
     // V runs along the road in metres so any future texture tiles at real scale.
-    uvs.push(0, travelled, 1, travelled);
+    uvs.push(0, travelled, 0.25, travelled, 0.5, travelled, 0.75, travelled, 1, travelled);
 
     if (i < points.length - 1) {
-      const a = i * 2;
-      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      const step = Math.hypot(points[i + 1].x - p.x, points[i + 1].z - p.z);
+      const middle = along + step / 2;
+      if (!gaps.some(([from, to]) => middle >= from && middle <= to)) {
+        for (let column = 0; column < 4; column++) {
+          const a = i * 5 + column;
+          const b = a + 5;
+          indices.push(a, a + 1, b, a + 1, b + 1, b);
+        }
+      }
+      along += step;
     }
   }
+
+  if (indices.length === 0) return null;
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -169,6 +182,338 @@ export function createRoadRibbon(
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
+}
+
+/**
+ * A strip running alongside a road — a footway, a verge, a hard shoulder.
+ *
+ * Built from the *road's* centreline rather than from its own, which is the
+ * whole point. Handing an already-offset line to `createRoadRibbon` makes
+ * every height decision relative to that offset line, and on a cross-slope the
+ * ground beside a road is nowhere near the road's own level: each sample then
+ * independently floated or sank depending on the local fall, and the pavement
+ * came out as a torn, serrated strip once real terrain was loaded.
+ *
+ * Measuring from the carriageway instead ties the strip to the thing it is
+ * attached to, exactly as the road's own edges are.
+ *
+ * @param inner signed distance from the centreline to the kerb.
+ * @param outer signed distance to the far edge. Same sign as `inner`.
+ * @param lift height of the kerb above the carriageway. The outer edge meets
+ *   the ground, giving the cross-fall a pavement has for drainage anyway.
+ */
+/*
+  Three columns, not two: the kerb face, the kerb top, and the outer edge.
+
+  The footway's inner edge stands `lift` above the carriageway edge beside it,
+  and nothing used to close the gap between them — a 0.12 m slot running the
+  full length of both sides of every road, open to the sky and open to whatever
+  was under the terrain. A kerb is a face, not just a step in the levels.
+*/
+export function createSideRibbon(
+  points: THREE.Vector3[],
+  inner: number,
+  outer: number,
+  lift: number,
+  /** Stretches to leave out, as planar distances along the path - junctions. */
+  gaps: Array<[number, number]> = []
+): THREE.BufferGeometry | null {
+  if (points.length < 2) return null;
+  points = refine(points);
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  let travelled = 0;
+  // Planar, matching how the gaps are measured.
+  let along = 0;
+
+  for (let i = 0; i < points.length; i++) {
+    const previous = points[Math.max(0, i - 1)];
+    const next = points[Math.min(points.length - 1, i + 1)];
+
+    const dir = new THREE.Vector3().subVectors(next, previous);
+    dir.y = 0;
+    if (dir.lengthSq() === 0) dir.set(1, 0, 0);
+    dir.normalize();
+
+    // Left-hand normal in the ground plane.
+    const nx = -dir.z;
+    const nz = dir.x;
+    const p = points[i];
+
+    const innerX = p.x + nx * inner;
+    const innerZ = p.z + nz * inner;
+    const outerX = p.x + nx * outer;
+    const outerZ = p.z + nz * outer;
+
+    const kerbFoot = levelAt(p, innerX, innerZ);
+
+    positions.push(innerX, kerbFoot, innerZ);
+    positions.push(innerX, kerbFoot + lift, innerZ);
+    positions.push(outerX, levelAt(p, outerX, outerZ), outerZ);
+
+    if (i > 0) travelled += points[i].distanceTo(points[i - 1]);
+    uvs.push(0, travelled, 0, travelled, 1, travelled);
+
+    if (i < points.length - 1) {
+      const step = Math.hypot(points[i + 1].x - p.x, points[i + 1].z - p.z);
+      const middle = along + step / 2;
+      if (!gaps.some(([from, to]) => middle >= from && middle <= to)) {
+        for (let column = 0; column < 2; column++) {
+          const a = i * 3 + column;
+          const b = a + 3;
+          indices.push(a, a + 1, b, a + 1, b + 1, b);
+        }
+      }
+      along += step;
+    }
+  }
+
+  if (indices.length === 0) return null;
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * The structure carrying a road across a span.
+ *
+ * Sized to the whole corridor, not the carriageway. Away from a bridge the
+ * footway is held up by the embankment; over the span that embankment is
+ * deliberately gapped, so whatever passes beneath can pass — and nothing
+ * replaced it. Two and a half metres of pavement each side hung in the air,
+ * outside the parapet, five and a half metres up.
+ *
+ * A soffit and two fascias. The top is already there: the carriageway ribbon
+ * and the footways lie on it.
+ *
+ * @param halfWidth to the outer edge of the corridor, not the kerb.
+ */
+export function createDeckSlab(
+  points: THREE.Vector3[],
+  halfWidth: number,
+  thickness: number
+): THREE.BufferGeometry | null {
+  if (points.length < 2) return null;
+
+  const positions: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i < points.length; i++) {
+    const previous = points[Math.max(0, i - 1)];
+    const next = points[Math.min(points.length - 1, i + 1)];
+
+    const dir = new THREE.Vector3().subVectors(next, previous);
+    dir.y = 0;
+    if (dir.lengthSq() === 0) dir.set(1, 0, 0);
+    dir.normalize();
+
+    const nx = -dir.z * halfWidth;
+    const nz = dir.x * halfWidth;
+    const p = points[i];
+    const soffit = p.y - thickness;
+
+    // Left fascia top and foot, then right foot and top: a U in section.
+    positions.push(p.x + nx, p.y, p.z + nz);
+    positions.push(p.x + nx, soffit, p.z + nz);
+    positions.push(p.x - nx, soffit, p.z - nz);
+    positions.push(p.x - nx, p.y, p.z - nz);
+
+    if (i < points.length - 1) {
+      for (let face = 0; face < 3; face++) {
+        const a = i * 4 + face;
+        const b = a + 4;
+        indices.push(a, a + 1, b, a + 1, b + 1, b);
+      }
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * The bank of earth carrying a road that sits above the ground beside it.
+ *
+ * Roads are graded entirely on fill — a cutting would have to be excavated out
+ * of the ground mesh, and a half-metre trench is finer than that mesh can
+ * represent. So a regraded road stands proud of the hillside, by three metres
+ * in places, and something has to hold it up.
+ *
+ * Drawn with the road rather than carved into the landscape, which is the
+ * whole point: it can be as fine as it needs to be, and it cannot disagree
+ * with the terrain because it starts from it.
+ *
+ * @param inner signed distance from the centreline to the top of the bank.
+ * @param batter horizontal run per metre of height on the face.
+ */
+export function createEmbankment(
+  points: THREE.Vector3[],
+  inner: number,
+  batter: number,
+  /**
+   * Stretches to leave open, as distances along the path.
+   *
+   * Where a road is spanning rather than standing: a bridge is carried on
+   * piers so that whatever passes beneath it can pass. Banking up the *whole*
+   * road fills that gap in — but leaving the whole road unbanked is no better,
+   * because a bridge's approach ramps are ninety metres of embankment either
+   * side and without them the road runs through the air on nothing.
+   */
+  gaps: Array<[number, number]> = [],
+  /**
+   * How far out from the centre-line the toe may reach at a point, given the
+   * outward direction - where another road's corridor begins. Past it the bank
+   * steepens into a wall rather than spill across that road.
+   */
+  toeLimit?: (x: number, z: number, nx: number, nz: number, reach: number) => number
+): THREE.BufferGeometry | null {
+  if (points.length < 2) return null;
+  points = refine(points);
+
+  const positions: number[] = [];
+  const indices: number[] = [];
+  let travelled = 0;
+  let anyHeight = false;
+
+  for (let i = 0; i < points.length; i++) {
+    const previous = points[Math.max(0, i - 1)];
+    const next = points[Math.min(points.length - 1, i + 1)];
+
+    const dir = new THREE.Vector3().subVectors(next, previous);
+    dir.y = 0;
+    if (dir.lengthSq() === 0) dir.set(1, 0, 0);
+    dir.normalize();
+
+    const nx = -dir.z;
+    const nz = dir.x;
+    const p = points[i];
+
+    const topX = p.x + nx * inner;
+    const topZ = p.z + nz * inner;
+    /*
+      The bank starts where the footway ends, so it takes its height from the
+      same function the footway's outer edge does.
+
+      It used to take the centre-line's height, `p.y`, and apply it a full
+      half-width plus pavement out to the side. Those are the same number only
+      on level ground: across a side-hill the footway follows the cross-fall
+      while the bank stayed flat, so on the uphill side the top of the bank sat
+      as much as 1.6 m under the hillside — a sliver of buried geometry
+      shimmering along the kerb line for the length of the road.
+    */
+    const topY = levelAt(p, topX, topZ);
+
+    // How far the bank has to reach out to meet the ground at its own slope.
+    const lift = Math.max(0, topY - elevationAt(topX, topZ));
+    if (lift > 0.15) anyHeight = true;
+
+    let toe = inner + Math.sign(inner) * Math.max(0.2, lift * batter);
+    if (toeLimit && lift > 0.15) {
+      const side = Math.sign(inner);
+      const limit = toeLimit(p.x, p.z, nx * side, nz * side, Math.abs(toe));
+      toe = side * Math.max(Math.abs(inner) + 0.05, Math.min(Math.abs(toe), limit));
+    }
+    const toeX = p.x + nx * toe;
+    const toeZ = p.z + nz * toe;
+
+    positions.push(topX, topY, topZ);
+    // A centimetre and a half proud: the toe is straight between samples and
+    // the ground creases under it, so a toe laid exactly on it dipped in.
+    positions.push(toeX, elevationAt(toeX, toeZ) + 0.015, toeZ);
+
+    if (i < points.length - 1) {
+      // Planar, matching how the spans being compared against are measured.
+      const step = Math.hypot(
+        points[i + 1].x - points[i].x, points[i + 1].z - points[i].z
+      );
+      const middle = travelled + step / 2;
+
+      if (!gaps.some(([from, to]) => middle >= from && middle <= to)) {
+        const a = i * 2;
+        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+
+      travelled += step;
+    }
+  }
+
+  // A road lying on the ground needs no bank; drawing a zero-width sliver
+  // along every street is a mesh per road for nothing.
+  if (!anyHeight || indices.length === 0) return null;
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+const DISC_SPACING = 1;
+
+/** How far a carriageway rises where it runs over a road that gives way to it. */
+export const RAISE_BY = 0.04;
+
+/**
+ * The path with extra points every couple of metres, interpolated.
+ *
+ * Roads are sampled every eight metres, and every strip built along one is
+ * straight between samples while the ground under it creases every ten: the
+ * hillside showed through carriageway edges, footways and bank toes by up to
+ * nine centimetres between samples. The centre-line itself is unchanged - the
+ * new points lie on it - so vehicles and gaps measured along it still agree.
+ */
+export function refine(points: THREE.Vector3[], spacing = 2): THREE.Vector3[] {
+  const out: THREE.Vector3[] = [];
+  for (let i = 0; i < points.length; i++) {
+    if (i > 0) {
+      const a = points[i - 1];
+      const b = points[i];
+      const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / spacing);
+      for (let k = 1; k < steps; k++) out.push(a.clone().lerp(b, k / steps));
+    }
+    out.push(points[i]);
+  }
+  return out;
+}
+
+/**
+ * Overlap of two carriageways crossing at an angle reaches out to the far
+ * corner of the parallelogram they share - past either road's own edge at an
+ * oblique crossing. The junction surface has to reach it, or the two tarmacs
+ * show side by side at one height and flicker.
+ */
+export function crossingOverlapRadius(halfA: number, halfB: number, angle: number): number {
+  const sin = Math.max(0.35, Math.abs(Math.sin(angle)));
+  const cos = Math.abs(Math.cos(angle));
+  return Math.sqrt(halfA * halfA + halfB * halfB + 2 * halfA * halfB * cos) / sin;
+}
+
+/** Lawn radius of a park, and the path ringing it. */
+export const PARK_LAWN_RADIUS = 30;
+export const PARK_PATH_WIDTH = 2.5;
+
+/**
+ * Outer radius of a park's path, shrunk so neighbouring parks meet rather than
+ * overlap: two lawns laid over each other at one height have nothing to
+ * choose between them and flicker.
+ */
+export function parkOuterRadius(park: { id: string; position: number[] }, parks: Array<{ id: string; position: number[] }>): number {
+  let outer = PARK_LAWN_RADIUS + PARK_PATH_WIDTH;
+  for (const other of parks) {
+    if (other.id === park.id) continue;
+    const d = Math.hypot(other.position[0] - park.position[0], other.position[2] - park.position[2]);
+    outer = Math.min(outer, d / 2);
+  }
+  return Math.max(PARK_PATH_WIDTH * 2, outer);
 }
 
 /**
@@ -188,14 +533,19 @@ export function createTerrainDisc(
   centreZ: number,
   inner: number,
   outer: number,
-  baseY: number,
-  segments = 48,
-  rings = 6
+  baseY: number
 ): THREE.BufferGeometry {
   const positions: number[] = [];
   const indices: number[] = [];
 
-  const ringCount = inner > 0 ? 1 : rings;
+  /*
+    Vertices every metre. The ground mesh is planar only within
+    each ten metre triangle, and a disc vertex every five metres chorded
+    straight across its creases: the hillside stood up to ten centimetres
+    proud of a lawn lying three above it.
+  */
+  const segments = Math.max(48, Math.ceil((2 * Math.PI * outer) / DISC_SPACING));
+  const ringCount = Math.max(1, Math.ceil((outer - inner) / DISC_SPACING));
 
   for (let r = 0; r <= ringCount; r++) {
     const radius = inner + ((outer - inner) * r) / ringCount;
@@ -236,9 +586,32 @@ export function createCentreLine(
   offset: number,
   dashLength = 3,
   gapLength = 4,
-  markingWidth = 0.15
+  markingWidth = 0.15,
+  /** Stretches to leave unpainted, as planar distances along the path. */
+  gaps: Array<[number, number]> = []
 ): THREE.BufferGeometry | null {
   if (points.length < 2) return null;
+
+  // Planar distance along the polyline, to find which stretch a dash is in.
+  const along = [0];
+  for (let i = 1; i < points.length; i++) {
+    along.push(along[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z));
+  }
+  const alongAt = (x: number, z: number) => {
+    let best = Infinity;
+    let result = 0;
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i];
+      const b = points[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const lengthSq = dx * dx + dz * dz;
+      const t = lengthSq === 0 ? 0 : Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / lengthSq));
+      const d = Math.hypot(x - (a.x + t * dx), z - (a.z + t * dz));
+      if (d < best) { best = d; result = along[i] + t * Math.sqrt(lengthSq); }
+    }
+    return result;
+  };
 
   const curve = new THREE.CatmullRomCurve3(points);
   const total = curve.getLength();
@@ -250,6 +623,11 @@ export function createCentreLine(
   for (let d = gapLength; d + dashLength < total; d += stride) {
     const a = curve.getPointAt(d / total);
     const b = curve.getPointAt((d + dashLength) / total);
+
+    if (gaps.length) {
+      const m = alongAt((a.x + b.x) / 2, (a.z + b.z) / 2);
+      if (gaps.some(([from, to]) => m >= from && m <= to)) continue;
+    }
 
     // Painted onto the carriageway, so it rides whatever height the road is at.
     a.y += offset;
@@ -289,4 +667,33 @@ export function createCentreLine(
   merged.setIndex(indices);
   merged.computeVertexNormals();
   return merged;
+}
+
+/** Every triangle split into a grid of pieces no longer than `size` a side. */
+export function subdivide(geometry: THREE.BufferGeometry, size: number): THREE.BufferGeometry {
+  const source = geometry.index ? geometry.toNonIndexed() : geometry;
+  const p = source.attributes.position;
+  const out: number[] = [];
+  const v = (i: number) => new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i));
+
+  for (let t = 0; t < p.count; t += 3) {
+    const [a, b, c] = [v(t), v(t + 1), v(t + 2)];
+    const n = Math.max(1, Math.ceil(Math.max(a.distanceTo(b), b.distanceTo(c), c.distanceTo(a)) / size));
+    // Barycentric grid point (i, j) of n steps.
+    const at = (i: number, j: number) =>
+      a.clone().multiplyScalar(1 - (i + j) / n).addScaledVector(b, i / n).addScaledVector(c, j / n);
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n - i; j++) {
+        for (const q of [at(i, j), at(i + 1, j), at(i, j + 1)]) out.push(q.x, q.y, q.z);
+        if (i + j < n - 1) {
+          for (const q of [at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]) out.push(q.x, q.y, q.z);
+        }
+      }
+    }
+  }
+
+  if (source !== geometry) source.dispose();
+  const result = new THREE.BufferGeometry();
+  result.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  return result;
 }

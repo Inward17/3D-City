@@ -4,9 +4,20 @@ import { localRepo } from '../lib/localRepo';
 import { clampDesignToNeighbours, isPlacementClear } from '../utils/buildingCollision';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { dayOfYear as currentDayOfYear } from '../utils/solar';
+import { terrainEpoch, groundEpoch, setEarthworks, Earthwork } from '../utils/terrain';
+import { DriveOn, driveSideAt } from '../utils/drivingSide';
+
 import type { CrossingStyle } from '../utils/roadCrossings';
 import * as THREE from 'three';
 import type { OrbitControls } from 'three-stdlib';
+
+/** What ground the viewer is currently standing on. */
+export type TerrainStatus =
+  | { state: 'synthetic' }
+  | { state: 'loading' }
+  | { state: 'measured'; source: string; relief: number; note: string }
+  | { state: 'error'; message: string };
+
 
 export type CameraPreset = 'isometric' | 'aerial' | 'walkthrough' | 'cinematic' | 'free';
 
@@ -57,16 +68,56 @@ interface CityStore {
   setWeather: (weather: 'clear' | 'rain' | 'snow') => void;
   /** Colour the roads by how much of their capacity is used. */
   showCongestion: boolean;
+  /**
+   * The Intersections list is open, so the pickable crossing markers are shown.
+   *
+   * Lives here rather than in CityViewer because the marker is drawn in the 3D
+   * scene and the panel that gives it a purpose is in the DOM. Left as local
+   * state, the markers had no way to know and so were simply always on — a ring
+   * and an eight-metre post at every crossing, drawn with depth testing off so
+   * they showed through the trees and buildings in front of them.
+   */
+  showIntersections: boolean;
   setShowCongestion: (show: boolean) => void;
+  setShowIntersections: (show: boolean) => void;
   /**
    * Site latitude, degrees north. Drives the sun's height and path, so it
    * decides how long a shadow is and how long the day lasts.
    */
   latitude: number;
   setLatitude: (latitude: number) => void;
+  /**
+   * Site longitude, degrees east.
+   *
+   * Carried alongside the latitude because the two together decide which side
+   * of the road the place drives on — a question a plan of Pune and a plan of
+   * New York cannot both answer the same way.
+   */
+  longitude: number;
+  setLongitude: (longitude: number) => void;
+  /** Which side traffic keeps to here. Derived, never set directly. */
+  driveOn: DriveOn;
   /** Day of the year being studied, 1-366. */
   dayOfYear: number;
   setDayOfYear: (day: number) => void;
+  /**
+   * Bumped whenever the ground changes.
+   *
+   * Geometry derived from elevation is cached hard — the ground mesh, the road
+   * network, the assignment. They key off this so that loading measured
+   * terrain rebuilds what was already built from the synthetic surface,
+   * instead of only affecting future calls.
+   */
+  terrainEpoch: number;
+  /**
+   * Version of the ground *as built* — natural terrain plus road earthworks.
+   * Anything standing on the ground keys on this; road routing keys on
+   * `terrainEpoch`, so the two cannot invalidate each other in a loop.
+   */
+  groundEpoch: number;
+  applyEarthworks: (works: Earthwork[]) => void;
+  terrain: TerrainStatus;
+  setTerrainStatus: (status: TerrainStatus) => void;
   /**
    * Multiplier on modelled traffic demand. 1 = the demand implied by the
    * buildings present; 0 clears the roads; 2 doubles it.
@@ -107,6 +158,13 @@ interface CityStore {
   /** How each road crossing is resolved, keyed by crossingKey(). */
   crossingStyles: Record<string, CrossingStyle>;
   setCrossingStyle: (key: string, style: CrossingStyle) => void;
+  /**
+   * Roads cut and filled to a buildable gradient rather than left following
+   * the raw hillside. Empty means every road hugs the ground, which is the
+   * state of any project that predates regrading.
+   */
+  gradedRoads: string[];
+  setGradedRoads: (roadIds: string[]) => void;
   /** Crossing currently selected in the viewer, if any. */
   selectedCrossing: string | null;
   setSelectedCrossing: (key: string | null) => void;
@@ -145,12 +203,37 @@ export const useCityStore = create<CityStore>((set, get) => ({
   setWeather: (weather) => set({ weather }),
   showCongestion: false,
   setShowCongestion: (showCongestion) => set({ showCongestion }),
+  showIntersections: false,
+  setShowIntersections: (showIntersections) => set({ showIntersections }),
   // Defaults match the project template's centre (Pune) until a project with
   // real coordinates is opened.
   latitude: 18.52,
-  setLatitude: (latitude) => set({ latitude: Math.max(-89, Math.min(89, latitude)) }),
+  longitude: 73.86,
+  driveOn: driveSideAt(18.52, 73.86),
+
+  setLatitude: (latitude) => {
+    const clamped = Math.max(-89, Math.min(89, latitude));
+    set({ latitude: clamped, driveOn: driveSideAt(clamped, get().longitude) });
+  },
+  setLongitude: (longitude) => {
+    const wrapped = Math.max(-180, Math.min(180, longitude));
+    set({ longitude: wrapped, driveOn: driveSideAt(get().latitude, wrapped) });
+  },
   dayOfYear: currentDayOfYear(new Date()),
   setDayOfYear: (day) => set({ dayOfYear: Math.max(1, Math.min(366, Math.round(day))) }),
+  terrainEpoch: terrainEpoch(),
+  groundEpoch: groundEpoch(),
+  terrain: { state: 'synthetic' },
+  setTerrainStatus: (terrain) =>
+    set({ terrain, terrainEpoch: terrainEpoch(), groundEpoch: groundEpoch() }),
+
+  applyEarthworks: (works) => {
+    setEarthworks(works);
+    const next = groundEpoch();
+    // Only publish a real change. Re-announcing the same ground would rebuild
+    // every mesh that keys on it, once per render, forever.
+    if (next !== get().groundEpoch) set({ groundEpoch: next });
+  },
   trafficRate: 1,
   setTrafficRate: (rate) => set({ trafficRate: Math.max(0, Math.min(3, rate)) }),
   showGeoMap: false,
@@ -173,6 +256,7 @@ export const useCityStore = create<CityStore>((set, get) => ({
   activeSectors: [],
   setActiveSectors: (sectors) => set({ activeSectors: sectors }),
   crossingStyles: {},
+  gradedRoads: [],
   selectedCrossing: null,
   // Buildings and intersections share the same corner of the screen, so only
   // one can be selected at a time.
@@ -188,6 +272,16 @@ export const useCityStore = create<CityStore>((set, get) => ({
     void localRepo
       .setCrossingStyles(currentProjectId, next)
       .catch(error => console.error('Failed to persist crossing style:', error));
+  },
+
+  setGradedRoads: (roadIds) => {
+    const { currentProjectId } = get();
+    set({ gradedRoads: roadIds });
+
+    if (!currentProjectId) return;
+    void localRepo
+      .setGradedRoads(currentProjectId, roadIds)
+      .catch(error => console.error('Failed to persist road grading:', error));
   },
 
   // Camera controls state
@@ -273,7 +367,8 @@ export const useCityStore = create<CityStore>((set, get) => ({
         ? await localRepo.ensureSectorLocations(projectId, modelType, sectors)
         : await localRepo.getCityData(projectId);
       const crossingStyles = await localRepo.getCrossingStyles(projectId);
-      set({ locations, roads, crossingStyles, selectedCrossing: null });
+      const gradedRoads = await localRepo.getGradedRoads(projectId);
+      set({ locations, roads, crossingStyles, gradedRoads, selectedCrossing: null });
 
       /*
         Adopt the site's real latitude, so the sun follows the path it takes
@@ -282,6 +377,7 @@ export const useCityStore = create<CityStore>((set, get) => ({
       */
       const project = (await localRepo.listProjects()).find(p => p.id === projectId);
       if (project?.center_lat != null) get().setLatitude(project.center_lat);
+      if (project?.center_lng != null) get().setLongitude(project.center_lng);
     } catch (error) {
       console.error('Error loading project data:', error);
     } finally {
