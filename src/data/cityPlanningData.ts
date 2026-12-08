@@ -278,6 +278,37 @@ export const cityPlanningData: CityData = {
       distance: 1600,
       type: 'secondary'
     },
+
+    /*
+      Roads that cross other roads.
+
+      Until these, the template had twenty roads and not one junction: every
+      road ran between two buildings and terminated there, so no two ever met
+      mid-span. Signals, roundabouts, bridges and the junction delay the
+      assignment model charges were all present in the code and inert in the
+      shipped city — a new project had nothing for any of them to act on.
+
+      They are also the two links the network was missing on its own terms: the
+      eastern districts could only reach each other by going through the
+      station, and the outer ring had no north-east segment at all.
+    */
+    {
+      // Eastern bypass: hospital to the shopping district without going
+      // through the station, which is what a bypass is for.
+      id: 'r22',
+      from: 'health1',
+      to: 'com1',
+      distance: 3000,
+      type: 'secondary'
+    },
+    {
+      // Hotels to the station, which is the trip every hotel district wants.
+      id: 'r23',
+      from: 'res2',
+      to: 'trans1',
+      distance: 4600,
+      type: 'secondary'
+    },
     {
       id: 'r18',
       from: 'res1',
@@ -296,10 +327,15 @@ export const cityPlanningData: CityData = {
       type: 'secondary'
     },
     {
+      /*
+        Ran to Central Station, alongside City Hall's own road to the same
+        place. The two buildings are 58 m apart, so the roads shadowed each
+        other for a third of their length and drew as one doubled-up street.
+      */
       id: 'r20',
       from: 'gov2',
-      to: 'trans1',
-      distance: 2000,
+      to: 'trans2',
+      distance: 3200,
       type: 'secondary'
     }
   ]

@@ -32,7 +32,7 @@ export function IntersectionPanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="panel absolute right-4 top-4 z-20 w-[340px] overflow-hidden">
+    <div className="panel flex min-h-0 w-[340px] max-w-full flex-col overflow-hidden">
       <div className="flex items-center justify-between px-4 pb-2 pt-3.5">
         <h3 className="panel-heading flex items-center gap-1.5">
           <GitFork className="h-3.5 w-3.5" />
@@ -59,7 +59,7 @@ export function IntersectionPanel({ onClose }: { onClose: () => void }) {
           </p>
         </div>
       ) : (
-        <div className="custom-scrollbar max-h-[60vh] overflow-y-auto px-3 pb-3">
+        <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-3 pb-3">
           {crossings.map(crossing => {
             const isSelected = selectedCrossing === crossing.key;
             return (

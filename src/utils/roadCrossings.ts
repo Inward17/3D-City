@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { Location, Road } from '../types/city';
 import { ROAD_WIDTH, ROAD_SURFACE_Y } from './scale';
-import { elevationAt } from './terrain';
+import { elevationAt, EARTHWORK_BATTER } from './terrain';
+import { corridorSection } from './corridor';
 import { distanceToNearestBuilding } from './buildingCollision';
 
 /**
@@ -69,6 +70,11 @@ export interface Crossing {
   width: number;
   /** Widest of the two roads, for sizing at-grade junction furniture. */
   junctionWidth: number;
+  /** |sin| of the angle between the two roads: 1 square, near 0 glancing. */
+  sin: number;
+  /** Corridor half-widths of the road above and the road below, at a bridge. */
+  overEdge?: number;
+  underEdge?: number;
   /** Outer radius a roundabout may occupy here without hitting a building. */
   roundaboutOuter: number;
   /**
@@ -273,6 +279,7 @@ export function findCrossings(
       if (shared) continue;
 
       let hit: THREE.Vector2 | null = null;
+      let sin = 1;
 
       outer:
       for (let s = 0; s < a.path.length - 1; s++) {
@@ -284,7 +291,11 @@ export function findCrossings(
           const b2 = new THREE.Vector2(b.path[t + 1].x, b.path[t + 1].z);
 
           const point = segmentIntersection(a1, a2, b1, b2);
-          if (point) { hit = point; break outer; }
+          if (point) {
+            hit = point;
+            sin = Math.abs(a2.clone().sub(a1).normalize().cross(b2.clone().sub(b1).normalize()));
+            break outer;
+          }
         }
       }
 
@@ -322,6 +333,7 @@ export function findCrossings(
             : null;
 
       const carrier = overId === primary.road.id ? primary : secondary;
+      const carried = carrier === primary ? secondary : primary;
 
       crossings.push({
         key,
@@ -335,29 +347,192 @@ export function findCrossings(
         deckY: elevationAt(hit.x, hit.y) + ROAD_SURFACE_Y + BRIDGE_CLEARANCE,
         width: ROAD_WIDTH[carrier.road.type],
         junctionWidth,
+        sin,
+        overEdge: corridorSection(carrier.road.type).edge,
+        underEdge: corridorSection(carried.road.type).edge,
         roundaboutOuter: fit.outer,
         roundaboutFits: fit.fits
       });
     }
   }
 
+  /*
+    Neighbouring junctions share the ground between them. Each roundabout was
+    sized against the buildings alone, so two thirty metres apart each took
+    twenty: two rings laid over each other at one height, flickering. Each may
+    take at most half the distance to the next junction.
+  */
+  for (const c of crossings) {
+    if (c.style !== 'roundabout') continue;
+    const nearest = Math.min(...crossings
+      .filter(o => o !== c && o.overId === null)
+      .map(o => c.point.distanceTo(o.point)));
+    const available = nearest / 2 - ROUNDABOUT_JUNCTION_GAP;
+    if (available >= c.roundaboutOuter) continue;
+    if (available >= c.junctionWidth * MIN_ROUNDABOUT_SCALE) {
+      c.roundaboutOuter = available;
+    } else {
+      c.style = 'signals';
+      c.roundaboutFits = false;
+    }
+  }
+
   return crossings;
+}
+
+/** Gap kept between a roundabout's outer kerb and the halfway line to the next junction. */
+const ROUNDABOUT_JUNCTION_GAP = 1;
+
+/**
+ * Half the opening left over a crossing, as a multiple of the width of the road
+ * being crossed. Wide enough that the embankment's toe clears the far kerb.
+ */
+const SPAN_CLEARANCE = 1.8;
+
+/**
+ * Distance along a path, measured on the ground rather than through the air.
+ *
+ * Planar deliberately: the same road is measured both before and after being
+ * raised onto a deck, and a distance that grew with the climb would put the
+ * spans in one place for the levels and a metre away for the earthworks.
+ */
+function planarLength(a: THREE.Vector3, b: THREE.Vector3): number {
+  return Math.hypot(b.x - a.x, b.z - a.z);
+}
+
+/** Where a distance along the path falls, in world space. */
+export function pointAlong(path: THREE.Vector3[], distance: number): THREE.Vector3 {
+  let travelled = 0;
+
+  for (let i = 0; i < path.length - 1; i++) {
+    const step = planarLength(path[i], path[i + 1]);
+    if (travelled + step >= distance) {
+      return path[i].clone().lerp(path[i + 1], step === 0 ? 0 : (distance - travelled) / step);
+    }
+    travelled += step;
+  }
+
+  return path[path.length - 1].clone();
+}
+
+/** A stretch of road carried on structure rather than on the ground. */
+export interface BridgeSpan {
+  /** Start and end along the path, in metres from its beginning. */
+  from: number;
+  to: number;
+  /** The crossings it carries: where each falls, and its half-opening. */
+  crossings: Array<{ at: number; half: number }>;
+}
+
+/**
+ * The stretches of a road that stand on piers.
+ *
+ * Crossings closer together than two ramps are one viaduct, not two bridges.
+ * There is simply nowhere to put the ramps in between: the road would have to
+ * descend and climb again inside a distance shorter than the descent alone
+ * needs, so it stays up. Taking the maximum of two overlapping ramps instead —
+ * which is what this did — left the deck sagging two metres between crossings
+ * eighty metres apart and climbing back out, a switchback no one would build.
+ *
+ * One answer serves three questions that have to agree: how high the road is,
+ * where its embankment stops, and where its piers and parapets go.
+ */
+export function bridgeSpans(
+  path: THREE.Vector3[],
+  crossings: Crossing[]
+): BridgeSpan[] {
+  if (crossings.length === 0 || path.length < 2) return [];
+
+  // Where each crossing falls along the path, by nearest point on it. Taken
+  // geometrically because a road may pass more than one and each gap has to
+  // land at its own.
+  const marks = crossings.map(crossing => {
+    let travelled = 0;
+    let nearest = Infinity;
+    let at = 0;
+
+    for (let i = 0; i < path.length; i++) {
+      const distance = Math.hypot(
+        path[i].x - crossing.point.x, path[i].z - crossing.point.y
+      );
+      if (distance < nearest) {
+        nearest = distance;
+        at = travelled;
+      }
+      if (i < path.length - 1) travelled += planarLength(path[i], path[i + 1]);
+    }
+
+    /*
+      At a skewed crossing the opening has to be longer. The bank beside the
+      deck reaches out the corridor plus the full-height toe, and on a skew
+      that reaches the road below well before the deck does: the ramp's banks
+      were drawn across the lower road and its footways at every skewed bridge.
+      The span runs until the bank's outer toe clears the lower corridor.
+    */
+    // Clamped so a near-parallel pair does not span the whole road.
+    const sin = Math.max(0.15, crossing.sin ?? 1);
+    const cos = Math.sqrt(1 - sin * sin);
+    const under = crossing.underEdge ?? 0;
+    const reach = (crossing.overEdge ?? 0) + BRIDGE_CLEARANCE * EARTHWORK_BATTER;
+    const skewed = (under + 1) / sin + reach * cos / sin;
+    return { at, half: Math.max(crossing.junctionWidth * SPAN_CLEARANCE, skewed) };
+  }).sort((a, b) => a.at - b.at);
+
+  const spans: BridgeSpan[] = [];
+
+  for (const mark of marks) {
+    const last = spans[spans.length - 1];
+
+    if (last && mark.at - mark.half - last.to < BRIDGE_RAMP * 2) {
+      last.to = Math.max(last.to, mark.at + mark.half);
+      last.crossings.push(mark);
+    } else {
+      spans.push({ from: mark.at - mark.half, to: mark.at + mark.half, crossings: [mark] });
+    }
+  }
+
+  return spans;
+}
+
+/** How far a point along the path lies outside every span. Zero if on one. */
+export function distanceOffStructure(spans: BridgeSpan[], distance: number): number {
+  let outside = Infinity;
+
+  for (const span of spans) {
+    outside = Math.min(
+      outside,
+      distance < span.from ? span.from - distance
+        : distance > span.to ? distance - span.to
+        : 0
+    );
+  }
+
+  return outside;
 }
 
 /**
  * Raise a road's centre-line over the crossings it bridges.
  *
- * Each point takes the maximum height of the ramps it falls inside, so a road
- * crossing two others in quick succession stays up rather than dipping between
- * them. Roads that stay at grade are returned untouched.
+ * Flat across each span, ramping down over `BRIDGE_RAMP` at either end. Roads
+ * that stay at grade are returned untouched.
  */
 export function elevatePath(
   path: THREE.Vector3[],
-  crossings: Crossing[]
+  crossings: Crossing[],
+  clearance = BRIDGE_CLEARANCE
 ): THREE.Vector3[] {
-  if (crossings.length === 0) return path;
+  const spans = bridgeSpans(path, crossings);
+  if (spans.length === 0) return path;
 
-  return path.map(p => {
+  let travelled = 0;
+
+  return path.map((p, i) => {
+    const distance = travelled;
+    if (i < path.length - 1) travelled += planarLength(p, path[i + 1]);
+
+    const outside = distanceOffStructure(spans, distance);
+    if (outside >= BRIDGE_RAMP) return p;
+
     /*
       The ramp is added to whatever height the road is already at, rather than
       replacing it. It used to set an absolute height measured from a flat
@@ -365,18 +540,10 @@ export function elevatePath(
       dragged every bridged road down to sea level and left it buried in the
       hillside either side of the span.
     */
-    let rise = 0;
+    // Smoothstep: flat where it meets the ground, flat on the deck, no kink.
+    const t = 1 - outside / BRIDGE_RAMP;
 
-    for (const crossing of crossings) {
-      const distance = Math.hypot(p.x - crossing.point.x, p.z - crossing.point.y);
-      if (distance >= BRIDGE_RAMP) continue;
-
-      // Smoothstep ramp: flat at the ends, flat on the deck, no kink at either.
-      const t = 1 - distance / BRIDGE_RAMP;
-      const eased = t * t * (3 - 2 * t);
-      rise = Math.max(rise, BRIDGE_CLEARANCE * eased);
-    }
-
-    return new THREE.Vector3(p.x, p.y + rise, p.z);
+    return new THREE.Vector3(p.x, p.y + clearance * t * t * (3 - 2 * t), p.z);
   });
 }
+

@@ -72,8 +72,29 @@ export const PARK_TREE = {
   canopyRadius: 2.2
 } as const;
 
-/** Pavement/footway width beside a carriageway. */
-export const PAVEMENT_WIDTH = 2.5;
+/**
+ * Footway width beside a carriageway, in metres.
+ *
+ * Proportional to the road rather than one figure for every street, because
+ * that is how streets are built: the footway is a share of the highway
+ * reserve, and a road is wide precisely because more traffic — of every kind,
+ * walking included — passes along it.
+ *
+ * Bounded at both ends. Below about 1.8 m two people cannot pass, which is the
+ * usual statutory minimum; past about 4 m the space stops being a footway and
+ * becomes a plaza, and its width no longer follows from the road.
+ */
+export function pavementWidthFor(type: keyof typeof ROAD_WIDTH): number {
+  return Math.min(4, Math.max(1.8, ROAD_WIDTH[type] * 0.3));
+}
+
+/**
+ * A representative footway width, for the few callers with no road to hand.
+ *
+ * Prefer `pavementWidthFor`. This is the middle of the range, kept so that
+ * copy describing a general clearance has a number to quote.
+ */
+export const PAVEMENT_WIDTH = pavementWidthFor('secondary');
 
 /**
  * Sanity helper for tests: is a dimension within tolerance of its reference?

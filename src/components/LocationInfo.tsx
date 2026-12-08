@@ -5,6 +5,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import { Location } from '../types/city';
 import { buildingCapacity, occupancyFactor } from '../utils/cityMetrics';
 import { BuildingDesigner } from './BuildingDesigner';
+import { ZoningNotice } from './ZoningNotice';
 
 const typeIcons = {
   Building,
@@ -71,7 +72,7 @@ export function LocationInfo() {
   const capacity = buildingCapacity(selectedLocation);
 
   return (
-    <div className="panel absolute bottom-4 left-4 z-10 w-[340px] overflow-hidden">
+    <div className="panel custom-scrollbar min-h-0 w-[340px] max-w-full overflow-y-auto">
       <div className="flex items-start justify-between gap-3 px-4 pb-3 pt-3.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <span
@@ -119,6 +120,7 @@ export function LocationInfo() {
       {tab === 'design' ? (
         <div className="border-t border-slate-900/[0.07] dark:border-white/[0.08]">
           <BuildingDesigner location={selectedLocation} />
+          <ZoningNotice location={selectedLocation} />
         </div>
       ) : (
       <>

@@ -55,8 +55,7 @@ export function CityControls() {
 
   return (
     <div
-      className="panel custom-scrollbar absolute right-4 top-4 z-10 w-[260px]
-                 max-h-[calc(100vh-20rem)] overflow-y-auto p-4"
+      className="panel custom-scrollbar min-h-0 w-[260px] max-w-full overflow-y-auto p-4"
     >
       {/* Time of day */}
       <div>

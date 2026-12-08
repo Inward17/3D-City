@@ -11,10 +11,17 @@ import { MiniMap } from './MiniMap';
 import { DarkModeToggle } from './DarkModeToggle';
 import { MapBackground } from './MapBackground';
 import { CameraUIControls } from './CameraUIControls';
-import { ArrowLeft, Loader2, Layers, BarChart3, MessageCircle, GitFork } from 'lucide-react';
+import {
+  ArrowLeft, Loader2, Layers, BarChart3, MessageCircle, GitFork, SlidersHorizontal, Sparkles
+} from 'lucide-react';
+import { AssistantPanel } from './AssistantPanel';
+import { useAssistant } from '../hooks/useAssistant';
 import { IntersectionPanel } from './IntersectionPanel';
 import { IntersectionInfo } from './IntersectionInfo';
 import { useProjectStore } from '../store/projectStore';
+import { useTerrainLoader } from '../hooks/useTerrainLoader';
+import { TerrainPanel } from './TerrainPanel';
+import { ScenarioPanel } from './ScenarioPanel';
 import { useCityStore } from '../store/cityStore';
 import { selectVisibleCity } from '../utils/selectVisibleCity';
 
@@ -29,11 +36,20 @@ export function CityViewer() {
     loading,
     selectedLocation,
     showGeoMap,
-    setActiveSectors
+    setActiveSectors,
+    showIntersections,
+    setShowIntersections
   } = useCityStore();
   const [showSectorPanel, setShowSectorPanel] = useState(false);
-  const [showIntersections, setShowIntersections] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
+  const [mobileControls, setMobileControls] = useState(false);
+  const [showAssistant, setShowAssistant] = useState(false);
+  /*
+    Owned here rather than by the panel, so closing the panel does not end
+    the conversation - and a turn already running finishes in the background.
+  */
+  const assistant = useAssistant();
+
   const [showComments, setShowComments] = useState(false);
   const [commentsLocationId, setCommentsLocationId] = useState<string | null>(null);
 
@@ -41,6 +57,11 @@ export function CityViewer() {
   const project = useMemo(() =>
     projects.find(p => p.id === id),
     [projects, id]);
+
+  // Tabs were all "Vite + React + TS"; name the one that is open.
+  useEffect(() => {
+    if (project?.name) document.title = `${project.name} · 3D City Planner`;
+  }, [project?.name]);
 
   // Memoize active sectors based on project id and sectors
   const activeSectors = useMemo(() =>
@@ -59,6 +80,21 @@ export function CityViewer() {
       fetchProjectData(id, project.model_type, project.sectors || []);
     }
   }, [id, project, fetchProjectData]);
+
+  /*
+    Real ground for this site, when the backend has it.
+
+    The project's own id is used as the backend scenario id, so the two stay
+    matched without storing a mapping. Entirely optional: with no backend the
+    viewer keeps its synthetic surface and behaves exactly as before.
+  */
+  const site = useMemo(
+    () => (project?.center_lat != null && project?.center_lng != null
+      ? { lat: project.center_lat, lng: project.center_lng, extentM: 1200 }
+      : null),
+    [project?.center_lat, project?.center_lng]
+  );
+  const terrain = useTerrainLoader(id ?? null, site);
 
   // Mirror the viewer's sector selection into the store so newly placed
   // buildings can adopt a zone that's actually visible.
@@ -85,7 +121,7 @@ export function CityViewer() {
 
   if (!project || loading) {
     return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center transition-colors">
+      <div className="flex min-h-screen items-center justify-center bg-slate-100 transition-colors dark:bg-slate-950">
         <div className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
           <Loader2 className="h-5 w-5 animate-spin" />
           <span>Loading project...</span>
@@ -111,10 +147,10 @@ export function CityViewer() {
   return (
     <div id="city-viewer-container" className="flex h-screen w-full flex-col bg-slate-100 dark:bg-slate-950">
       <header className="z-20 border-b border-slate-200/80 bg-white/85 backdrop-blur-xl dark:border-slate-800 dark:bg-slate-900/85">
-        <div className="flex items-center justify-between px-4 py-2.5 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
             <button
-              onClick={() => navigate('/')}
+              onClick={() => navigate('/projects')}
               className="btn-ghost !px-2.5"
               aria-label="Back to projects"
             >
@@ -124,7 +160,8 @@ export function CityViewer() {
               <h1 className="truncate text-base font-semibold leading-tight text-slate-900 dark:text-white">
                 {project.name}
               </h1>
-              <p className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              {/* Metadata, not navigation: on a phone the title needs the room. */}
+              <p className="hidden items-center gap-1.5 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400 sm:flex">
                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-sky-500" />
                 {project.model_type === 'planning' ? 'City Planning' : 'Corporate Campus'}
                 <span className="text-slate-300 dark:text-slate-600">·</span>
@@ -132,14 +169,28 @@ export function CityViewer() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 [&>button]:max-sm:!px-2.5">
             <DarkModeToggle />
+            <button
+              onClick={() => {
+                setShowAssistant(!showAssistant);
+                setShowIntersections(false);
+                setShowSectorPanel(false);
+                // On a phone the column is folded away; open it with the panel.
+                if (!showAssistant) setMobileControls(true);
+              }}
+              className={`btn-ghost ${showAssistant ? 'btn-ghost-active' : ''}`}
+              aria-pressed={showAssistant}
+            >
+              <Sparkles className="h-4 w-4" />
+              <span className="sr-only sm:not-sr-only">Assistant</span>
+            </button>
             <button
               onClick={() => setShowAnalytics(!showAnalytics)}
               className={`btn-ghost ${showAnalytics ? 'btn-ghost-active' : ''}`}
             >
               <BarChart3 className="h-4 w-4" />
-              <span className="hidden sm:inline">Analytics</span>
+              <span className="sr-only sm:not-sr-only">Analytics</span>
             </button>
             {selectedLocation && (
               <button
@@ -147,30 +198,144 @@ export function CityViewer() {
                 className="btn-ghost"
               >
                 <MessageCircle className="h-4 w-4" />
-                <span className="hidden sm:inline">Comments</span>
+                <span className="sr-only sm:not-sr-only">Comments</span>
               </button>
             )}
             <button
-              onClick={() => { setShowIntersections(!showIntersections); setShowSectorPanel(false); }}
+              onClick={() => { setShowIntersections(!showIntersections); setShowSectorPanel(false); setShowAssistant(false); }}
               className={`btn-ghost ${showIntersections ? 'btn-ghost-active' : ''}`}
             >
               <GitFork className="h-4 w-4" />
-              <span className="hidden sm:inline">Intersections</span>
+              <span className="sr-only sm:not-sr-only">Intersections</span>
             </button>
             <button
-              onClick={() => { setShowSectorPanel(!showSectorPanel); setShowIntersections(false); }}
+              onClick={() => { setShowSectorPanel(!showSectorPanel); setShowIntersections(false); setShowAssistant(false); }}
               className={`btn-ghost ${showSectorPanel ? 'btn-ghost-active' : ''}`}
             >
               <Layers className="h-4 w-4" />
-              <span className="hidden sm:inline">Sectors</span>
+              <span className="sr-only sm:not-sr-only">Sectors</span>
             </button>
           </div>
         </div>
       </header>
 
-      <div className="relative flex-grow">
-        {showAnalytics ? (
-          <div className="h-full overflow-y-auto bg-slate-100 p-6 dark:bg-slate-950">
+      <div className="relative min-h-0 flex-grow">
+        {showGeoMap && <MapBackground />}
+        {/*
+          The scene stays mounted for the life of the page. It used to be
+          swapped out for Analytics, which destroyed the WebGL context and the
+          camera along with it — a black screen on the way back and the view
+          reset to its start. Analytics now covers it and the scene pauses.
+        */}
+        <div className="absolute inset-0">
+          <CityScene locations={combinedLocations} roads={combinedRoads} paused={showAnalytics} />
+        </div>
+
+        {/*
+          Overlay chrome. One grid decides where every panel goes.
+
+          Each panel used to position itself with `absolute` into a corner of
+          its own choosing, so nothing stopped two of them claiming the same
+          space: the controls ran under the mini map at every common screen
+          height (140 px of them unreachable at 1366×768), the Sectors and
+          Intersections lists landed half on top of the controls, and the
+          camera bar slid under the mini map on a tablet. The controls panel
+          even capped its height with `100vh - 20rem`, a guess at how tall the
+          mini map was.
+
+          Here a panel only says how big it is; the grid says where. A column
+          that runs out of height scrolls its panel instead of overlapping the
+          next one. The grid ignores the pointer so the canvas behind it still
+          takes drags; each panel takes it back.
+        */}
+        {!showAnalytics && (
+          <div
+            className="pointer-events-none absolute inset-0 z-10 grid grid-cols-1
+                       grid-rows-[minmax(0,1fr)_auto] gap-3 p-3
+                       sm:grid-cols-[minmax(0,max-content)_minmax(0,1fr)_minmax(0,max-content)] sm:p-4"
+          >
+            <aside
+              aria-label="Build"
+              className="col-start-1 row-start-1 flex min-h-0 flex-col items-start gap-3
+                         xl:row-span-2 [&>*]:pointer-events-auto"
+            >
+              <AddMenu>
+                <TerrainPanel
+                  status={terrain.status}
+                  onFetch={terrain.fetchTerrain}
+                  onUseSynthetic={terrain.useSynthetic}
+                />
+                <ScenarioPanel />
+              </AddMenu>
+              {/* Whatever is selected sits at the foot of the column. */}
+              <div className="mt-auto flex min-h-0 max-w-full flex-col">
+                <LocationInfo />
+                <IntersectionInfo />
+              </div>
+            </aside>
+
+            <aside
+              aria-label="View"
+              className={`${mobileControls ? 'absolute inset-x-3 top-3 bottom-20 flex' : 'hidden'}
+                          min-h-0 flex-col items-end gap-3
+                          sm:static sm:col-start-3 sm:row-start-1 sm:flex xl:row-span-2
+                          [&>*]:pointer-events-auto`}
+            >
+              {/*
+                The header's Intersections and Sectors buttons swap what this
+                column shows, rather than dropping a second panel on top of the
+                first and leaving half of it peeking out underneath.
+              */}
+              {showAssistant ? (
+                <AssistantPanel assistant={assistant} onClose={() => setShowAssistant(false)} />
+              ) : showIntersections ? (
+                <IntersectionPanel onClose={() => setShowIntersections(false)} />
+              ) : showSectorPanel ? (
+                <div className="panel custom-scrollbar min-h-0 w-80 max-w-full overflow-y-auto p-4">
+                  <h3 className="panel-heading mb-3">Active sectors</h3>
+                  <SectorSelector
+                    modelType={project.model_type}
+                    selectedSectors={activeSectors}
+                    onChange={handleSectorChange}
+                    compact
+                  />
+                  <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                    New buildings you place adopt the first active sector.
+                  </p>
+                </div>
+              ) : (
+                <CityControls />
+              )}
+              <div className="mt-auto hidden sm:block">
+                <MiniMap
+                  locations={combinedLocations}
+                  roads={combinedRoads}
+                  viewPosition={[0, 20, 0]}
+                />
+              </div>
+            </aside>
+
+            <div
+              className="col-start-1 row-start-2 flex min-w-0 items-center justify-center gap-2
+                         sm:col-span-3 xl:col-span-1 xl:col-start-2 [&>*]:pointer-events-auto"
+            >
+              <CameraUIControls />
+              {/* On a phone the view controls fold away behind one button. */}
+              <button
+                type="button"
+                onClick={() => setMobileControls(open => !open)}
+                aria-expanded={mobileControls}
+                aria-label={mobileControls ? 'Hide view controls' : 'Show view controls'}
+                className={`btn-ghost shrink-0 !px-2.5 sm:hidden ${mobileControls ? 'btn-ghost-active' : ''}`}
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showAnalytics && (
+          <div className="absolute inset-0 z-20 overflow-y-auto bg-slate-100 p-6 dark:bg-slate-950">
             <div className="mx-auto max-w-7xl">
               <div className="mb-6">
                 <h2 className="mb-1 text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
@@ -187,44 +352,6 @@ export function CityViewer() {
                 modelType={project.model_type}
               />
             </div>
-          </div>
-        ) : (
-          <div style={{ width: '100%', height: '100%', position: 'relative' }}>
-            {showGeoMap && <MapBackground />}
-            {/* The canvas sits directly in the stack; the old pointer-events
-                none/auto wrapper pair cancelled each other out. */}
-            <div style={{ position: 'absolute', inset: 0 }}>
-              <CityScene locations={combinedLocations} roads={combinedRoads} />
-            </div>
-            <CameraUIControls />
-            <CityControls />
-            <AddMenu />
-            <LocationInfo />
-            <IntersectionInfo />
-            <MiniMap
-              locations={combinedLocations}
-              roads={combinedRoads}
-              viewPosition={[0, 20, 0]}
-            />
-          </div>
-        )}
-
-        {showIntersections && !showAnalytics && (
-          <IntersectionPanel onClose={() => setShowIntersections(false)} />
-        )}
-
-        {showSectorPanel && (
-          <div className="panel absolute right-4 top-4 z-20 w-80 p-4">
-            <h3 className="panel-heading mb-3">Active sectors</h3>
-            <SectorSelector
-              modelType={project.model_type}
-              selectedSectors={activeSectors}
-              onChange={handleSectorChange}
-              compact
-            />
-            <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              New buildings you place adopt the first active sector.
-            </p>
           </div>
         )}
       </div>

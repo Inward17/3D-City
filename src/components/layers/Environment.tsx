@@ -1,6 +1,7 @@
 import { useMemo, useEffect } from 'react';
 import { useThree } from '@react-three/fiber';
-import { Sky, Stars } from '@react-three/drei';
+import { Stars } from '@react-three/drei';
+import { skyPalette } from './skyPalette';
 import { useCityStore } from '../../store/cityStore';
 import { sunPosition } from '../../utils/solar';
 import * as THREE from 'three';
@@ -11,6 +12,74 @@ import * as THREE from 'three';
  */
 /** How far out the light is placed; only the direction carries meaning. */
 const SUN_DISTANCE = 400;
+
+/** Comfortably inside the camera's 6000 m far plane, outside the ground mesh. */
+const DOME_RADIUS = 4500;
+
+/**
+ * The sky: a vertical gradient on the inside of a dome.
+ *
+ * Replaces drei's `<Sky>`, which renders the Preetham atmospheric model. That
+ * model is calibrated for a sun low enough to scatter, and this app's default
+ * site is Pune — where the noon sun stands 89° above the horizon. Evaluated at
+ * that elevation it returns #f7fafb at the zenith: a white sky. It is not a
+ * matter of tuning, either; three's own example parameters give #fbfdfd there,
+ * and dropping the exposure to 0.25 still only reaches #eaeff2. The model is
+ * simply outside its useful range with the sun overhead, which is precisely
+ * where this app spends most of its time.
+ *
+ * A gradient cannot claim to be physically derived, but it is predictable at
+ * every sun angle, and it extends to rain, snow and night — all of which
+ * previously fell back to a flat background colour.
+ */
+function SkyDome({ zenith, horizon }: { zenith: string; horizon: string }) {
+  const geometry = useMemo(() => {
+    const sphere = new THREE.SphereGeometry(DOME_RADIUS, 32, 16);
+    const position = sphere.attributes.position;
+    const colours = new Float32Array(position.count * 3);
+
+    const top = new THREE.Color(zenith);
+    const bottom = new THREE.Color(horizon);
+    const mixed = new THREE.Color();
+
+    for (let i = 0; i < position.count; i++) {
+      /*
+        Blend by height up the dome, eased so the gradient concentrates near
+        the horizon the way the real sky's does, instead of spreading evenly
+        and leaving the band visible halfway up.
+      */
+      const up = Math.max(0, position.getY(i) / DOME_RADIUS);
+      mixed.copy(bottom).lerp(top, Math.pow(up, 0.55));
+
+      colours[i * 3] = mixed.r;
+      colours[i * 3 + 1] = mixed.g;
+      colours[i * 3 + 2] = mixed.b;
+    }
+
+    sphere.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    return sphere;
+  }, [zenith, horizon]);
+
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
+  return (
+    <mesh geometry={geometry} frustumCulled={false}>
+      <meshBasicMaterial
+        vertexColors
+        side={THREE.BackSide}
+        fog={false}
+        depthWrite={false}
+        /*
+          Untone-mapped, so the horizon is exactly the colour the fog is —
+          which is also set without tone mapping, as a clear colour. Matching
+          them is what removes the visible band where the ground's fogged edge
+          met the sky.
+        */
+        toneMapped={false}
+      />
+    </mesh>
+  );
+}
 
 export function EnvironmentLayer() {
   const { timeOfDay, weather, latitude, dayOfYear } = useCityStore();
@@ -65,31 +134,21 @@ export function EnvironmentLayer() {
 
   const sunColor = isNight ? '#aebde8' : isGolden ? '#ffb375' : '#fff6e8';
 
-  /**
-   * Fog. The previous setup used near=10/far=200 on a city spanning roughly
-   * ±250 units, so everything past the centre block was swallowed by solid fog
-   * — a large part of why the scene looked empty. These ranges are tied to the
-   * actual city extent, and the effect only sets fog once per change instead of
-   * fighting Weather.tsx for it every frame.
-   */
-  useEffect(() => {
-    const config = (() => {
-      if (weather === 'rain') return { color: '#5f7183', near: 260, far: 1500 };
-      if (weather === 'snow') return { color: '#c3cdd8', near: 300, far: 1700 };
-      // A navy horizon rather than near-black: distant buildings still
-      // separate from the sky instead of dissolving into it.
-      if (isNight) return { color: '#1c2947', near: 380, far: 2200 };
-      if (isGolden) return { color: '#d9a878', near: 380, far: 2100 };
-      return { color: '#9fc3d9', near: 420, far: 2400 };
-    })();
+  const config = useMemo(
+    () => skyPalette(weather, isNight, isGolden),
+    [weather, isNight, isGolden]
+  );
 
-    scene.fog = new THREE.Fog(config.color, config.near, config.far);
-    scene.background = new THREE.Color(config.color);
+  useEffect(() => {
+    scene.fog = new THREE.Fog(config.horizon, config.near, config.far);
+    // Backs the dome, so anything it does not cover still matches the horizon
+    // rather than showing the page through a transparent canvas.
+    scene.background = new THREE.Color(config.horizon);
 
     return () => {
       scene.fog = null;
     };
-  }, [scene, weather, isNight, isGolden]);
+  }, [scene, config]);
 
   return (
     <>
@@ -127,16 +186,7 @@ export function EnvironmentLayer() {
         color={isNight ? '#7d92c4' : '#cfe4ff'}
       />
 
-      {!isNight && weather === 'clear' && (
-        <Sky
-          distance={45000}
-          sunPosition={sunPositionVector}
-          inclination={0.5}
-          azimuth={0.25}
-          turbidity={isGolden ? 8 : 4}
-          rayleigh={isGolden ? 3 : 1.2}
-        />
-      )}
+      <SkyDome zenith={config.zenith} horizon={config.horizon} />
 
       {isNight && weather === 'clear' && (
         <Stars radius={800} depth={120} count={2500} factor={5} saturation={0} fade speed={0.4} />

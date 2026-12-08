@@ -1,0 +1,241 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+// The Python service's source, as text, via Vite - no Node APIs in an app test.
+import backendSource from '../../backend/app/services/assistant.py?raw';
+import { runTool, ToolContext } from './assistantTools';
+import { useCityStore } from '../store/cityStore';
+import { cityPlanningData } from '../data/cityPlanningData';
+
+/**
+ * The assistant's tools, run against the real store and the real analyses.
+ *
+ * No model involved: these check that each tool does what its definition
+ * promises Claude it does, refuses what the UI would refuse, and turns every
+ * failure into a result Claude can read rather than an exception that ends the
+ * conversation.
+ */
+
+const yes: ToolContext = { confirm: async () => true };
+const no: ToolContext = { confirm: async () => false };
+
+const parse = (content: string) => JSON.parse(content);
+
+function loadTemplate() {
+  const { locations, roads } = cityPlanningData;
+  const sectors = [...new Set(locations.map(l => l.zone).filter(Boolean))] as string[];
+  useCityStore.setState({
+    locations: structuredClone(locations),
+    roads: structuredClone(roads),
+    activeSectors: sectors,
+    crossingStyles: {},
+    gradedRoads: [],
+    currentProjectId: null,
+    selectedLocation: null,
+    buildingTypeToPlace: null,
+    routeStartId: null,
+    roadTypeToPlace: 'secondary',
+    timeOfDay: 12,
+    weather: 'clear',
+    trafficRate: 1
+  });
+}
+
+beforeEach(loadTemplate);
+
+describe('the two halves agree on what tools exist', () => {
+  it('has an executor for every tool the backend offers Claude', async () => {
+    /*
+      The definitions Claude sees live in the Python service and the code that
+      runs them lives here. Renaming one side without the other would leave
+      Claude calling a tool that silently does nothing.
+    */
+    const names = [...backendSource.matchAll(/^\s*_tool\(\s*\n?\s*"([a-z_]+)"/gm)].map(m => m[1]);
+    expect(names.length).toBeGreaterThan(10);
+
+    for (const name of names) {
+      const outcome = await runTool(name, {}, no);
+      expect(outcome.content, name).not.toMatch(/has no tool called/);
+    }
+  });
+});
+
+describe('reading the plan', () => {
+  it('lists every visible building and road with ids Claude can use', async () => {
+    const overview = parse((await runTool('get_city_overview', {}, yes)).content);
+    expect(overview.buildings.length).toBe(cityPlanningData.locations.length);
+    expect(overview.roads.length).toBe(cityPlanningData.roads.length);
+    expect(overview.buildings[0]).toMatchObject({ id: expect.any(String), x: expect.any(Number), z: expect.any(Number) });
+    // Roads name their ends, so the answer can talk about places, not ids.
+    expect(overview.roads[0].fromName).not.toBe(overview.roads[0].from);
+  });
+
+  it('only shows what is drawn, not sectors that are switched off', async () => {
+    useCityStore.setState({ activeSectors: [] });
+    const overview = parse((await runTool('get_city_overview', {}, yes)).content);
+    expect(overview.buildings).toHaveLength(0);
+  });
+
+  it('ranks the traffic report busiest first', async () => {
+    const report = parse((await runTool('get_traffic_report', {}, yes)).content);
+    const saturations = report.busiest.map((l: { saturation: number }) => l.saturation);
+    expect(saturations).toEqual([...saturations].sort((a, b) => b - a));
+    // The template is lightly loaded at noon - a few vehicles an hour per road -
+    // so assert the shape, not a volume the plan does not have.
+    expect(report.busiest.length).toBeGreaterThan(0);
+    expect(report.busiest[0].vehiclesPerHour).toBeGreaterThanOrEqual(0);
+    expect(report.totalVehicleHours).toBeGreaterThanOrEqual(0);
+  });
+
+  it('reports crossings with a delay for each style', async () => {
+    const crossings = parse((await runTool('get_crossings', {}, yes)).content);
+    expect(crossings.length).toBeGreaterThan(0);
+    expect(crossings[0].options.map((o: { style: string }) => o.style)).toContain('roundabout');
+  });
+
+  it('reports site issues as lists, empty when there are none', async () => {
+    const issues = parse((await runTool('get_site_issues', {}, yes)).content);
+    expect(Array.isArray(issues.steepRoads)).toBe(true);
+    expect(Array.isArray(issues.zoningBreaches)).toBe(true);
+  });
+});
+
+describe('add_building', () => {
+  it('places a building and says so', async () => {
+    const outcome = await runTool('add_building', { type: 'School', name: 'Riverside Primary', x: 900, z: 900 }, yes);
+    expect(outcome.isError).toBeFalsy();
+    expect(outcome.change).toMatch(/Riverside Primary/);
+    expect(useCityStore.getState().locations.some(l => l.name === 'Riverside Primary')).toBe(true);
+  });
+
+  it('refuses a spot the UI would refuse, and names what is in the way', async () => {
+    const occupied = cityPlanningData.locations[0];
+    const outcome = await runTool('add_building', {
+      type: 'Shop', name: 'Overlap', x: occupied.position[0], z: occupied.position[2]
+    }, yes);
+
+    expect(outcome.isError).toBe(true);
+    expect(outcome.content).toContain(occupied.name);
+    expect(useCityStore.getState().locations).toHaveLength(cityPlanningData.locations.length);
+    // A refused placement must not leave placement mode armed for the next click.
+    expect(useCityStore.getState().buildingTypeToPlace).toBeNull();
+  });
+
+  it('rejects a type that does not exist', async () => {
+    const outcome = await runTool('add_building', { type: 'Castle', name: 'X', x: 900, z: 900 }, yes);
+    expect(outcome.isError).toBe(true);
+  });
+});
+
+describe('add_road', () => {
+  const [a, b] = cityPlanningData.locations;
+
+  it('connects two buildings with the class asked for', async () => {
+    // Clear any existing link first, so the test owns the connection.
+    useCityStore.setState({
+      roads: useCityStore.getState().roads.filter(r =>
+        !((r.from === a.id && r.to === b.id) || (r.from === b.id && r.to === a.id)))
+    });
+
+    const outcome = await runTool('add_road', { from_building_id: a.id, to_building_id: b.id, road_class: 'main' }, yes);
+    expect(outcome.isError).toBeFalsy();
+
+    const added = useCityStore.getState().roads.find(r => r.from === a.id && r.to === b.id);
+    expect(added?.type).toBe('main');
+  });
+
+  it('leaves the route tool as it found it', async () => {
+    useCityStore.setState({ roadTypeToPlace: 'residential' });
+    await runTool('add_road', { from_building_id: a.id, to_building_id: b.id, road_class: 'main' }, yes);
+    expect(useCityStore.getState().routeStartId).toBeNull();
+    expect(useCityStore.getState().roadTypeToPlace).toBe('residential');
+  });
+
+  it('refuses to duplicate a connection', async () => {
+    const existing = cityPlanningData.roads[0];
+    const outcome = await runTool('add_road', {
+      from_building_id: existing.to, to_building_id: existing.from, road_class: 'secondary'
+    }, yes);
+    expect(outcome.isError).toBe(true);
+    expect(outcome.content).toMatch(/already connected/);
+  });
+
+  it('refuses an id that is not on the plan', async () => {
+    const outcome = await runTool('add_road', { from_building_id: 'nope', to_building_id: b.id, road_class: 'main' }, yes);
+    expect(outcome.isError).toBe(true);
+  });
+});
+
+describe('remove_building', () => {
+  const target = cityPlanningData.locations[0];
+
+  it('asks first, and does nothing when the answer is no', async () => {
+    let asked = '';
+    const outcome = await runTool('remove_building', { building_id: target.id }, {
+      confirm: async q => { asked = q; return false; }
+    });
+
+    expect(asked).toContain(target.name);
+    expect(parse(outcome.content).removed).toBe(false);
+    expect(outcome.change).toBeUndefined();
+    expect(useCityStore.getState().locations.some(l => l.id === target.id)).toBe(true);
+  });
+
+  it('removes the building and the roads serving it when approved', async () => {
+    const outcome = await runTool('remove_building', { building_id: target.id }, yes);
+    const state = useCityStore.getState();
+
+    expect(parse(outcome.content).removed).toBe(true);
+    expect(state.locations.some(l => l.id === target.id)).toBe(false);
+    expect(state.roads.some(r => r.from === target.id || r.to === target.id)).toBe(false);
+  });
+});
+
+describe('the rest of the plan controls', () => {
+  it('rebuilds a crossing, and refuses a key that does not exist', async () => {
+    const [crossing] = parse((await runTool('get_crossings', {}, yes)).content);
+    expect((await runTool('set_crossing_style', { crossing_key: 'nope', style: 'bridge' }, yes)).isError).toBe(true);
+
+    const outcome = await runTool('set_crossing_style', { crossing_key: crossing.key, style: 'bridge' }, yes);
+    expect(outcome.isError).toBeFalsy();
+    expect(useCityStore.getState().crossingStyles[crossing.key]).toBe('bridge');
+  });
+
+  it('regrades roads and reports the earthworks each needs', async () => {
+    const id = cityPlanningData.roads[0].id;
+    const outcome = await runTool('regrade_roads', { road_ids: [id] }, yes);
+
+    expect(useCityStore.getState().gradedRoads).toContain(id);
+    expect(parse(outcome.content).earthworks[0]).toMatchObject({ roadId: id, cutM3: expect.any(Number), fillM3: expect.any(Number) });
+    expect((await runTool('regrade_roads', { road_ids: ['nope'] }, yes)).isError).toBe(true);
+  });
+
+  it('sets the scene conditions within their ranges', async () => {
+    await runTool('set_time_of_day', { hour: 17.5 }, yes);
+    await runTool('set_weather', { weather: 'rain' }, yes);
+    await runTool('set_traffic_level', { multiplier: 1.5 }, yes);
+
+    const s = useCityStore.getState();
+    expect([s.timeOfDay, s.weather, s.trafficRate]).toEqual([17.5, 'rain', 1.5]);
+    expect((await runTool('set_time_of_day', { hour: 30 }, yes)).isError).toBe(true);
+    expect((await runTool('set_traffic_level', { multiplier: 10 }, yes)).isError).toBe(true);
+  });
+
+  it('selects the building it focuses on', async () => {
+    const target = cityPlanningData.locations[2];
+    await runTool('focus_on_building', { building_id: target.id }, yes);
+    expect(useCityStore.getState().selectedLocation?.id).toBe(target.id);
+  });
+});
+
+describe('failures stay inside the conversation', () => {
+  it('answers an unknown tool with an error result, not an exception', async () => {
+    const outcome = await runTool('launch_rockets', {}, yes);
+    expect(outcome.isError).toBe(true);
+  });
+
+  it('answers malformed arguments with an error result', async () => {
+    for (const input of [null, 'text', 42, { x: 'not a number' }]) {
+      const outcome = await runTool('add_building', input, yes);
+      expect(outcome.isError).toBe(true);
+    }
+  });
+});

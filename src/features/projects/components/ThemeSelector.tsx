@@ -22,15 +22,15 @@ export function ThemeSelector({ selectedTheme, onThemeChange }: ThemeSelectorPro
                     type="button"
                     onClick={() => onThemeChange(theme.id)}
                     className={`p-4 rounded-lg border-2 transition-all ${selectedTheme === theme.id
-                        ? 'border-blue-500 shadow-md'
-                        : 'border-transparent hover:border-gray-200 dark:hover:border-gray-600 bg-white dark:bg-gray-700'
+                        ? 'border-sky-500 shadow-md'
+                        : 'border-transparent hover:border-slate-200 dark:hover:border-slate-600 bg-white dark:bg-slate-700'
                         }`}
                 >
                     <div
                         className="w-full h-4 rounded mb-2"
                         style={{ backgroundColor: theme.color }}
                     />
-                    <span className="text-sm text-gray-900 dark:text-white">{theme.label}</span>
+                    <span className="text-sm text-slate-900 dark:text-white">{theme.label}</span>
                 </button>
             ))}
         </div>

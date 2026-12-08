@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, Loader2, Trash2, X, Filter, Search, Grid, List } from 'lucide-react';
 import { DarkModeToggle } from '../../components/DarkModeToggle';
@@ -5,6 +6,7 @@ import { useDashboard, SortOption, FilterType } from './hooks/useDashboard';
 import { ProjectList } from './components/ProjectList';
 
 export function Dashboard() {
+    useEffect(() => { document.title = 'Projects · 3D City Planner'; }, []);
     const dashboardState = useDashboard();
     const {
         loading,
@@ -70,6 +72,9 @@ export function Dashboard() {
                 {/* Header */}
                 <div className="mb-7 flex flex-col sm:flex-row sm:items-end sm:justify-between">
                     <div>
+                        <Link to="/" className="mb-2 inline-block text-xs font-medium text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-sky-400">
+                            ← 3D City Planner
+                        </Link>
                         <h1 className="text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">Projects</h1>
                         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Manage and organise your city planning projects</p>
                     </div>

@@ -3,21 +3,54 @@ from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
 from app.core.config import settings
-from app.db.database import connect_to_mongo, close_mongo_connection, init_db
-from app.api.routes import auth, projects
+from app.db.relational import init_relational_db
+from app.services import jobs as job_service
+from app.api.routes import scenarios, jobs as jobs_routes, terrain
+from app.api.routes import osm, assistant
+
+"""
+The legacy Mongo-backed half is imported defensively.
+
+Making MONGODB_URL optional was not enough on its own: `motor` and the Beanie
+document models are imported at module scope, so without those packages
+installed the whole service failed to start — including the parts that have
+nothing to do with Mongo. Configuration and installation are separate
+questions, and neither should be able to take down the rest of the API.
+"""
+try:
+    from app.api.routes import auth, projects
+    from app.db.database import connect_to_mongo, close_mongo_connection, init_db
+    LEGACY_AVAILABLE = True
+except ImportError as exc:  # pragma: no cover - depends on what is installed
+    print(f"[info] legacy document API unavailable ({exc.name} not installed)")
+    LEGACY_AVAILABLE = False
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Handle startup and shutdown events"""
     # Startup
-    print("🚀 Starting up City Planning API...")
-    await connect_to_mongo()
-    await init_db()
-    print("✅ Database initialized and ready")
+    print("[info] starting City Planning API")
+
+    # Scenarios and jobs. Always available; needs no external service.
+    init_relational_db()
+    print("[info] relational store ready")
+
+    # Legacy document store, only when configured. Previously a hard
+    # requirement, which meant no Mongo instance meant no API at all.
+    if LEGACY_AVAILABLE and settings.MONGODB_URL:
+        await connect_to_mongo()
+        await init_db()
+        print("[info] document store ready")
+    else:
+        print("[info] legacy project endpoints disabled")
+
     yield
+
     # Shutdown
-    print("🔴 Shutting down...")
-    await close_mongo_connection()
+    print("[info] shutting down")
+    job_service.shutdown(wait=False)
+    if LEGACY_AVAILABLE and settings.MONGODB_URL:
+        await close_mongo_connection()
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -35,8 +68,15 @@ app.add_middleware(
 )
 
 # Include routers
-app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
-app.include_router(projects.router, prefix="/api/v1/projects", tags=["Projects"])
+if LEGACY_AVAILABLE:
+    app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
+    app.include_router(projects.router, prefix="/api/v1/projects", tags=["Projects"])
+
+app.include_router(scenarios.router, prefix="/api/v1/scenarios", tags=["Scenarios"])
+app.include_router(terrain.router, prefix="/api/v1/scenarios", tags=["Terrain"])
+app.include_router(osm.router, prefix="/api/v1/scenarios", tags=["OpenStreetMap"])
+app.include_router(jobs_routes.router, prefix="/api/v1/jobs", tags=["Jobs"])
+app.include_router(assistant.router, prefix="/api/v1/assistant", tags=["Assistant"])
 
 @app.get("/")
 async def root():

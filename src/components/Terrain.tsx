@@ -6,25 +6,13 @@ import { getBuildingDimensions } from '../utils/buildingDimensions';
 import { isPlacementClear, MIN_BUILDING_GAP } from '../utils/buildingCollision';
 import * as THREE from 'three';
 import {
-  elevationAt, groundLevelFor, raycastTerrain, hillshadeAt, slopeAt, TERRAIN_RELIEF
+  GROUND_EXTENT, GROUND_SEGMENTS,
+  elevationAt, groundLevelFor, raycastTerrain, hillshadeAt, slopeAt, terrainStats
 } from '../utils/terrain';
 
-/** How far the ground reaches, in metres. */
-const GROUND_EXTENT = 4000;
+// The mesh's extent and spacing are owned by terrain.ts, which defines the
+// ground as exactly this mesh's surface.
 
-/*
-  10 m between samples rather than the roads' 8 m.
-
-  The ground has to reach far enough that its edge is lost in the fog — at a
-  1200 m half-extent the square rim was only about half fogged and stood out
-  against the sky from any low angle. Reaching 2000 m at 8 m spacing would cost
-  half a million triangles, so the sampling is relaxed just far enough to keep
-  the count sane while staying finer than the road surface offset: the chord
-  between two samples sags well under the 8 cm a road sits above the ground, so
-  no carriageway sinks into a hillside.
-*/
-const GROUND_SAMPLE = 10;
-const GROUND_SEGMENTS = Math.round(GROUND_EXTENT / GROUND_SAMPLE);
 
 /** Snap placement to a grid so hand-placed buildings line up with each other. */
 const GRID_STEP = 10;
@@ -41,9 +29,13 @@ const snap = (v: number) => Math.round(v / GRID_STEP) * GRID_STEP;
  * to belong to a component instance at all.
  */
 let cachedGround: THREE.BufferGeometry | null = null;
+let cachedEpoch = -1;
 
-function groundGeometry(): THREE.BufferGeometry {
-  if (cachedGround) return cachedGround;
+function groundGeometry(epoch: number): THREE.BufferGeometry {
+  // Rebuilt when the ground itself changes — loading measured elevation has to
+  // replace the mesh, not just the function future callers will use.
+  if (cachedGround && cachedEpoch === epoch) return cachedGround;
+  cachedGround?.dispose();
 
   const geometry = new THREE.PlaneGeometry(
     GROUND_EXTENT, GROUND_EXTENT, GROUND_SEGMENTS, GROUND_SEGMENTS
@@ -54,6 +46,10 @@ function groundGeometry(): THREE.BufferGeometry {
   const valley = new THREE.Color('#4d7350');
   const upland = new THREE.Color('#8a8f63');
   const shade = new THREE.Color();
+
+  const { minHeight, maxHeight } = terrainStats();
+  // Guard against a dead-flat site, where the ramp would divide by zero.
+  const heightSpan = Math.max(1, maxHeight - minHeight);
 
   // The plane is rotated flat by the mesh, so its local Y is world -Z and its
   // local Z is world up.
@@ -68,8 +64,13 @@ function groundGeometry(): THREE.BufferGeometry {
       on to reveal the landform: at the default site it stands 89° up at noon,
       lighting every slope equally, and the ground read as a flat green sheet
       however far it was actually displaced.
+
+      The ramp is stretched over the ground's own range rather than the
+      synthetic relief constant. Measured Pune terrain spans 37 m, not 60, so
+      against the fixed figure it only ever reached 0.70 of the ramp — the
+      upland tint was unreachable and every hillside stayed the same green.
     */
-    const t = Math.min(1, Math.max(0, height / TERRAIN_RELIEF + 0.5));
+    const t = Math.min(1, Math.max(0, (height - minHeight) / heightSpan));
     shade.copy(valley).lerp(upland, t);
     shade.multiplyScalar(0.6 + 0.75 * hillshadeAt(x, z));
 
@@ -101,6 +102,7 @@ function groundGeometry(): THREE.BufferGeometry {
   geometry.computeVertexNormals();
 
   cachedGround = geometry;
+  cachedEpoch = epoch;
   return geometry;
 }
 
@@ -137,7 +139,8 @@ export function Terrain() {
   const [ghost, setGhost] = useState<Vec3 | null>(null);
   const placingRef = useRef(false);
 
-  const ground = useMemo(() => groundGeometry(), []);
+  const epoch = useCityStore(s => s.groundEpoch);
+  const ground = useMemo(() => groundGeometry(epoch), [epoch]);
 
   // Shared table rather than a local copy — this component used to carry its
   // own duplicate of the footprint sizes, which drifted from the real ones.

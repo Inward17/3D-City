@@ -1,12 +1,11 @@
 import { useRef, useMemo, useEffect } from 'react';
 import { useCityStore } from '../../store/cityStore';
 import { Location, Road } from '../../types/city';
-import {
-  STREET_LAMP, STREET_TREE, BENCH, ROAD_WIDTH, PAVEMENT_WIDTH
-} from '../../utils/scale';
+import { STREET_LAMP, STREET_TREE, BENCH } from '../../utils/scale';
 import * as THREE from 'three';
 import { placeOnGround } from '../../utils/terrain';
-import { sampleAlongPath, surfaceHeightBeside } from '../../utils/roadGeometry';
+import {sampleAlongPath} from '../../utils/roadGeometry';
+import { levelAt, corridorSection } from '../../utils/corridor';
 import { distanceToNearestBuilding } from '../../utils/buildingCollision';
 import { RoadNetwork } from '../../utils/roadNetwork';
 import { useRoadNetwork } from '../../hooks/useRoadNetwork';
@@ -92,7 +91,8 @@ function generateAssetPositions(
   for (const entry of network.roads) {
     // Measured from this road's own kerb, not from a one-size-fits-all figure.
     const offset =
-      ROAD_WIDTH[entry.road.type] / 2 + PAVEMENT_WIDTH * kerbFactor;
+      corridorSection(entry.road.type).kerb +
+      corridorSection(entry.road.type).footwayWidth * kerbFactor;
 
     for (const { point, tangent } of sampleAlongPath(entry.path, spacing)) {
       // Left-hand normal in plan; the two sides are the two pavements.
@@ -108,9 +108,9 @@ function generateAssetPositions(
           diagonal of anything above about 25 m across — so furniture stood
           inside the larger buildings.
         */
-        if (distanceToNearestBuilding(x, z, locations) < PAVEMENT_WIDTH) continue;
+        if (distanceToNearestBuilding(x, z, locations) < corridorSection(entry.road.type).footwayWidth) continue;
 
-        positions.push(new THREE.Vector3(x, surfaceHeightBeside(point, x, z), z));
+        positions.push(new THREE.Vector3(x, levelAt(point, x, z), z));
         rotations.push(Math.atan2(tangent.x, tangent.y) + (side > 0 ? 0 : Math.PI));
       }
     }
@@ -239,6 +239,17 @@ export function InstancedStreetAssets({ locations, roads }: InstancedStreetAsset
   // furniture follows exactly the road the user can see.
   const network = useRoadNetwork(locations, roads);
 
+  /*
+    Rebuilt when the ground changes, not only when the layout does.
+
+    Everything here stands on `elevationAt`, which reports the *finished*
+    ground — natural terrain plus any road earthworks. Regrading a road digs a
+    cutting after the network has already been rebuilt, so a memo keyed only on
+    the layout keeps positions measured against ground that no longer exists,
+    and its contents end up buried or floating.
+  */
+  const groundEpoch = useCityStore(s => s.groundEpoch);
+
   const assetData = useMemo(() => {
     const out = {} as Record<AssetType, { positions: THREE.Vector3[]; rotations: number[] }>;
     (Object.keys(ASSETS) as AssetType[]).forEach(type => {
@@ -247,7 +258,11 @@ export function InstancedStreetAssets({ locations, roads }: InstancedStreetAsset
       );
     });
     return out;
-  }, [network, locations]);
+  /* eslint-disable-next-line react-hooks/exhaustive-deps --
+     groundEpoch is not read here: it is the version of the module-level
+     terrain that `elevationAt` samples, which the linter cannot see. Without
+     it this memo never notices the ground being excavated underneath it. */
+  }, [network, locations, groundEpoch]);
 
   return (
     <group name="instanced-street-assets">

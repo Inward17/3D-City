@@ -43,20 +43,253 @@ export const TERRAIN_SCALE = 600;
 export const MAX_ROAD_GRADE = 0.08;
 
 /**
- * Ground height at a point.
+ * A measured heightfield covering the site, downloaded from the backend.
  *
- * Three summed waves at incommensurable wavelengths: enough to read as real
- * topography without repeating, and cheap enough to call per vertex and per
- * road sample. Deliberately not random — a heightfield that changed between
- * runs would make two versions of a scheme incomparable.
+ * `size * size` metres, row-major, rows running north to south and columns
+ * west to east — matching the +X east / -Z north convention the viewer uses,
+ * so no transposing is needed on either side.
  */
-export function elevationAt(x: number, z: number): number {
+export interface Heightfield {
+  /** Half-width of the covered square, in metres. */
+  extentM: number;
+  /** Samples along one edge. */
+  size: number;
+  /** Metres between samples. */
+  spacingM: number;
+  heights: Float32Array;
+}
+
+/*
+  The measured ground, when there is one.
+
+  Module-level rather than passed around because `elevationAt` is called
+  synchronously tens of thousands of times — once per ground vertex, per road
+  sample, per tree, per raycast step — and threading a parameter through every
+  one of those call sites, or making them async, is not an option. One
+  download, then the same pure function everything already uses.
+*/
+let measured: Heightfield | null = null;
+
+/*
+  Counter bumped whenever the ground changes.
+
+  Geometry built from `elevationAt` is cached hard — the ground mesh is a
+  module-level singleton, the road network memoises on its inputs, and neither
+  has any idea the terrain underneath them moved. Without a version to key on,
+  loading real elevation would change every future call and none of the
+  geometry already built from it: a city still standing on synthetic hills.
+*/
+let epoch = 0;
+
+/** Install real terrain. Passing null returns the app to synthetic ground. */
+export function setHeightfield(field: Heightfield | null): void {
+  if (measured === field) return;
+  measured = field;
+  epoch += 1;
+
+}
+
+/** Which version of the ground the current geometry should be built from. */
+export function terrainEpoch(): number {
+  return epoch;
+}
+
+export function hasMeasuredTerrain(): boolean {
+  return measured !== null;
+}
+
+/**
+ * Synthetic ground: three summed waves at incommensurable wavelengths.
+ *
+ * Retained as the fallback, so the viewer still works offline and with no
+ * backend. Deliberately not random — a heightfield that changed between runs
+ * would make two versions of a scheme incomparable.
+ */
+export function syntheticElevationAt(x: number, z: number): number {
   const broad = Math.sin(x / TERRAIN_SCALE) * Math.cos(z / (TERRAIN_SCALE * 1.31));
   const ridge = Math.sin((x + z * 0.7) / (TERRAIN_SCALE * 0.57)) * 0.42;
   const detail = Math.cos((x * 1.3 - z) / (TERRAIN_SCALE * 0.33)) * 0.17;
 
   // Scaled so the three waves together span roughly TERRAIN_RELIEF.
   return (broad + ridge + detail) * (TERRAIN_RELIEF / 3.18);
+}
+
+/**
+ * The source data: the measured heightfield when there is one, bilinear between
+ * its samples, or the synthetic surface. Not what is drawn - see
+ * naturalElevationAt.
+ */
+export function sourceElevationAt(x: number, z: number): number {
+  if (measured === null) return syntheticElevationAt(x, z);
+
+  const { extentM, size, spacingM, heights } = measured;
+
+  /*
+    Bilinear, not nearest: the grid is coarser than the geometry sampled from
+    it, and nearest-neighbour would put a step at every cell boundary. A road
+    crossing one would register that step as a sudden gradient.
+  */
+  const column = (x + extentM) / spacingM;
+  const row = (z + extentM) / spacingM;
+
+  const c0 = Math.min(Math.max(Math.floor(column), 0), size - 1);
+  const r0 = Math.min(Math.max(Math.floor(row), 0), size - 1);
+  const c1 = Math.min(c0 + 1, size - 1);
+  const r1 = Math.min(r0 + 1, size - 1);
+
+  const fc = Math.min(Math.max(column - c0, 0), 1);
+  const fr = Math.min(Math.max(row - r0, 0), 1);
+
+  const top = heights[r0 * size + c0] * (1 - fc) + heights[r0 * size + c1] * fc;
+  const bottom = heights[r1 * size + c0] * (1 - fc) + heights[r1 * size + c1] * fc;
+
+  return top * (1 - fr) + bottom * fr;
+}
+
+/** How far the drawn ground reaches, edge to edge, in metres. */
+export const GROUND_EXTENT = 4000;
+
+/*
+  Spacing of the drawn ground mesh.
+
+  10 m rather than the roads' 8 m: the ground has to reach far enough that its
+  edge is lost in the fog, and at 8 m spacing over 4 km that is half a million
+  triangles. Coarser is fine *because* naturalElevationAt below returns this
+  mesh's own surface, so nothing standing on the ground can disagree with it.
+*/
+export const GROUND_SAMPLE = 10;
+export const GROUND_SEGMENTS = Math.round(GROUND_EXTENT / GROUND_SAMPLE);
+
+// Float64: these are the ground's definition, not render data, so keep them exact.
+let nodes: Float64Array | null = null;
+let nodesEpoch = -1;
+
+/** Source heights at every ground-mesh vertex, rebuilt when the ground changes. */
+function groundNodes(): Float64Array {
+  if (nodes && nodesEpoch === epoch) return nodes;
+  const n = GROUND_SEGMENTS + 1;
+  const half = GROUND_EXTENT / 2;
+  const next = new Float64Array(n * n);
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      next[j * n + i] = sourceElevationAt(-half + i * GROUND_SAMPLE, -half + j * GROUND_SAMPLE);
+    }
+  }
+  nodes = next;
+  nodesEpoch = epoch;
+  return next;
+}
+
+/**
+ * Ground height at a point before anything is built, in metres - exactly the
+ * surface that is drawn.
+
+ * The drawn ground is a mesh of triangles with a vertex every 10 m; the
+ * heightfield underneath has a sample every 6 m. The two are different
+ * surfaces, and on the real Pune terrain the mesh strayed from the heightfield
+ * by up to half a metre between its vertices. Everything else - roads, lawns,
+ * footways, junctions, trees - was draped on the heightfield, so wherever the
+ * mesh bulged more than the 8 cm a road stands proud, the grass was drawn
+ * straight through the tarmac.
+ *
+ * So the ground is defined as the mesh: the same vertices, and the same
+ * diagonal through each cell that three.js's PlaneGeometry uses. A road draped
+ * on this lies on what is on screen, not on a surface nobody can see.
+ *
+ * Roads are routed against *this*, never against the finished ground. A road
+ * that read the excavation it had itself caused would sink a little further
+ * every time the network was rebuilt.
+ */
+export function naturalElevationAt(x: number, z: number): number {
+  const half = GROUND_EXTENT / 2;
+  const gx = (x + half) / GROUND_SAMPLE;
+  const gz = (z + half) / GROUND_SAMPLE;
+  if (gx < 0 || gz < 0 || gx >= GROUND_SEGMENTS || gz >= GROUND_SEGMENTS) {
+    return sourceElevationAt(x, z);
+  }
+
+  const n = GROUND_SEGMENTS + 1;
+  const h = groundNodes();
+  const i = Math.floor(gx);
+  const j = Math.floor(gz);
+  const fx = gx - i;
+  const fz = gz - j;
+
+  const h00 = h[j * n + i];
+  const h10 = h[j * n + i + 1];
+  const h01 = h[(j + 1) * n + i];
+  const h11 = h[(j + 1) * n + i + 1];
+
+  // PlaneGeometry splits each cell along the diagonal from (x0, z1) to (x1, z0).
+  return fx + fz <= 1
+    ? h00 + fx * (h10 - h00) + fz * (h01 - h00)
+    : h11 + (1 - fx) * (h01 - h11) + (1 - fz) * (h10 - h11);
+}
+
+/**
+ * Earthworks a road requires of the ground.
+ *
+ * Retained as a shape, and deliberately no longer applied to the terrain.
+ *
+ * Roads were once regraded with as much cut as fill, which is the cheaper
+ * scheme, and the cuttings then had to be excavated out of the ground mesh.
+ * That never worked: the mesh is sampled every ten metres or so, a half-metre
+ * cutting is far finer than that, and every rule for reconciling one corridor
+ * with its neighbours failed in a different direction — nearest let one road
+ * impose its level on another, lowest dragged the ground out from under a
+ * road, and averaging lifted it over the top. Measured against the shipped
+ * layout on real terrain, excavating turned five stray samples of ground
+ * standing 5 cm proud of a carriageway into forty at two thirds of a metre.
+ *
+ * Roads are now graded entirely on fill, so nothing needs digging out and the
+ * ground is simply the ground. The embankment underneath is drawn with the
+ * road, where it can be as fine as it needs to be.
+ */
+export interface Earthwork {
+  /** Graded centreline. `y` is the formation level the road is laid on. */
+  path: THREE.Vector3[];
+  /** Centre to the edge of the formation: carriageway plus its pavements. */
+  halfWidth: number;
+}
+
+/** Horizontal run per metre of height on a cut or embankment face. */
+export const EARTHWORK_BATTER = 3;
+
+const groundVersion = 0;
+
+/**
+ * Accepted and ignored, so callers need not know the ground is untouched.
+ *
+ * Kept rather than deleted because the road network still computes what a
+ * regrade would move, and the panel still reports the volume.
+ */
+export function setEarthworks(works: Earthwork[] | null): void {
+  void works;
+}
+
+export function hasEarthworks(): boolean {
+  return false;
+}
+
+/**
+ * Which version of the ground the current geometry reflects.
+ *
+ * Still separate from `terrainEpoch` so consumers that key on the finished
+ * ground keep working, and so reinstating a real excavation later needs no
+ * changes outside this file.
+ */
+export function groundEpoch(): number {
+  return epoch + groundVersion;
+}
+
+/**
+ * Ground height at a point, in metres.
+ *
+ * The natural surface. Everything standing on the ground — the mesh itself,
+ * every tree, lamp and bench, and the picking ray — goes through here.
+ */
+export function elevationAt(x: number, z: number): number {
+  return naturalElevationAt(x, z);
 }
 
 /** Downhill gradient vector at a point, as (dy/dx, dy/dz). */
@@ -91,17 +324,100 @@ export function slopeDegreesAt(x: number, z: number): number {
  * any more than a contour map's does.
  */
 export const HILLSHADE_AZIMUTH = (315 * Math.PI) / 180;
-export const HILLSHADE_STRENGTH = 9;
+
+/**
+ * Where a one-sigma slope lands, as a distance from mid-grey.
+ *
+ * Replaces a fixed exaggeration factor, which was necessarily calibrated
+ * against one particular surface. Tuned for the synthetic ground, a factor of
+ * 9 drove real Pune terrain — steeper, and sampled far finer — to 0.00 and
+ * 1.00 across the site: every slope pinned to pure black or pure white, which
+ * is what turned the aerial view into a blotchy green mess.
+ */
+const HILLSHADE_CONTRAST = 0.35;
+
+/** Slope scaling that puts a one-sigma gradient at HILLSHADE_CONTRAST. */
+const HILLSHADE_SIGMA = Math.atanh(2 * HILLSHADE_CONTRAST);
+
+export interface TerrainStats {
+  minHeight: number;
+  maxHeight: number;
+  /** Multiplier that puts a typical slope at HILLSHADE_CONTRAST from mid-grey. */
+  shadeStrength: number;
+}
+
+let stats: TerrainStats | null = null;
+let statsEpoch = -1;
+
+/**
+ * What the ground currently underfoot actually looks like.
+ *
+ * Both the height tint and the hillshade need to know the range they are
+ * working over, and neither can be a constant: the synthetic surface spans
+ * 60 m by construction, while a real site spans whatever it spans — Pune is
+ * 37 m. Hard-coding the synthetic figures meant measured terrain used only
+ * the middle of the colour ramp and never reached the upland tint, so a
+ * genuine hillside rendered as flat green.
+ *
+ * Measured once per terrain and cached, since it costs a few thousand
+ * samples and the answer only changes when the ground does.
+ */
+export function terrainStats(): TerrainStats {
+  if (stats && statsEpoch === epoch) return stats;
+
+  // Over the area the city occupies and the camera looks at, rather than the
+  // full mesh: the outer ring is clamped edge values and would flatten the
+  // range with ground nobody is looking at.
+  const reach = measured ? measured.extentM : 1000;
+  const step = (2 * reach) / 64;
+
+  let minHeight = Infinity;
+  let maxHeight = -Infinity;
+  let sumSquares = 0;
+  let count = 0;
+
+  for (let x = -reach; x <= reach; x += step) {
+    for (let z = -reach; z <= reach; z += step) {
+      minHeight = Math.min(minHeight, elevationAt(x, z));
+      maxHeight = Math.max(maxHeight, elevationAt(x, z));
+
+      const [dx, dz] = gradientAt(x, z);
+      const lit =
+        dx * Math.cos(HILLSHADE_AZIMUTH) + dz * Math.sin(HILLSHADE_AZIMUTH);
+      sumSquares += lit * lit;
+      count++;
+    }
+  }
+
+  const rms = Math.sqrt(sumSquares / Math.max(1, count));
+
+  stats = {
+    minHeight,
+    maxHeight,
+    // Bounded so dead-flat ground cannot divide by ~zero and amplify the
+    // floating-point noise in its own gradient into visible contours.
+    shadeStrength: Math.min(60, HILLSHADE_SIGMA / Math.max(rms, 1e-4))
+  };
+  statsEpoch = epoch;
+  return stats;
+}
 
 export function hillshadeAt(x: number, z: number): number {
   const [dx, dz] = gradientAt(x, z);
 
-  // Slope component facing the light, exaggerated because real gradients here
-  // are a few percent and would otherwise be invisible.
+  // Slope component facing the light, scaled to this particular ground so a
+  // typical slope reads as shading rather than saturating to black or white.
   const lit =
     dx * Math.cos(HILLSHADE_AZIMUTH) + dz * Math.sin(HILLSHADE_AZIMUTH);
 
-  return Math.min(1, Math.max(0, 0.5 + lit * HILLSHADE_STRENGTH));
+  /*
+    Compressed rather than clipped. Ground gradients are heavy-tailed — a few
+    steep faces sit far outside the typical slope — so a linear scale wide
+    enough to show ordinary relief pinned roughly a fifth of the site to flat
+    black or flat white, losing all detail exactly where the ground is most
+    interesting. tanh approaches the limits without ever reaching them.
+  */
+  return 0.5 + 0.5 * Math.tanh(lit * terrainStats().shadeStrength);
 }
 
 export interface Grade {
@@ -109,6 +425,16 @@ export interface Grade {
   overall: number;
   /** Steepest uphill section along the way. */
   steepest: number;
+  /**
+   * Steepest section in either direction.
+   *
+   * Separate from `steepest` because the two answer different questions. The
+   * traffic model only penalises climbing, so it wants the uphill figure; but
+   * whether a road can be *built* does not care which way it runs — a 12%
+   * descent is exactly as impassable to a loaded lorry as a 12% climb, and a
+   * road measured only uphill would report a plunging hillside as flat.
+   */
+  steepestAbsolute: number;
   /** Total climb, metres — what a cyclist or a lorry actually feels. */
   ascent: number;
   descent: number;
@@ -122,10 +448,13 @@ export interface Grade {
  * section rather than its average.
  */
 export function gradeOf(path: THREE.Vector3[]): Grade {
-  if (path.length < 2) return { overall: 0, steepest: 0, ascent: 0, descent: 0 };
+  if (path.length < 2) {
+    return { overall: 0, steepest: 0, steepestAbsolute: 0, ascent: 0, descent: 0 };
+  }
 
   let run = 0;
   let steepest = 0;
+  let steepestAbsolute = 0;
   let ascent = 0;
   let descent = 0;
 
@@ -138,6 +467,7 @@ export function gradeOf(path: THREE.Vector3[]): Grade {
     const rise = b.y - a.y;
     run += horizontal;
     steepest = Math.max(steepest, rise / horizontal);
+    steepestAbsolute = Math.max(steepestAbsolute, Math.abs(rise / horizontal));
     if (rise > 0) ascent += rise;
     else descent -= rise;
   }
@@ -148,6 +478,7 @@ export function gradeOf(path: THREE.Vector3[]): Grade {
   return {
     overall: run > 0 ? (last.y - first.y) / run : 0,
     steepest,
+    steepestAbsolute,
     ascent,
     descent
   };

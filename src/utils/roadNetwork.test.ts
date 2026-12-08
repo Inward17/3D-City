@@ -1,18 +1,24 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import * as THREE from 'three';
 import {
-  buildRoadNetwork, drivingCurve, roadKeepOuts, maxBuildableSize
+  buildRoadNetwork, drivingCurve, roadKeepOuts, maxBuildableSize, steepRoads,
+  RoadNetwork
 } from './roadNetwork';
+import { levelAtNearest, corridorSection } from './corridor';
 import {
-  elevatePath, BRIDGE_CLEARANCE, crossingKey, CrossingStyle, roundaboutRadii,
-  fitRoundabout, ROUNDABOUT_BUILDING_GAP
+  elevatePath, BRIDGE_CLEARANCE, BRIDGE_RAMP, crossingKey, CrossingStyle,
+  roundaboutRadii, fitRoundabout, ROUNDABOUT_BUILDING_GAP, bridgeSpans, Crossing
 } from './roadCrossings';
 import {
   distanceToNearestBuilding, maxDimensionsFor, footprintOf, footprintsIntersect
 } from './buildingCollision';
 import { DESIGN_LIMITS, getEffectiveDimensions } from './buildingDimensions';
+import { setHeightfield, gradeOf, MAX_ROAD_GRADE, EARTHWORK_BATTER } from './terrain';
+import { createEmbankment } from './roadGeometry';
+import { pavementWidthFor } from './footpath';
+import { cityPlanningData } from '../data/cityPlanningData';
 import { buildingRadius } from './roadRouting';
-import { ROAD_SURFACE_Y, CAR, PAVEMENT_WIDTH } from './scale';
+import { ROAD_SURFACE_Y, CAR, PAVEMENT_WIDTH, ROAD_WIDTH } from './scale';
 import { elevationAt } from './terrain';
 import { Location, Road } from '../types/city';
 
@@ -235,12 +241,20 @@ describe('findCrossings', () => {
     });
 
     it('stays on the ground — a roundabout is an at-grade junction', () => {
-      // "Flat" means following the terrain, not sitting at a fixed height:
-      // roads take their level from the ground they are built on.
+      /*
+        "Flat" means following the terrain, not sitting at a fixed height: roads
+        take their level from the ground they are built on.
+
+        To within a few millimetres rather than to five decimal places.
+        Levelling the arms of a crossing to a common height moves an ungraded
+        roundabout by the difference between the two centre-lines' chords
+        across the drawn ground mesh - under a millimetre here, and far below
+        anything this model claims to resolve.
+      */
       const net = network();
       for (const entry of net.roads) {
         for (const p of entry.path) {
-          expect(p.y).toBeCloseTo(elevationAt(p.x, p.z) + ROAD_SURFACE_Y, 5);
+          expect(p.y).toBeCloseTo(elevationAt(p.x, p.z) + ROAD_SURFACE_Y, 2);
         }
       }
     });
@@ -785,5 +799,625 @@ describe('maxBuildableSize never reports a ceiling below the current size', () =
       expect(solved.depth, `depth cap under handle at width ${width}`)
         .toBeGreaterThanOrEqual(20);
     }
+  });
+});
+
+describe('steepRoads', () => {
+  /*
+    The first thing real elevation tells you: a layout drawn on generated
+    ground can be quietly impossible on the real hillside. This is what turns
+    that from a silent fact into a warning.
+  */
+  const cityOn = (field: Parameters<typeof setHeightfield>[0]) => {
+    setHeightfield(field);
+    const locations = [at('low', -300, 0), at('high', 300, 0)];
+    return buildRoadNetwork(locations, [link('r', 'low', 'high', 'main')], {});
+  };
+
+  /** A measured grid with a constant gradient across it. */
+  const slopeField = (grade: number) => {
+    const size = 81;
+    const extentM = 800;
+    const spacingM = (2 * extentM) / (size - 1);
+    const heights = new Float32Array(size * size);
+    for (let row = 0; row < size; row++) {
+      for (let col = 0; col < size; col++) {
+        heights[row * size + col] = grade * (-extentM + col * spacingM);
+      }
+    }
+    return { extentM, size, spacingM, heights };
+  };
+
+  afterEach(() => setHeightfield(null));
+
+  it('says nothing about a gentle site', () => {
+    expect(steepRoads(cityOn(slopeField(0.03)))).toEqual([]);
+  });
+
+  it('flags a road past the buildable limit', () => {
+    const found = steepRoads(cityOn(slopeField(0.12)));
+    expect(found).toHaveLength(1);
+    expect(found[0].steepest).toBeCloseTo(0.12, 2);
+  });
+
+  it('flags a steep descent as readily as a climb', () => {
+    /*
+      Direction is irrelevant to whether a road can be built: a 12% drop is as
+      impassable to a loaded lorry as a 12% climb. Measuring only the uphill
+      would report a plunging hillside as flat.
+    */
+    const found = steepRoads(cityOn(slopeField(-0.12)));
+    expect(found).toHaveLength(1);
+    expect(found[0].overall).toBeLessThan(0);
+    expect(found[0].steepest).toBeGreaterThan(MAX_ROAD_GRADE);
+  });
+
+  it('judges by the worst pitch, not the average', () => {
+    // A road that is gentle overall but rears up briefly is still unbuildable.
+    setHeightfield(null);
+    const path = [
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(200, 2, 0),      // 1%
+      new THREE.Vector3(220, 6, 0),      // 20% over 20 m
+      new THREE.Vector3(420, 8, 0)       // 1%
+    ];
+    const grade = gradeOf(path);
+    expect(Math.abs(grade.overall)).toBeLessThan(MAX_ROAD_GRADE);
+    expect(grade.steepestAbsolute).toBeGreaterThan(MAX_ROAD_GRADE);
+  });
+
+  it('ignores bridge ramps, which are structures rather than ground', () => {
+    // Otherwise every bridge is reported as an unbuildable hill and the real
+    // warnings are lost among them.
+    const locations = [
+      at('a', -200, 0), at('b', 200, 0), at('c', 0, -200), at('d', 0, 200)
+    ];
+    const roads = [link('r1', 'a', 'b', 'main'), link('r2', 'c', 'd', 'main')];
+    const network = buildRoadNetwork(locations, roads, {
+      [crossingKey('r1', 'r2')]: 'bridge'
+    });
+
+    expect(steepRoads(network).some(r => r.roadId === 'r1')).toBe(false);
+  });
+
+  it('reports the worst offender first', () => {
+    setHeightfield(slopeField(0.15));
+    const locations = [
+      at('a', -300, 0), at('b', 300, 0), at('c', -100, 0), at('d', 100, 0)
+    ];
+    const network = buildRoadNetwork(locations, [
+      link('long', 'a', 'b', 'main'), link('short', 'c', 'd', 'main')
+    ], {});
+
+    const found = steepRoads(network);
+    for (let i = 1; i < found.length; i++) {
+      expect(found[i - 1].steepest).toBeGreaterThanOrEqual(found[i].steepest);
+    }
+  });
+
+  it('stays quiet on the synthetic surface the app ships with', async () => {
+    /*
+      The generated relief was chosen to keep every road inside the limit, so a
+      warning there would be a false alarm on every project — and would train
+      the user to ignore the real ones.
+    */
+    setHeightfield(null);
+    const { cityPlanningData } = await import('../data/cityPlanningData');
+    const network = buildRoadNetwork(
+      cityPlanningData.locations, cityPlanningData.roads, {}
+    );
+    expect(steepRoads(network)).toEqual([]);
+  });
+});
+
+describe('the shipped templates have junctions', () => {
+  /*
+    They had none. Every road ran between two buildings and terminated there,
+    so no two ever met away from a building — and signals, roundabouts,
+    bridges and the junction delay the assignment model charges were all
+    present in the code and inert in the shipped city. A new project offered
+    an Intersections panel with nothing in it, and traffic that never stopped
+    because there was nothing to stop at.
+
+    Kept as a property of the templates rather than a count, so the layouts
+    stay free to change.
+  */
+  it.each([
+    ['planning', () => import('../data/cityPlanningData').then(m => m.cityPlanningData)],
+    ['corporate', () => import('../data/corporateCampusData').then(m => m.corporateCampusData)]
+  ])('%s has roads that cross other roads', async (_name, load) => {
+    const data = await load();
+    const network = buildRoadNetwork(data.locations, data.roads, {});
+
+    expect(network.crossings.length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['planning', () => import('../data/cityPlanningData').then(m => m.cityPlanningData)],
+    ['corporate', () => import('../data/corporateCampusData').then(m => m.corporateCampusData)]
+  ])('%s has somewhere a roundabout would actually fit', async (_name, load) => {
+    // A junction too hemmed in by buildings to take a roundabout can only ever
+    // be signals, so the crossing editor would offer a choice it cannot honour.
+    const data = await load();
+    const network = buildRoadNetwork(data.locations, data.roads, {});
+
+    expect(network.crossings.some(c => c.roundaboutFits)).toBe(true);
+  });
+
+  it.each([
+    ['planning', () => import('../data/cityPlanningData').then(m => m.cityPlanningData)],
+    ['corporate', () => import('../data/corporateCampusData').then(m => m.corporateCampusData)]
+  ])('%s connects each pair of buildings at most once', async (_name, load) => {
+    /*
+      A second road between the same two buildings is drawn on top of the
+      first, carries its own traffic in the assignment, and doubles that
+      street's apparent capacity. Easy to add by accident when the layout is
+      hand-written — which is exactly how it happened.
+    */
+    const data = await load();
+    const seen = new Map<string, string>();
+
+    for (const road of data.roads) {
+      const pair = [road.from, road.to].sort().join('~');
+      expect(seen.get(pair), `${road.id} duplicates ${seen.get(pair)}`).toBeUndefined();
+      seen.set(pair, road.id);
+    }
+  });
+
+  it.each([
+    ['planning', () => import('../data/cityPlanningData').then(m => m.cityPlanningData)],
+    ['corporate', () => import('../data/corporateCampusData').then(m => m.corporateCampusData)]
+  ])('%s has no road looping back to its own building', async (_name, load) => {
+    const data = await load();
+    for (const road of data.roads) expect(road.from).not.toBe(road.to);
+  });
+
+  it('defaults its junctions to signals, so traffic has something to obey', async () => {
+    const { cityPlanningData } = await import('../data/cityPlanningData');
+    const network = buildRoadNetwork(
+      cityPlanningData.locations, cityPlanningData.roads, {}
+    );
+
+    expect(network.crossings.every(c => c.style === 'signals')).toBe(true);
+  });
+});
+
+describe('no road is drawn on top of another', () => {
+  /*
+    Two roads crossing share the junction, which is correct and unavoidable —
+    a crossroads is roads occupying the same ground. What is not correct is two
+    roads *running alongside* each other, which draws as one doubled-up street
+    and, worse, is counted twice by the assignment: the pair carries double the
+    traffic of the single street actually on the ground.
+
+    It happened where two buildings 58 m apart each ran a road to the same
+    third building, so both roads converged and lay on top of one another for
+    over half their length.
+
+    Measured away from the junctions, so a legitimate crossing does not count.
+  */
+  const overlapAwayFromJunctions = (
+    network: ReturnType<typeof buildRoadNetwork>,
+    a: number,
+    b: number
+  ): number => {
+    const A = network.roads[a];
+    const B = network.roads[b];
+    const clear = (ROAD_WIDTH[A.road.type] + ROAD_WIDTH[B.road.type]) / 2;
+
+    // Where these two actually meet; anything near it is the junction.
+    const meetings = network.crossings.filter(
+      c => (c.primaryId === A.road.id && c.secondaryId === B.road.id) ||
+           (c.primaryId === B.road.id && c.secondaryId === A.road.id)
+    );
+
+    const distanceToB = (x: number, z: number) => {
+      let best = Infinity;
+      for (let i = 0; i < B.path.length - 1; i++) {
+        const p = new THREE.Vector2(B.path[i].x, B.path[i].z);
+        const q = new THREE.Vector2(B.path[i + 1].x, B.path[i + 1].z);
+        const pq = new THREE.Vector2().subVectors(q, p);
+        const lengthSquared = pq.lengthSq();
+        const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1,
+          new THREE.Vector2(x - p.x, z - p.y).dot(pq) / lengthSquared));
+        best = Math.min(best, Math.hypot(x - (p.x + pq.x * t), z - (p.y + pq.y * t)));
+      }
+      return best;
+    };
+
+    let overlap = 0;
+    for (let i = 0; i < A.path.length - 1; i++) {
+      const mid = A.path[i].clone().lerp(A.path[i + 1], 0.5);
+
+      // Inside the junction: expected, not counted.
+      const atJunction = meetings.some(
+        c => Math.hypot(mid.x - c.point.x, mid.z - c.point.y) < c.junctionWidth * 2
+      );
+      if (atJunction) continue;
+
+      if (distanceToB(mid.x, mid.z) < clear) {
+        overlap += A.path[i].distanceTo(A.path[i + 1]);
+      }
+    }
+    return overlap;
+  };
+
+  it.each([
+    ['planning', () => import('../data/cityPlanningData').then(m => m.cityPlanningData)],
+    ['corporate', () => import('../data/corporateCampusData').then(m => m.corporateCampusData)]
+  ])('%s has no two roads running alongside each other', async (_name, load) => {
+    const data = await load();
+    const network = buildRoadNetwork(data.locations, data.roads, {});
+
+    for (let i = 0; i < network.roads.length; i++) {
+      for (let j = i + 1; j < network.roads.length; j++) {
+        const overlap = overlapAwayFromJunctions(network, i, j);
+        expect(
+          overlap,
+          `${network.roads[i].road.id} and ${network.roads[j].road.id} run together`
+        ).toBeLessThan(25);
+      }
+    }
+  });
+});
+
+describe('a bridge, end to end', () => {
+  /*
+    Both halves of this went wrong in turn, and each fix caused the other.
+
+    Banking the whole road filled in the gap the bridge exists to leave, and
+    buried the road passing underneath — choosing "bridge" looked like choosing
+    "dam". Dropping the bank from the whole road opened the gap and took the
+    approach ramps with it: ninety metres either side, running through the air
+    on nothing. Only a test that checks both at once holds the fix in place.
+  */
+  const bridged = () => {
+    const { locations, roads } = cityPlanningData;
+    const grade = buildRoadNetwork(locations, roads, {}, []);
+    const styles: Record<string, CrossingStyle> = {};
+    for (const crossing of grade.crossings) styles[crossing.key] = 'bridge';
+
+    return buildRoadNetwork(locations, roads, styles, []);
+  };
+
+  const bankOf = (entry: ReturnType<typeof bridged>['roads'][number]) => createEmbankment(
+    entry.path,
+    ROAD_WIDTH[entry.road.type] / 2 + pavementWidthFor(entry.road.type),
+    EARTHWORK_BATTER,
+    bridgeSpans(entry.path, entry.bridges).map(span => [span.from, span.to])
+  );
+
+  it('stands its approach ramps on earth', () => {
+    const carriers = bridged().roads.filter(entry => entry.bridges.length > 0);
+    expect(carriers.length).toBeGreaterThan(0);
+
+    for (const entry of carriers) {
+      // Measured against the ground under the crossing, not against sea
+      // level: the deck is only ever specified as a clearance over what it
+      // spans, and this terrain runs below zero in places.
+      for (const crossing of entry.bridges) {
+        const ground = elevationAt(crossing.point.x, crossing.point.y);
+        expect(crossing.deckY - ground).toBeGreaterThanOrEqual(BRIDGE_CLEARANCE);
+      }
+
+      // A road climbing that high with nothing under it is the bug.
+      expect(bankOf(entry)).not.toBeNull();
+    }
+  });
+
+  it('leaves the road beneath it in the open', () => {
+    const network = bridged();
+
+    for (const entry of network.roads) {
+      if (entry.bridges.length === 0) continue;
+
+      /*
+        Measured against the carriageway underneath, not against the crossing
+        point. The bank runs some nine metres off the bridged road's own
+        centre-line, so it clears that point comfortably even when it is
+        burying the road below — an earlier version of this test checked the
+        crossing point and passed happily with the gap removed entirely.
+      */
+      const bank = bankOf(entry)!;
+      const position = bank.attributes.position;
+      const index = bank.index!;
+
+      for (const crossing of entry.bridges) {
+        const below = network.roads.find(r => r.road.id === crossing.underId);
+        if (!below) continue;
+
+        const halfWidth = ROAD_WIDTH[below.road.type] / 2;
+
+        for (let t = 0; t < index.count; t++) {
+          // Indexed vertices only: the ones inside the span are still in the
+          // buffer, they are simply no longer part of any triangle.
+          const i = index.getX(t);
+          const x = position.getX(i);
+          const z = position.getZ(i);
+
+          // Only the stretch of the road below that the bridge is there to
+          // clear; further out the two are unrelated and may well meet.
+          if (Math.hypot(x - crossing.point.x, z - crossing.point.y) > 60) continue;
+
+          for (let s = 0; s < below.path.length - 1; s++) {
+            expect(distanceToSegment(x, z, below.path[s], below.path[s + 1]))
+              .toBeGreaterThan(halfWidth);
+          }
+        }
+      }
+    }
+  });
+
+  it('holds the deck up across a viaduct instead of dipping between spans', () => {
+    /*
+      Two crossings closer than two ramps apart are one structure. Taking the
+      maximum of two overlapping ramps let the road climb to 5.6 m, sag to
+      3.6 m and climb again — a switchback between crossings eighty metres
+      apart, which is not a thing anyone builds.
+    */
+    let checked = 0;
+
+    for (const entry of bridged().roads) {
+      if (entry.bridges.length < 2) continue;
+
+      /*
+        Read off the finished levels and the crossing positions only — not off
+        bridgeSpans, which is the thing being tested. Keying the check on the
+        implementation let it skip silently the moment the merge stopped
+        happening, which is exactly the failure it is here to catch.
+      */
+      const along = [0];
+      for (let i = 1; i < entry.path.length; i++) {
+        along.push(along[i - 1] + Math.hypot(
+          entry.path[i].x - entry.path[i - 1].x,
+          entry.path[i].z - entry.path[i - 1].z
+        ));
+      }
+
+      const at = entry.bridges.map(crossing => {
+        let nearest = Infinity;
+        let where = 0;
+        entry.path.forEach((p, i) => {
+          const d = Math.hypot(p.x - crossing.point.x, p.z - crossing.point.y);
+          if (d < nearest) { nearest = d; where = along[i]; }
+        });
+        return where;
+      }).sort((a, b) => a - b);
+
+      for (let i = 1; i < at.length; i++) {
+        // Only pairs with nowhere to put two ramps between them: further apart
+        // than that, coming back down to the ground is the correct answer.
+        if (at[i] - at[i - 1] >= BRIDGE_RAMP * 2) continue;
+
+        let lowest = Infinity;
+        entry.path.forEach((p, k) => {
+          if (along[k] < at[i - 1] || along[k] > at[i]) return;
+          lowest = Math.min(lowest, p.y - elevationAt(p.x, p.z));
+        });
+
+        if (lowest === Infinity) continue;
+        checked++;
+        // Exactly, not approximately: on a merged span every point is fully
+        // on structure, so the rise is the clearance and nothing less.
+        expect(lowest).toBeGreaterThanOrEqual(BRIDGE_CLEARANCE);
+      }
+    }
+
+    // The template has to actually contain such a pair, or this proves nothing.
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it('treats crossings a ramp apart as one span and distant ones as two', () => {
+    const path: THREE.Vector3[] = [];
+    for (let x = 0; x <= 900; x += 10) path.push(new THREE.Vector3(x, 0, x * 0));
+
+    const near = bridgeSpans(path, [
+      crossingFixture(new THREE.Vector2(300, 0)),
+      crossingFixture(new THREE.Vector2(300 + BRIDGE_RAMP, 0), 'c')
+    ]);
+    const far = bridgeSpans(path, [
+      crossingFixture(new THREE.Vector2(150, 0)),
+      crossingFixture(new THREE.Vector2(150 + BRIDGE_RAMP * 3, 0), 'c')
+    ]);
+
+    expect(near).toHaveLength(1);
+    expect(near[0].crossings).toHaveLength(2);
+    expect(far).toHaveLength(2);
+  });
+
+  it('puts no structure on road that is lying on the ground', () => {
+    /*
+      The parapets and piers were picked out by absolute height — every point
+      above y = 0.58. On ground running from −8 m to +12 m that caught eighty
+      metres of road lying flat on a hillside and walled it in.
+    */
+    for (const entry of bridged().roads) {
+      if (entry.bridges.length === 0) continue;
+
+      const spans = bridgeSpans(entry.path, entry.bridges);
+      let travelled = 0;
+
+      for (let i = 0; i < entry.path.length; i++) {
+        const p = entry.path[i];
+        const onStructure = spans.some(s => travelled >= s.from && travelled <= s.to);
+
+        // Anything the structure is drawn along must genuinely be off the
+        // ground; anything on the ground must not be part of a span.
+        if (onStructure) expect(p.y - elevationAt(p.x, p.z)).toBeGreaterThan(1);
+
+        if (i < entry.path.length - 1) {
+          travelled += Math.hypot(
+            entry.path[i + 1].x - p.x, entry.path[i + 1].z - p.z
+          );
+        }
+      }
+    }
+  });
+});
+
+/** Planar distance from a point to a segment of a road's centre-line. */
+function distanceToSegment(
+  x: number, z: number, a: THREE.Vector3, b: THREE.Vector3
+): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const length = dx * dx + dz * dz;
+
+  const t = length === 0
+    ? 0
+    : Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / length));
+
+  return Math.hypot(x - (a.x + t * dx), z - (a.z + t * dz));
+}
+
+describe('a junction sits on its roads, not on the hillside', () => {
+  /*
+    Junction furniture took its levels from `elevationAt` — the natural ground.
+    That is the same thing as the road surface only until a road is regraded:
+    fill lifts a carriageway by metres, and at four of the seven crossings on
+    the real Pune site the platform, kerbs and paint were drawn up to 1.4 m below
+    the roads meeting them. The raised road and its embankment then cut through
+    the sunk junction at a shallow angle — the torn dark wedge around every
+    crossing.
+  */
+
+  /** A hillside steep enough that a road across it has to be regraded. */
+  const hillside = (grade: number) => {
+    const size = 81;
+    const extentM = 800;
+    const spacingM = (2 * extentM) / (size - 1);
+    const heights = new Float32Array(size * size);
+    for (let row = 0; row < size; row++) {
+      for (let col = 0; col < size; col++) {
+        heights[row * size + col] = grade * (-extentM + col * spacingM);
+      }
+    }
+    return { extentM, size, spacingM, heights };
+  };
+
+  /** A crossroads on that hillside, with every road graded. */
+  const site = () => {
+    setHeightfield(hillside(0.10));
+    const locations = [at('w', -300, 0), at('e', 300, 0), at('n', 0, -300), at('s', 0, 300)];
+    const roads = [link('r1', 'w', 'e', 'main'), link('r2', 'n', 's', 'main')];
+
+    return buildRoadNetwork(locations, roads, {}, ['r1', 'r2']);
+  };
+
+  const armsOf = (net: RoadNetwork, crossing: Crossing) =>
+    [crossing.primaryId, crossing.secondaryId]
+      .map(id => net.roads.find(r => r.road.id === id)?.path)
+      .filter((p): p is THREE.Vector3[] => p !== undefined);
+
+  afterEach(() => setHeightfield(null));
+
+  it('levels every crossing with the carriageways that form it', () => {
+    const net = site();
+    expect(net.crossings.length).toBeGreaterThan(0);
+
+    for (const crossing of net.crossings) {
+      const arms = armsOf(net, crossing);
+      const platform = levelAtNearest(arms, crossing.point.x, crossing.point.y);
+
+      for (const path of arms) {
+        let nearest = Infinity;
+        let roadY = 0;
+        for (const p of path) {
+          const d = Math.hypot(p.x - crossing.point.x, p.z - crossing.point.y);
+          if (d < nearest) { nearest = d; roadY = p.y; }
+        }
+
+        expect(Math.abs(platform - roadY), crossing.key).toBeLessThan(0.5);
+      }
+    }
+  });
+
+  it('would be metres out if it read the natural ground instead', () => {
+    // Proves the fixture exercises the bug rather than being flat enough for
+    // either rule to pass — which the default synthetic terrain is.
+    const net = site();
+    let worst = 0;
+
+    for (const crossing of net.crossings) {
+      const surface = levelAtNearest(
+        armsOf(net, crossing), crossing.point.x, crossing.point.y
+      );
+      const ground = elevationAt(crossing.point.x, crossing.point.y) + ROAD_SURFACE_Y;
+      worst = Math.max(worst, Math.abs(surface - ground));
+    }
+
+    expect(worst).toBeGreaterThan(0.5);
+  });
+
+  it('follows an arm out to the far end of its markings', () => {
+    /*
+      Paint reaches nearly thirty metres along each approach, over which a graded
+      road climbs well over a metre. One level for the whole junction floats the
+      far end of every arm or sinks it.
+    */
+    const net = site();
+    const crossing = net.crossings[0];
+    const arms = armsOf(net, crossing);
+
+    let checked = 0;
+    for (const p of arms[0]) {
+      const d = Math.hypot(p.x - crossing.point.x, p.z - crossing.point.y);
+      if (d < 20 || d > 30) continue;
+      checked++;
+      expect(levelAtNearest(arms, p.x, p.z)).toBeCloseTo(p.y, 2);
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it('never puts a road below the natural ground', () => {
+    /*
+      The invariant the whole design rests on. A road below the ground is a
+      cutting, and a cutting has to be excavated out of a ground mesh sampled
+      every few metres — too coarse to hold one, so the hillside is drawn
+      straight over the carriageway instead. That is why grading is fill-only,
+      and why a junction's common level is the highest of its arms rather than
+      their mean: the mean would pull half the roads at every crossing down
+      under the hill.
+    */
+    const net = site();
+
+    for (const entry of net.roads) {
+      for (const p of entry.path) {
+        expect(p.y, `${entry.road.id} at ${p.x.toFixed(0)},${p.z.toFixed(0)}`)
+          .toBeGreaterThanOrEqual(elevationAt(p.x, p.z) - 0.001);
+      }
+    }
+  });
+
+  it('holds that invariant for the shipped template too', () => {
+    setHeightfield(hillside(0.09));
+    const { locations, roads } = cityPlanningData;
+    const flat = buildRoadNetwork(locations, roads, {}, []);
+    const net = buildRoadNetwork(locations, roads, {}, flat.roads.map(r => r.road.id));
+
+    let worstBelow = 0;
+    for (const entry of net.roads) {
+      for (const p of entry.path) {
+        worstBelow = Math.max(worstBelow, elevationAt(p.x, p.z) - p.y);
+      }
+    }
+    expect(worstBelow).toBeLessThan(0.001);
+  });
+
+  it('sizes a junction to the corridor, not to a fraction of the carriageway', () => {
+    /*
+      The platform extent was `junctionWidth * 0.75` — a separate guess at a
+      dimension the section already states, and one that stopped short of the
+      footway on every arm.
+    */
+    const section = corridorSection('main');
+    expect(section.edge).toBeGreaterThan(ROAD_WIDTH.main * 0.75);
+    expect(section.edge).toBe(ROAD_WIDTH.main / 2 + pavementWidthFor('main'));
+  });
+
+  it('falls back to the ground where no road reaches', () => {
+    setHeightfield(hillside(0.10));
+    expect(levelAtNearest([], 120, -80))
+      .toBeCloseTo(elevationAt(120, -80) + ROAD_SURFACE_Y, 5);
   });
 });

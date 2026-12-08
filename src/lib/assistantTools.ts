@@ -1,0 +1,389 @@
+import { useCityStore } from '../store/cityStore';
+import { useProjectStore } from '../store/projectStore';
+import { Location, Road } from '../types/city';
+import { selectVisibleCity } from '../utils/selectVisibleCity';
+import { buildRoadNetwork, steepRoads, RoadNetwork } from '../utils/roadNetwork';
+import { assignCity, compareCrossingStyles, Assignment } from '../utils/assignment';
+import { OCCUPANTS_PER_VEHICLE } from '../utils/trafficDemand';
+import { buildingCapacity } from '../utils/cityMetrics';
+import { getEffectiveDimensions } from '../utils/buildingDimensions';
+import { checkCompliance } from '../utils/zoning';
+import { parcelsFor } from '../utils/parcels';
+import { gradingEstimate } from '../utils/roadGrading';
+import { CrossingStyle } from '../utils/roadCrossings';
+
+/**
+ * What the planning assistant can do to the open plan.
+ *
+ * Every tool goes through the same store actions and the same analyses the
+ * rest of the viewer uses - the placement check, the duplicate-road check,
+ * persistence, the traffic assignment. The assistant is one more way of
+ * driving the app, not a second implementation of it, so it cannot place a
+ * building the UI would have refused or report a number the panels would not.
+ *
+ * The definitions Claude sees live on the backend, with the system prompt.
+ * This is the other half: given a name and arguments, do it and say what
+ * happened. Anything unrecognised or malformed comes back as an error result
+ * rather than a throw, so one bad call never ends the conversation.
+ */
+
+export interface ToolOutcome {
+  /** What Claude reads back, as JSON. */
+  content: string;
+  isError?: boolean;
+  /** One line for the chat, when the plan itself changed. */
+  change?: string;
+}
+
+export interface ToolContext {
+  /** Ask the person before doing something they cannot easily undo. */
+  confirm: (question: string) => Promise<boolean>;
+}
+
+const BUILDING_TYPES: Location['type'][] = [
+  'Building', 'Hospital', 'School', 'Library', 'Museum',
+  'Hotel', 'Restaurant', 'Cafe', 'Shop', 'Park'
+];
+const ROAD_CLASSES: Road['type'][] = ['main', 'secondary', 'residential'];
+const CROSSING_STYLES: CrossingStyle[] = ['signals', 'roundabout', 'bridge', 'underpass'];
+const WEATHER = ['clear', 'rain', 'snow'] as const;
+
+/** How many of the busiest road directions a traffic report lists. */
+const REPORT_LINKS = 8;
+
+class ToolInputError extends Error {}
+
+const ok = (value: unknown, change?: string): ToolOutcome =>
+  ({ content: JSON.stringify(value), change });
+const fail = (message: string): ToolOutcome =>
+  ({ content: JSON.stringify({ error: message }), isError: true });
+const round = (n: number, places = 0) => Number(n.toFixed(places));
+
+// --- Reading the plan -------------------------------------------------------
+
+/** The plan as it is drawn: only the sectors that are switched on. */
+function visibleCity() {
+  const s = useCityStore.getState();
+  return selectVisibleCity(s.locations, s.roads, s.activeSectors);
+}
+
+function analyse(): { network: RoadNetwork; assignment: Assignment; locations: Location[]; roads: Road[] } {
+  const s = useCityStore.getState();
+  const { locations, roads } = visibleCity();
+  const network = buildRoadNetwork(locations, roads, s.crossingStyles, s.gradedRoads);
+  const assignment = assignCity(
+    network, locations, Math.floor(s.timeOfDay), OCCUPANTS_PER_VEHICLE, s.trafficRate, s.weather
+  );
+  return { network, assignment, locations, roads };
+}
+
+function nameOf(id: string, locations: Location[]): string {
+  return locations.find(l => l.id === id)?.name ?? id;
+}
+
+function cityOverview() {
+  const s = useCityStore.getState();
+  const { locations, roads } = visibleCity();
+  const project = useProjectStore.getState().projects.find(p => p.id === s.currentProjectId);
+
+  const xs = locations.map(l => l.position[0]);
+  const zs = locations.map(l => l.position[2]);
+
+  return {
+    project: project?.name ?? null,
+    site: {
+      latitude: round(s.latitude, 4),
+      longitude: round(s.longitude, 4),
+      drivesOn: s.driveOn,
+      terrain: s.terrain.state
+    },
+    activeSectors: s.activeSectors,
+    conditions: { hour: s.timeOfDay, weather: s.weather, trafficLevel: s.trafficRate },
+    // Where things are, so a new building can be placed somewhere sensible.
+    extent: locations.length
+      ? { minX: round(Math.min(...xs)), maxX: round(Math.max(...xs)), minZ: round(Math.min(...zs)), maxZ: round(Math.max(...zs)) }
+      : null,
+    buildings: locations.map(l => {
+      const d = getEffectiveDimensions(l);
+      return {
+        id: l.id, name: l.name, type: l.type, sector: l.zone ?? null,
+        x: round(l.position[0]), z: round(l.position[2]),
+        floors: d.floors, footprint: [round(d.width), round(d.depth)],
+        capacity: buildingCapacity(l)
+      };
+    }),
+    roads: roads.map(r => ({
+      id: r.id, from: r.from, fromName: nameOf(r.from, locations),
+      to: r.to, toName: nameOf(r.to, locations), class: r.type, lengthM: r.distance,
+      regraded: s.gradedRoads.includes(r.id)
+    }))
+  };
+}
+
+function trafficReport() {
+  const s = useCityStore.getState();
+  const { assignment, locations } = analyse();
+  const links = [...assignment.links].sort((a, b) => b.saturation - a.saturation);
+
+  return {
+    conditions: { hour: Math.floor(s.timeOfDay), weather: s.weather, trafficLevel: s.trafficRate },
+    // Two places: a lightly loaded plan is a few hundredths, and one place
+    // would report that as no traffic at all.
+    totalVehicleHours: round(assignment.totalTravelTime, 2),
+    converged: assignment.relativeGap < 1e-3,
+    directionsOverCapacity: links.filter(l => l.saturation > 1).length,
+    directionsQueueing: links.filter(l => l.saturation > 0.85).length,
+    busiest: links.slice(0, REPORT_LINKS).map(l => ({
+      roadId: l.roadId,
+      direction: `${nameOf(l.from, locations)} → ${nameOf(l.to, locations)}`,
+      vehiclesPerHour: round(l.volume),
+      capacityPerHour: round(l.capacity),
+      saturation: round(l.saturation, 2),
+      travelSeconds: round(l.time)
+    }))
+  };
+}
+
+function crossingsReport() {
+  const { network, assignment, locations, roads } = analyse();
+  const roadName = (id: string) => {
+    const r = roads.find(x => x.id === id);
+    return r ? `${nameOf(r.from, locations)}–${nameOf(r.to, locations)}` : id;
+  };
+
+  return network.crossings.map(c => {
+    const type = roads.find(r => r.id === c.primaryId)?.type ?? 'secondary';
+    return {
+      key: c.key,
+      roads: [
+        { id: c.primaryId, name: roadName(c.primaryId) },
+        { id: c.secondaryId, name: roadName(c.secondaryId) }
+      ],
+      // What is actually built, which differs from what was asked for when a
+      // roundabout did not fit and fell back to signals.
+      style: c.style,
+      roundaboutFits: c.roundaboutFits,
+      options: compareCrossingStyles(c, assignment, type).map(o => ({
+        style: o.style,
+        delaySeconds: round(o.delay, 1),
+        saturation: round(o.saturation, 2),
+        capacityPerHour: round(o.capacity)
+      }))
+    };
+  });
+}
+
+function siteIssues() {
+  const { network, locations } = analyse();
+  const parcels = parcelsFor(locations, network);
+
+  const steep = steepRoads(network).map(r => ({
+    roadId: r.roadId,
+    between: `${nameOf(r.fromId, locations)} and ${nameOf(r.toId, locations)}`,
+    steepestPercent: round(r.steepest * 100, 1)
+  }));
+
+  const zoning = locations.flatMap(l => {
+    const parcel = parcels.get(l.id);
+    if (!parcel) return [];
+    const result = checkCompliance(l, parcel);
+    return result.breaches.length
+      ? [{ buildingId: l.id, name: l.name, sector: l.zone ?? null, breaches: result.breaches }]
+      : [];
+  });
+
+  return { steepRoads: steep, zoningBreaches: zoning };
+}
+
+// --- Changing the plan ------------------------------------------------------
+
+function str(input: Record<string, unknown>, key: string): string {
+  const value = input[key];
+  if (typeof value !== 'string' || !value.trim()) throw new ToolInputError(`${key} is required`);
+  return value.trim();
+}
+
+function num(input: Record<string, unknown>, key: string, min: number, max: number): number {
+  const value = input[key];
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new ToolInputError(`${key} must be a number`);
+  if (value < min || value > max) throw new ToolInputError(`${key} must be between ${min} and ${max}`);
+  return value;
+}
+
+function oneOf<T extends string>(input: Record<string, unknown>, key: string, allowed: readonly T[]): T {
+  const value = input[key];
+  if (!allowed.includes(value as T)) throw new ToolInputError(`${key} must be one of ${allowed.join(', ')}`);
+  return value as T;
+}
+
+function findBuilding(id: string): Location {
+  const building = visibleCity().locations.find(l => l.id === id);
+  if (!building) throw new ToolInputError(`No visible building has id ${id}. Call get_city_overview for the ids.`);
+  return building;
+}
+
+async function addBuilding(input: Record<string, unknown>): Promise<ToolOutcome> {
+  const type = oneOf(input, 'type', BUILDING_TYPES);
+  const name = str(input, 'name').slice(0, 60);
+  // Generous: the site is a few kilometres across at most.
+  const x = num(input, 'x', -5000, 5000);
+  const z = num(input, 'z', -5000, 5000);
+
+  const store = useCityStore.getState();
+  const before = new Set(store.locations.map(l => l.id));
+
+  store.setBuildingTypeToPlace(type);
+  await store.addBuilding([x, 0, z], name);
+
+  const created = useCityStore.getState().locations.find(l => !before.has(l.id));
+  if (!created) {
+    // addBuilding leaves placement armed when it refuses; disarm it.
+    useCityStore.getState().setBuildingTypeToPlace(null);
+    const nearest = [...visibleCity().locations].sort((a, b) =>
+      Math.hypot(a.position[0] - x, a.position[2] - z) - Math.hypot(b.position[0] - x, b.position[2] - z)
+    )[0];
+    return fail(
+      `That spot overlaps an existing building${nearest ? ` (${nearest.name}, at x ${round(nearest.position[0])}, z ${round(nearest.position[2])})` : ''}. Try further away.`
+    );
+  }
+
+  return ok(
+    { id: created.id, name: created.name, type: created.type, sector: created.zone ?? null, x: round(x), z: round(z) },
+    `Added ${created.type.toLowerCase()} “${created.name}”`
+  );
+}
+
+async function addRoad(input: Record<string, unknown>): Promise<ToolOutcome> {
+  const from = findBuilding(str(input, 'from_building_id'));
+  const to = findBuilding(str(input, 'to_building_id'));
+  if (from.id === to.id) return fail('A road needs two different buildings.');
+  const roadClass = oneOf(input, 'road_class', ROAD_CLASSES);
+
+  const store = useCityStore.getState();
+  const before = new Set(store.roads.map(r => r.id));
+  const previousClass = store.roadTypeToPlace;
+
+  // The same two-pick flow the route tool uses, so the same checks apply.
+  store.setRoadTypeToPlace(roadClass);
+  store.setRouteStartId(null);
+  await store.pickRouteEndpoint(from.id);
+  await store.pickRouteEndpoint(to.id);
+
+  const after = useCityStore.getState();
+  // pickRouteEndpoint chains from the last endpoint; leave nothing armed.
+  after.setRouteStartId(null);
+  after.setRoadTypeToPlace(previousClass);
+
+  const created = after.roads.find(r => !before.has(r.id));
+  if (!created) return fail(`${from.name} and ${to.name} are already connected.`);
+
+  return ok(
+    { id: created.id, from: from.name, to: to.name, class: created.type, lengthM: created.distance },
+    `Added ${roadClass} road ${from.name} → ${to.name}`
+  );
+}
+
+async function removeBuilding(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+  const building = findBuilding(str(input, 'building_id'));
+  const served = useCityStore.getState().roads.filter(r => r.from === building.id || r.to === building.id).length;
+
+  const approved = await ctx.confirm(
+    `Remove ${building.name}${served ? ` and the ${served} road${served > 1 ? 's' : ''} serving it` : ''}?`
+  );
+  if (!approved) return ok({ removed: false, note: 'The person declined. Nothing was removed.' });
+
+  await useCityStore.getState().removeLocation(building.id);
+  return ok({ removed: true, name: building.name, roadsRemoved: served }, `Removed ${building.name}`);
+}
+
+function setCrossingStyle(input: Record<string, unknown>): ToolOutcome {
+  const key = str(input, 'crossing_key');
+  const style = oneOf(input, 'style', CROSSING_STYLES);
+
+  const crossing = analyse().network.crossings.find(c => c.key === key);
+  if (!crossing) return fail(`No crossing has key ${key}. Call get_crossings for the keys.`);
+  if (style === 'roundabout' && !crossing.roundaboutFits) {
+    return fail('A roundabout does not fit here; a building is too close.');
+  }
+
+  useCityStore.getState().setCrossingStyle(key, style);
+  return ok({ key, style }, `Crossing ${key} is now ${style === 'signals' ? 'signalised' : `a ${style}`}`);
+}
+
+function regradeRoads(input: Record<string, unknown>): ToolOutcome {
+  const ids = input.road_ids;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.some(id => typeof id !== 'string')) {
+    throw new ToolInputError('road_ids must be a non-empty list of road ids');
+  }
+
+  const s = useCityStore.getState();
+  // Earthworks against the road as it stands now, before regrading.
+  const network = buildRoadNetwork(visibleCity().locations, visibleCity().roads, s.crossingStyles, s.gradedRoads);
+  const unknown = ids.filter(id => !network.roads.some(r => r.road.id === id));
+  if (unknown.length) return fail(`Unknown road ids: ${unknown.join(', ')}.`);
+
+  const earthworks = ids.map(id => {
+    const entry = network.roads.find(r => r.road.id === id)!;
+    const { cut, fill } = gradingEstimate(entry.path, entry.road.type);
+    return { roadId: id, cutM3: round(cut), fillM3: round(fill) };
+  });
+
+  s.setGradedRoads([...new Set([...s.gradedRoads, ...(ids as string[])])]);
+  return ok({ regraded: ids, earthworks }, `Regraded ${ids.length} road${ids.length > 1 ? 's' : ''}`);
+}
+
+function setTimeOfDay(input: Record<string, unknown>): ToolOutcome {
+  const hour = num(input, 'hour', 0, 24);
+  useCityStore.getState().setTimeOfDay(hour);
+  const label = `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.round((hour % 1) * 60)).padStart(2, '0')}`;
+  return ok({ hour }, `Time set to ${label}`);
+}
+
+function setWeather(input: Record<string, unknown>): ToolOutcome {
+  const weather = oneOf(input, 'weather', WEATHER);
+  useCityStore.getState().setWeather(weather);
+  return ok({ weather }, `Weather set to ${weather}`);
+}
+
+function setTrafficLevel(input: Record<string, unknown>): ToolOutcome {
+  const multiplier = num(input, 'multiplier', 0.25, 3);
+  useCityStore.getState().setTrafficRate(multiplier);
+  return ok({ multiplier }, `Traffic demand set to ${multiplier}×`);
+}
+
+function focusOnBuilding(input: Record<string, unknown>): ToolOutcome {
+  const building = findBuilding(str(input, 'building_id'));
+  const store = useCityStore.getState();
+  store.setSelectedLocation(building);
+  store.flyToLocation(building);
+  return ok({ focused: building.name });
+}
+
+// --- Dispatch ---------------------------------------------------------------
+
+export async function runTool(name: string, rawInput: unknown, ctx: ToolContext): Promise<ToolOutcome> {
+  const input = (rawInput && typeof rawInput === 'object' ? rawInput : {}) as Record<string, unknown>;
+
+  try {
+    switch (name) {
+      case 'get_city_overview': return ok(cityOverview());
+      case 'get_traffic_report': return ok(trafficReport());
+      case 'get_crossings': return ok(crossingsReport());
+      case 'get_site_issues': return ok(siteIssues());
+      case 'add_building': return await addBuilding(input);
+      case 'add_road': return await addRoad(input);
+      case 'remove_building': return await removeBuilding(input, ctx);
+      case 'set_crossing_style': return setCrossingStyle(input);
+      case 'regrade_roads': return regradeRoads(input);
+      case 'set_time_of_day': return setTimeOfDay(input);
+      case 'set_weather': return setWeather(input);
+      case 'set_traffic_level': return setTrafficLevel(input);
+      case 'focus_on_building': return focusOnBuilding(input);
+      default: return fail(`This viewer has no tool called ${name}.`);
+    }
+  } catch (error) {
+    if (error instanceof ToolInputError) return fail(error.message);
+    // An analysis failing is the plan's problem, not the conversation's.
+    return fail(`The tool failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}

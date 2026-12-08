@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { Location, Road } from '../types/city';
 import { getEffectiveDimensions } from './buildingDimensions';
-import { ROAD_WIDTH, PAVEMENT_WIDTH } from './scale';
+import { PAVEMENT_WIDTH } from './scale';
+import { corridorSection } from './corridor';
 
 /**
  * Road centre-line routing.
@@ -27,9 +28,18 @@ export function buildingRadius(location: Location): number {
   return Math.sqrt((width / 2) ** 2 + (depth / 2) ** 2);
 }
 
-/** How far a road must stay from a building's centre to clear it sideways. */
+/**
+ * How far a road must stay from a building's centre to clear it sideways.
+ *
+ * Uses the same footway width the keep-outs do. The two have to agree: routing
+ * decides where a road actually goes, and the keep-out decides how big a
+ * building may be beside it. When routing cleared a flat 2.5 m while the
+ * keep-out reserved a proportional 4 m, a main road bent just far enough to
+ * miss a building and then forbade the building from being the size it already
+ * was.
+ */
 export function sideClearance(location: Location, roadType: Road['type']): number {
-  return buildingRadius(location) + ROAD_WIDTH[roadType] / 2 + PAVEMENT_WIDTH;
+  return buildingRadius(location) + corridorSection(roadType).edge;
 }
 
 /** How far from a building's centre the road should begin. */

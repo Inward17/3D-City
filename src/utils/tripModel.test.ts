@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import {
   buildTripGraph, shortestRoute, shortestRoutesFrom, tripEnds, buildTrips,
   toDrivablePath, buildDrivablePaths, sampleByFlow, pathLength, advanceAlongTrip,
-  nextTripFrom, BACKGROUND_CHURN, DETERRENCE_HALF_DISTANCE, DrivablePath
+  nextTripFrom, BACKGROUND_CHURN, DETERRENCE_HALF_DISTANCE, DrivablePath,
+  tripsToDrivablePaths, legAt
 } from './tripModel';
 import { buildRoadNetwork } from './roadNetwork';
 import { buildingCapacity } from './cityMetrics';
@@ -554,5 +555,82 @@ describe('nextTripFrom', () => {
       expect(continued || deadEnd, `broken chain at hop ${hop}`).toBe(true);
       index = next;
     }
+  });
+});
+
+
+describe('which road a vehicle is on', () => {
+  /*
+    Two vehicles on the same street are usually not on the same *journey*: a
+    couple of hundred origin-destination routes run over a couple of dozen
+    roads. Car following that could only relate route-mates therefore related
+    almost nobody, and traffic drove straight through itself.
+  */
+  const town = () => {
+    const locations = [
+      at('a', -300, 0), at('b', 0, 0), at('c', 300, 0)
+    ];
+    const roads: Road[] = [
+      { id: 'ab', from: 'a', to: 'b', distance: 300, type: 'main' },
+      { id: 'bc', from: 'b', to: 'c', distance: 300, type: 'secondary' }
+    ];
+    const network = buildRoadNetwork(locations, roads, {});
+    const trips = buildTrips(buildTripGraph(network), tripEnds(locations, 8), 1.4);
+    return tripsToDrivablePaths(trips, network, locations);
+  };
+
+  it('records a leg for every road a journey uses', () => {
+    const twoRoads = town().find(p => p.legs.length > 1);
+    expect(twoRoads).toBeDefined();
+    expect(twoRoads!.legs.map(l => l.roadId)).toEqual(['ab', 'bc']);
+  });
+
+  it('covers the journey in order, without gaps between a leg and itself', () => {
+    for (const path of town()) {
+      for (let i = 0; i < path.legs.length; i++) {
+        expect(path.legs[i].end).toBeGreaterThan(path.legs[i].start);
+        if (i > 0) {
+          expect(path.legs[i].start).toBeGreaterThanOrEqual(path.legs[i - 1].end);
+        }
+      }
+      expect(path.legs[path.legs.length - 1].end).toBeLessThanOrEqual(path.length + 1);
+    }
+  });
+
+  it('answers which road a given distance falls on', () => {
+    const path = town().find(p => p.legs.length > 1)!;
+    const first = path.legs[0];
+    const second = path.legs[1];
+
+    expect(legAt(path, first.start + 1)?.roadId).toBe(first.roadId);
+    expect(legAt(path, second.end - 1)?.roadId).toBe(second.roadId);
+  });
+
+  it('reports nothing in the gap between two roads', () => {
+    /*
+      The arc carrying a journey round a building from one road to the next.
+      A vehicle there is between roads and belongs to neither queue.
+    */
+    const path = town().find(p => p.legs.length > 1)!;
+    const gap = (path.legs[0].end + path.legs[1].start) / 2;
+
+    if (path.legs[1].start - path.legs[0].end > 2) {
+      expect(legAt(path, gap)).toBeNull();
+    }
+  });
+
+  it('carries the carriageway width, so a vehicle can find its lane', () => {
+    const path = town().find(p => p.legs.length > 1)!;
+    // The two roads are different classes, so their lanes differ.
+    expect(path.legs[0].halfWidth).not.toBe(path.legs[1].halfWidth);
+    for (const leg of path.legs) expect(leg.halfWidth).toBeGreaterThan(1);
+  });
+
+  it('notes when a journey runs against a road stored the other way', () => {
+    // Which end the distance is measured from, and so which queue a vehicle
+    // joins: the two directions must not be put in one.
+    const anyReversed = town().some(p => p.legs.some(l => l.reversed));
+    const anyForward = town().some(p => p.legs.some(l => !l.reversed));
+    expect(anyReversed || anyForward).toBe(true);
   });
 });

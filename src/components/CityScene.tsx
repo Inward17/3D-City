@@ -9,6 +9,7 @@ import { UILayer } from './layers/UI';
 import { SmoothCameraControls } from './optimized/SmoothCameraControls';
 import { EnhancedPostProcessing } from './optimized/EnhancedPostProcessing';
 import { InstancedVegetation } from './optimized/InstancedVegetation';
+import { InstancedPedestrians } from './optimized/InstancedPedestrians';
 import { InstancedStreetAssets } from './optimized/InstancedStreetAssets';
 import { InstancedVehicles } from './optimized/InstancedVehicles';
 import { Terrain } from './Terrain';
@@ -19,6 +20,16 @@ import * as THREE from 'three';
 interface CitySceneProps {
   locations: Location[];
   roads: Road[];
+  /**
+   * Stop drawing frames while something opaque covers the scene.
+   *
+   * The scene used to be unmounted instead, whenever Analytics opened. That
+   * threw away the WebGL context, every generated geometry and the camera, so
+   * closing Analytics meant a black screen while it all rebuilt and a camera
+   * back at its starting position with the selection gone. Pausing keeps all
+   * of it and costs nothing.
+   */
+  paused?: boolean;
 }
 
 function SceneContent({ locations, roads }: CitySceneProps) {
@@ -57,6 +68,7 @@ function SceneContent({ locations, roads }: CitySceneProps) {
       <InstancedStreetAssets locations={locations} roads={roads} />
       <InstancedVehicles locations={locations} roads={roads} />
       <InstancedVegetation locations={locations} roads={roads} />
+      <InstancedPedestrians locations={locations} roads={roads} />
       <Weather locations={locations} />
 
       {/* UI layer - tooltips and overlays */}
@@ -68,9 +80,10 @@ function SceneContent({ locations, roads }: CitySceneProps) {
   );
 }
 
-export function CityScene({ locations, roads }: CitySceneProps) {
+export function CityScene({ locations, roads, paused = false }: CitySceneProps) {
   return (
     <Canvas
+      frameloop={paused ? 'never' : 'always'}
       shadows
       gl={{
         antialias: true,

@@ -1,0 +1,121 @@
+"""
+The planning assistant's endpoints.
+
+Two of them: one that says whether the assistant is set up, which costs
+nothing, and one that runs a single turn of the conversation. The browser
+drives the loop - it calls the turn endpoint, runs any tools Claude asked for
+against the open plan, and calls again with the results.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal, Union
+
+import anthropic
+from fastapi import APIRouter, HTTPException, Request, status
+from pydantic import BaseModel, Field
+
+from app.core.config import settings
+from app.services import assistant
+
+router = APIRouter()
+
+# Requests from this machine. The service binds every interface, so without
+# this anyone on the network could run turns on the configured key.
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+def _require_local(request: Request) -> None:
+    if settings.ASSISTANT_ALLOW_REMOTE:
+        return
+    host = request.client.host if request.client else None
+    if host not in _LOOPBACK:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "The assistant only answers requests from this machine. Set "
+            "ASSISTANT_ALLOW_REMOTE=true to allow others.",
+        )
+
+
+class Message(BaseModel):
+    role: Literal["user", "assistant"]
+    # A string, or content blocks echoed back exactly as the API returned them.
+    content: Union[str, list[dict[str, Any]]]
+
+
+class TurnRequest(BaseModel):
+    messages: list[Message] = Field(min_length=1, max_length=assistant.MAX_MESSAGES)
+
+
+class StatusResponse(BaseModel):
+    configured: bool
+    model: str
+
+
+@router.get("/status", response_model=StatusResponse)
+def get_status(request: Request) -> StatusResponse:
+    _require_local(request)
+    return StatusResponse(configured=assistant.is_configured(), model=settings.ASSISTANT_MODEL)
+
+
+@router.post("/messages")
+async def post_turn(body: TurnRequest, request: Request) -> dict:
+    _require_local(request)
+
+    if len(await request.body()) > assistant.MAX_REQUEST_BYTES:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            "This conversation is too long to continue. Start a new one.",
+        )
+    if body.messages[0].role != "user":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A conversation starts with the person.")
+
+    messages = [m.model_dump() for m in body.messages]
+
+    # Most specific first, so a retryable failure is never reported as a
+    # permanent one or the other way round.
+    try:
+        return await _run_in_thread(messages)
+    except assistant.AssistantNotConfigured as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+    except anthropic.AuthenticationError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The Claude API rejected the key. Check ANTHROPIC_API_KEY in backend/.env.",
+        ) from exc
+    except anthropic.PermissionDeniedError as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            f"The key cannot use {settings.ASSISTANT_MODEL}.",
+        ) from exc
+    except anthropic.RateLimitError as exc:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Rate limited by the Claude API. Wait a moment and try again.",
+        ) from exc
+    except anthropic.BadRequestError as exc:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"The Claude API refused the request: {exc.message}",
+        ) from exc
+    except anthropic.APIStatusError as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            f"The Claude API returned an error ({exc.status_code}). Try again shortly.",
+        ) from exc
+    except anthropic.APIConnectionError as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Could not reach the Claude API. Check the network connection.",
+        ) from exc
+
+
+async def _run_in_thread(messages: list[dict]) -> dict:
+    """
+    The SDK call blocks for the length of Claude's turn - seconds, sometimes
+    tens of them - so it runs off the event loop rather than stalling every
+    other request the service is handling.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    return await run_in_threadpool(assistant.respond, messages)

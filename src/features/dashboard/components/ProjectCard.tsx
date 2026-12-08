@@ -99,15 +99,15 @@ export function ProjectCard({
                                 {/* Sectors indicator */}
                                 {project.sectors && project.sectors.length > 0 && (
                                     <div className="flex items-center gap-1">
-                                        <Layers className="h-3 w-3 text-gray-400 dark:text-gray-500" />
-                                        <span className="text-xs text-gray-500 dark:text-gray-400">
+                                        <Layers className="h-3 w-3 text-slate-400 dark:text-slate-500" />
+                                        <span className="text-xs text-slate-500 dark:text-slate-400">
                                             {project.sectors.length} sector{project.sectors.length !== 1 ? 's' : ''}
                                         </span>
                                     </div>
                                 )}
 
                                 {isListView && (
-                                    <div className="flex items-center text-sm text-gray-500 dark:text-gray-400">
+                                    <div className="flex items-center text-sm text-slate-500 dark:text-slate-400">
                                         <Calendar className="h-4 w-4 mr-1" />
                                         {format(new Date(project.updated_at || project.created_at), 'MMM d, yyyy')}
                                     </div>
@@ -116,7 +116,7 @@ export function ProjectCard({
 
                             {/* Description */}
                             {project.description && (
-                                <p className={`text-gray-600 dark:text-gray-300 ${isListView ? 'text-sm truncate' : 'text-sm mb-4 line-clamp-2'
+                                <p className={`text-slate-600 dark:text-slate-300 ${isListView ? 'text-sm truncate' : 'text-sm mb-4 line-clamp-2'
                                     }`}>
                                     {project.description}
                                 </p>
@@ -124,7 +124,7 @@ export function ProjectCard({
 
                             {/* Grid View Footer */}
                             {!isListView && (
-                                <div className="flex items-center text-sm text-gray-500 dark:text-gray-400 mb-4">
+                                <div className="flex items-center text-sm text-slate-500 dark:text-slate-400 mb-4">
                                     <Calendar className="h-4 w-4 mr-1" />
                                     Last updated {format(new Date(project.updated_at || project.created_at), 'MMMM d, yyyy')}
                                 </div>
@@ -141,21 +141,21 @@ export function ProjectCard({
                             <div className="flex items-center gap-1">
                                 <Link
                                     to={`/project/${project.id}`}
-                                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg backdrop-blur-sm bg-gray-50/80 dark:bg-gray-700/80 text-gray-600 dark:text-gray-300 hover:bg-blue-50/80 dark:hover:bg-blue-900/40 hover:text-blue-600 dark:hover:text-blue-400 transition-all duration-200 hover:scale-110"
+                                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg backdrop-blur-sm bg-slate-50/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300 hover:bg-sky-50/80 dark:hover:bg-sky-900/40 hover:text-sky-600 dark:hover:text-sky-400 transition-all duration-200 hover:scale-110"
                                     title="View Project"
                                 >
                                     <Eye className="h-4 w-4" />
                                 </Link>
                                 <button
                                     onClick={() => handleEditStart(project)}
-                                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg backdrop-blur-sm bg-gray-50/80 dark:bg-gray-700/80 text-gray-600 dark:text-gray-300 hover:bg-gray-100/80 dark:hover:bg-gray-600/80 transition-all duration-200 hover:scale-110"
+                                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg backdrop-blur-sm bg-slate-50/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-600/80 transition-all duration-200 hover:scale-110"
                                     title="Edit Project Name"
                                 >
                                     <Edit2 className="h-4 w-4" />
                                 </button>
                                 <Link
                                     to={`/edit/${project.id}`}
-                                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg backdrop-blur-sm bg-gray-50/80 dark:bg-gray-700/80 text-gray-600 dark:text-gray-300 hover:bg-gray-100/80 dark:hover:bg-gray-600/80 transition-all duration-200 hover:scale-110"
+                                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg backdrop-blur-sm bg-slate-50/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-600/80 transition-all duration-200 hover:scale-110"
                                     title="Edit Project Settings"
                                 >
                                     <Edit3 className="h-4 w-4" />
@@ -165,14 +165,14 @@ export function ProjectCard({
                                 <div className="relative">
                                     <button
                                         onClick={() => toggleDropdown(isDropdownOpen ? null : project.id)}
-                                        className="inline-flex items-center justify-center w-8 h-8 rounded-lg backdrop-blur-sm bg-gray-50/80 dark:bg-gray-700/80 text-gray-600 dark:text-gray-300 hover:bg-gray-100/80 dark:hover:bg-gray-600/80 transition-all duration-200 hover:scale-110"
+                                        className="inline-flex items-center justify-center w-8 h-8 rounded-lg backdrop-blur-sm bg-slate-50/80 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-600/80 transition-all duration-200 hover:scale-110"
                                         title="More actions"
                                     >
                                         <MoreVertical className="h-4 w-4" />
                                     </button>
 
                                     {isDropdownOpen && (
-                                        <div className="absolute right-0 mt-2 w-48 backdrop-blur-md bg-white/90 dark:bg-gray-800/90 rounded-xl shadow-xl dark:shadow-gray-900/30 border border-gray-200/50 dark:border-gray-700/50 py-1 z-20 animate-scale-in">
+                                        <div className="absolute right-0 mt-2 w-48 backdrop-blur-md bg-white/90 dark:bg-slate-800/90 rounded-xl shadow-xl dark:shadow-slate-900/30 border border-slate-200/50 dark:border-slate-700/50 py-1 z-20 animate-scale-in">
                                             <button
                                                 onClick={() => {
                                                     setDeleteConfirm(project.id);
@@ -195,9 +195,9 @@ export function ProjectCard({
                         <div className="flex items-center justify-between">
                             <Link
                                 to={`/project/${project.id}`}
-                                className="inline-flex items-center px-4 py-2 bg-gradient-to-r from-blue-600 to-blue-700 dark:from-blue-700 dark:to-blue-800 text-white text-sm font-medium rounded-lg hover:from-blue-700 hover:to-blue-800 dark:hover:from-blue-600 dark:hover:to-blue-700 transition-all duration-200 shadow-lg hover:shadow-xl hover:scale-105 backdrop-blur-sm"
+                                className="btn-primary"
                             >
-                                <Eye className="h-4 w-4 mr-2" />
+                                <Eye className="h-4 w-4" />
                                 View Project
                             </Link>
                         </div>

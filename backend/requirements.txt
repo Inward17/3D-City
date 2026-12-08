@@ -75,3 +75,17 @@ uvicorn==0.27.1
 uvloop==0.22.1
 watchfiles==1.1.1
 websockets==15.0.1
+
+# --- Phase 1/2: relational store, terrain ingest -------------------------
+# SQLAlchemy backs scenarios and jobs. SQLite by default; set DATABASE_URL to
+# Postgres for anything shared. Pillow decodes the PNG terrain tiles.
+# httpx is pinned below 0.28 because Starlette 0.36's TestClient still uses
+# the `app=` shortcut that 0.28 removed.
+SQLAlchemy>=2.0
+pillow>=10.0
+httpx>=0.26,<0.28
+
+# --- Planning assistant ------------------------------------------------
+# The official Claude SDK. 1.x runs on httpx2, a separate package, so it does
+# not disturb the httpx pin above.
+anthropic>=1.11

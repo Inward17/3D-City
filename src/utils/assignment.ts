@@ -1,5 +1,6 @@
 import { Location } from '../types/city';
 import { RoadNetwork } from './roadNetwork';
+import { SIGNAL_CYCLE_TIME, EFFECTIVE_GREEN_SHARE } from './signalController';
 import { Crossing, CrossingStyle } from './roadCrossings';
 import { buildTripGraph, tripEnds, buildTrips, pathLength, Trip } from './tripModel';
 import { FREE_FLOW_SPEED } from './scale';
@@ -65,9 +66,15 @@ export const RESIDENTIAL_CAPACITY_FACTOR = 0.45;
 export const BPR_ALPHA = 0.15;
 export const BPR_BETA = 4;
 
-/** Signal timing used by the delay model. */
-export const SIGNAL_CYCLE = 90;
-export const SIGNAL_GREEN_SHARE = 0.45;
+/*
+  Signal timing used by the delay model.
+
+  Re-exported from the controller rather than restated, so the delay a route is
+  charged is calculated from the same cycle the lights on screen are running.
+  They were separate numbers once and disagreed by a factor of five.
+*/
+export const SIGNAL_CYCLE = SIGNAL_CYCLE_TIME;
+export const SIGNAL_GREEN_SHARE = EFFECTIVE_GREEN_SHARE;
 
 /** Entry capacity of one roundabout arm, vehicles per hour. */
 export const ROUNDABOUT_ENTRY_CAPACITY = 1300;

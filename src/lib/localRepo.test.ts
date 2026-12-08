@@ -232,3 +232,38 @@ describe('storage resilience', () => {
     ).resolves.toBeTruthy();
   });
 });
+
+describe('incompatible projects', () => {
+  const KEY = 'city3d.demo.v1';
+  const stored = () => JSON.parse(localStorage.getItem(KEY)!);
+
+  it('keeps every project the templates create', async () => {
+    const sectors = [...new Set(cityPlanningData.locations.map(l => l.zone || ''))];
+    await localRepo.createProject({ name: 'All', description: '', model_type: 'planning', sectors, theme: 'default' });
+    await localRepo.createProject({ name: 'Campus', description: '', model_type: 'corporate', sectors: ['admin', 'cafeteria', 'clinic', 'conference', 'parking', 'research', 'security'], theme: 'default' });
+    expect((await localRepo.listProjects()).map(p => p.name).sort()).toEqual(['All', 'Campus']);
+  });
+
+  it('removes a project whose roads lead to missing buildings, and its data', async () => {
+    const good = await localRepo.createProject({ name: 'Good', description: '', model_type: 'planning', sectors: ['residential'], theme: 'default' });
+    const bad = await localRepo.createProject({ name: 'Bad', description: '', model_type: 'planning', sectors: ['residential'], theme: 'default' });
+    const db = stored();
+    db.roads[bad.id] = [{ id: 'x', from: 'gone', to: 'also-gone', distance: 1, type: 'main' }];
+    localStorage.setItem(KEY, JSON.stringify(db));
+
+    expect((await localRepo.listProjects()).map(p => p.id)).toEqual([good.id]);
+    expect(stored().roads[bad.id]).toBeUndefined();
+    expect(stored().locations[bad.id]).toBeUndefined();
+  });
+
+  it('removes projects with an unknown type or an invalid position', async () => {
+    const a = await localRepo.createProject({ name: 'A', description: '', model_type: 'planning', sectors: ['residential'], theme: 'default' });
+    const b = await localRepo.createProject({ name: 'B', description: '', model_type: 'planning', sectors: ['residential'], theme: 'default' });
+    const db = stored();
+    db.projects.find((p: { id: string }) => p.id === a.id).model_type = 'legacy';
+    db.locations[b.id] = [{ id: 'l', name: 'L', type: 'Building', position: [0, null, 0], description: '' }];
+    localStorage.setItem(KEY, JSON.stringify(db));
+
+    expect(await localRepo.listProjects()).toEqual([]);
+  });
+});

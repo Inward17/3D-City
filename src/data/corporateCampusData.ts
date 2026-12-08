@@ -277,10 +277,40 @@ export const corporateCampusData: CityData = {
       type: 'secondary'
     },
     {
+      /*
+        Ran to Research Lab A, alongside the main office's own road to the same
+        place. The two buildings are 58 m apart, so the roads lay on top of
+        each other for 104 m — over half the length of both.
+      */
       id: 'r19',
       from: 'admin2',
-      to: 'rd1',
-      distance: 1600,
+      to: 'cafe2',
+      distance: 3400,
+      type: 'secondary'
+    },
+
+    /*
+      Roads that cross other roads.
+
+      Same omission as the planning template: every road ran between two
+      buildings and stopped there, so no two ever met away from a building and
+      the campus had no junctions at all. Signals, roundabouts and the junction
+      delay in the assignment model had nothing to act on.
+    */
+    {
+      // Service route between research and catering that avoids the gatehouse.
+      id: 'r21',
+      from: 'rd1',
+      to: 'cafe1',
+      distance: 3000,
+      type: 'secondary'
+    },
+    {
+      // Green space to the outer gate, across the north-east of the campus.
+      id: 'r22',
+      from: 'park1',
+      to: 'sec2',
+      distance: 3600,
       type: 'secondary'
     }
   ]

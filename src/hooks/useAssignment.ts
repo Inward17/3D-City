@@ -20,6 +20,8 @@ let cache: {
   hour: number;
   rate: number;
   weather: Weather;
+  /** Ground version: road gradients feed link speed and capacity. */
+  epoch: number;
   result: Assignment;
 } | null = null;
 
@@ -28,6 +30,7 @@ export function useAssignment(locations: Location[], roads: Road[]): Assignment 
   const timeOfDay = useCityStore(s => s.timeOfDay);
   const trafficRate = useCityStore(s => s.trafficRate);
   const weather = useCityStore(s => s.weather);
+  const epoch = useCityStore(s => s.terrainEpoch);
   const hour = Math.floor(timeOfDay);
 
   return useMemo(() => {
@@ -37,7 +40,8 @@ export function useAssignment(locations: Location[], roads: Road[]): Assignment 
       cache.locations === locations &&
       cache.hour === hour &&
       cache.rate === trafficRate &&
-      cache.weather === weather
+      cache.weather === weather &&
+      cache.epoch === epoch
     ) {
       return cache.result;
     }
@@ -45,7 +49,7 @@ export function useAssignment(locations: Location[], roads: Road[]): Assignment 
     const result = assignCity(
       network, locations, hour, OCCUPANTS_PER_VEHICLE, trafficRate, weather
     );
-    cache = { network, locations, hour, rate: trafficRate, weather, result };
+    cache = { network, locations, hour, rate: trafficRate, weather, epoch, result };
     return result;
-  }, [network, locations, hour, trafficRate, weather]);
+  }, [network, locations, hour, trafficRate, weather, epoch]);
 }

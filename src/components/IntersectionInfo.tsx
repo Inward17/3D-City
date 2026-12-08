@@ -70,7 +70,7 @@ export function IntersectionInfo() {
   };
 
   return (
-    <div className="panel absolute bottom-4 left-4 z-10 w-[340px] overflow-hidden">
+    <div className="panel custom-scrollbar min-h-0 w-[340px] max-w-full overflow-y-auto">
       <div className="flex items-start justify-between gap-3 px-4 pb-3 pt-3.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-500/15">
