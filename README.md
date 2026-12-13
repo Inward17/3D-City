@@ -8,6 +8,7 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 ![Three.js r160](https://img.shields.io/badge/Three.js-r160-000?logo=three.js)
 ![TypeScript 5](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
+![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)
 ![Tests: Vitest + pytest](https://img.shields.io/badge/tests-Vitest%20%2B%20pytest-6e9f18?logo=vitest&logoColor=white)
 
 ---
@@ -233,20 +234,20 @@ The front end is a static Vite build:
 npm run build      # output in dist/
 ```
 
-Configured for Cloudflare Pages (`public/_redirects`), Vercel (`vercel.json`) and Netlify (`netlify.toml`). Set `VITE_API_BASE` at build time to point a deployment at a hosted server.
+Deployed on Cloudflare Pages: build command `npm run build`, output directory `dist`. `public/_redirects` sends every path to `index.html` so client-side routes load directly. Set `VITE_API_BASE` at build time to point a deployment at a hosted server.
 
 ---
 
 ## Contributing
 
 1. Fork the repository and create a branch: `git checkout -b feat/your-change`
-2. Run `npm test` and `npm run lint` before committing.
+2. Run `npm run typecheck`, `npm run lint` and `npm test` before committing.
 3. Open a pull request describing what changed and why.
 
 ---
 
 ## License
 
-No license has been chosen yet, so all rights are reserved by the author. Open an issue if you would like to use the code.
+Licensed under the [Apache License, Version 2.0](LICENSE).
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Elevation from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/).

@@ -66,6 +66,7 @@ function crossingFixture(point: THREE.Vector2, other = 'b') {
     deckY: ROAD_SURFACE_Y + BRIDGE_CLEARANCE,
     width: 9,
     junctionWidth: 9,
+    sin: 1,
     roundaboutOuter: 13.5,
     roundaboutFits: true
   };

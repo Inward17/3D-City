@@ -111,7 +111,7 @@ export function useProjectForm(mode: 'create' | 'edit', initialData?: ProjectFor
             console.error('Project operation error:', err);
             console.error('Detailed Error:', JSON.stringify(err, null, 2));
             const errorMessage = err instanceof Error ? err.message :
-                (typeof err === 'object' && err !== null && 'message' in err ? String((err as { message: unknown }).message) : '') || 'Failed to save project. Ensure your Supabase table has the required center_lat and center_lng columns.';
+                (typeof err === 'object' && err !== null && 'message' in err ? String((err as { message: unknown }).message) : '') || 'Failed to save project.';
             setError(errorMessage);
         } finally {
             setLoading(false);
