@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     # else on the network could otherwise spend the key.
     ASSISTANT_ALLOW_REMOTE: bool = False
 
+    # Browser origins allowed to call the API: the Vite dev server by default.
+    # Set as a JSON list, e.g. CORS_ORIGINS='["http://localhost:8080"]'.
+    CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:4173"]
+
     # App
     APP_NAME: str = "City Planning Platform"
     APP_VERSION: str = "1.0.0"

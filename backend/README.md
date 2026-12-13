@@ -6,6 +6,8 @@ assistant. The 3D view, traffic model and everything else run without it.
 
 ## Run it
 
+With Docker, from the repository root: `docker compose up --build` (see the main README). Without it:
+
 ```bash
 cd backend
 python -m venv .venv
@@ -50,6 +52,7 @@ Set in the environment or in `backend/.env`. All optional.
 | `ANTHROPIC_API_KEY` | none | Turns the assistant on |
 | `ASSISTANT_MODEL` | `claude-opus-5-5` | Model the assistant uses |
 | `ASSISTANT_ALLOW_REMOTE` | `false` | The assistant only answers this machine unless set |
+| `CORS_ORIGINS` | `["http://localhost:5173", "http://localhost:4173"]` | Browser origins allowed to call the API (JSON list) |
 
 The API key never leaves the server.
 

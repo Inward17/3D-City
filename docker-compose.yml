@@ -1,0 +1,36 @@
+# Front end on http://localhost:8080, API docs on http://localhost:8000/docs.
+#
+#   docker compose up --build
+#
+# Both ports are bound to 127.0.0.1, so only this computer can reach them.
+# That matters for the assistant: requests reach the backend through nginx,
+# not from loopback, so ASSISTANT_ALLOW_REMOTE has to be on, and only the
+# localhost binding keeps other machines from spending your API key.
+
+name: 3d-city-planner
+
+services:
+  backend:
+    build: ./backend
+    environment:
+      ASSISTANT_ALLOW_REMOTE: "true"
+      # Set in a .env file next to this one, or in your shell, to enable the
+      # planning assistant. Everything else works without it.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - planner-data:/app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:80"
+    restart: unless-stopped
+
+volumes:
+  planner-data:

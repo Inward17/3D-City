@@ -9,6 +9,7 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 ![TypeScript 5](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
 ![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)
+![Docker](https://img.shields.io/badge/Docker-compose-2496ed?logo=docker&logoColor=white)
 ![Tests: Vitest + pytest](https://img.shields.io/badge/tests-Vitest%20%2B%20pytest-6e9f18?logo=vitest&logoColor=white)
 
 ---
@@ -61,11 +62,27 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 
 ## Quick start
 
-Requirements: **Node.js 18+**. For the local server, **Python 3.11+**.
+### With Docker
+
+Requirements: **Docker** with Compose.
 
 ```bash
 git clone https://github.com/Inward17/3D-City.git
 cd 3D-City
+docker compose up --build
+```
+
+Open <http://localhost:8080>. The API and its docs are at <http://localhost:8000/docs>. Scenarios and elevation data persist in the `planner-data` volume.
+
+To turn on the planning assistant, put `ANTHROPIC_API_KEY=...` in a `.env` file next to `docker-compose.yml` before starting. Both ports are bound to `127.0.0.1`, so only this computer can reach them, and therefore only you can use the key.
+
+### Without Docker
+
+Requirements: **Node.js 18+**. For the local server, **Python 3.11+**.
+
+```bash
+git clone https://github.com/Inward17/3D-City.git
+cd 3D-City/frontend
 npm install
 npm run dev
 ```
@@ -104,7 +121,7 @@ The live demo has no server behind it, so these are unavailable there.
 
 ## Configuration
 
-**Front end** (`.env` in the project root, optional):
+**Front end** (`frontend/.env`, optional):
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -119,6 +136,9 @@ The live demo has no server behind it, so these are unavailable there.
 | `ANTHROPIC_API_KEY` | none | Enables the planning assistant |
 | `ASSISTANT_MODEL` | `claude-opus-5-5` | Model the assistant uses |
 | `ASSISTANT_ALLOW_REMOTE` | `false` | The assistant only answers requests from this machine unless set |
+| `CORS_ORIGINS` | `["http://localhost:5173", "http://localhost:4173"]` | Browser origins allowed to call the API |
+
+In Docker the front end reaches the API through nginx at `/api`, so no CORS setup is needed there.
 
 The API key stays on the server. It is never sent to the browser.
 
@@ -172,24 +192,25 @@ Design notes worth knowing:
 
 ```
 3D-City/
-├── src/
-│   ├── components/           3D scene layers and UI panels
-│   │   └── layers/           Roads, junctions, buildings, terrain, environment
-│   ├── features/
-│   │   ├── landing/          Landing page and its site-plan drawing
-│   │   ├── dashboard/        Projects list
-│   │   └── projects/         Create and edit a project
-│   ├── hooks/                Network, traffic, terrain and assistant hooks
-│   ├── lib/                  Local storage and server clients
-│   ├── store/                Zustand state
-│   └── utils/                The models: roads, junctions, grading, traffic,
-│                             signals, solar, zoning, terrain
-├── backend/
-│   ├── app/
-│   │   ├── api/routes/       Scenarios, jobs, terrain, OSM, assistant
-│   │   └── services/         Terrain tiles, OSM conversion, jobs, assistant
-│   └── tests/                pytest suite
-└── public/                   Static files and SPA redirects
+├── frontend/                 React + Three.js app (Vite)
+│   ├── src/
+│   │   ├── components/       3D scene layers and UI panels
+│   │   │   └── layers/       Roads, junctions, buildings, terrain, environment
+│   │   ├── features/         Landing page, projects list, project forms
+│   │   ├── hooks/            Network, traffic, terrain and assistant hooks
+│   │   ├── lib/              Local storage and server clients
+│   │   ├── store/            Zustand state
+│   │   └── utils/            The models: roads, junctions, grading, traffic,
+│   │                         signals, solar, zoning, terrain
+│   ├── public/               Static files and SPA redirects
+│   ├── Dockerfile            Build, then serve with nginx
+│   └── nginx.conf            SPA routing and the /api proxy
+├── backend/                  FastAPI service
+│   ├── app/                  Routes and services
+│   ├── tests/                pytest suite
+│   └── Dockerfile
+├── docker-compose.yml        Both, on localhost:8080 and :8000
+└── LICENSE
 ```
 
 ---
@@ -197,10 +218,13 @@ Design notes worth knowing:
 ## Testing
 
 ```bash
-npm test                  # front end (Vitest)
+cd frontend
+npm run typecheck         # TypeScript
+npm run lint              # ESLint
+npm test                  # Vitest
 npm run test:coverage
 
-cd backend
+cd ../backend
 pytest                    # local server
 ```
 
@@ -231,17 +255,18 @@ Notable suites:
 The front end is a static Vite build:
 
 ```bash
-npm run build      # output in dist/
+cd frontend
+npm run build      # output in frontend/dist/
 ```
 
-Deployed on Cloudflare Pages: build command `npm run build`, output directory `dist`. `public/_redirects` sends every path to `index.html` so client-side routes load directly. Set `VITE_API_BASE` at build time to point a deployment at a hosted server.
+Deployed on Cloudflare Pages with root directory `frontend`, build command `npm run build` and output directory `dist`. `public/_redirects` sends every path to `index.html` so client-side routes load directly. Set `VITE_API_BASE` at build time to point a deployment at a hosted server.
 
 ---
 
 ## Contributing
 
 1. Fork the repository and create a branch: `git checkout -b feat/your-change`
-2. Run `npm run typecheck`, `npm run lint` and `npm test` before committing.
+2. In `frontend/`, run `npm run typecheck`, `npm run lint` and `npm test`; in `backend/`, run `pytest`.
 3. Open a pull request describing what changed and why.
 
 ---

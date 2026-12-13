@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 // The Python service's source, as text, via Vite - no Node APIs in an app test.
-import backendSource from '../../backend/app/services/assistant.py?raw';
+import backendSource from '../../../backend/app/services/assistant.py?raw';
 import { runTool, ToolContext } from './assistantTools';
 import { useCityStore } from '../store/cityStore';
 import { cityPlanningData } from '../data/cityPlanningData';
