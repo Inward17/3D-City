@@ -1,216 +1,252 @@
 # 3D City Planner
 
-A real-time, interactive **3D city planning platform** built with React, Three.js, and a fully offline-capable local data store. Design city sectors, visualise buildings with Level-of-Detail rendering, run transport models, study solar shadows, and analyse metrics — all in the browser.
+Plan a district on the ground it stands on. Lay out buildings and streets on real terrain, grade the steep ones to a drivable 8%, choose how each junction works, and watch traffic settle into the routes people would actually take. Everything runs and saves in your browser.
 
-![React](https://img.shields.io/badge/React-18-blue?logo=react) ![Three.js](https://img.shields.io/badge/Three.js-r160-black?logo=three.js) ![TypeScript](https://img.shields.io/badge/TypeScript-5.5-blue?logo=typescript) ![Vite](https://img.shields.io/badge/Vite-5-purple?logo=vite) ![Vitest](https://img.shields.io/badge/Tested-Vitest-green?logo=vitest)
+**Live demo:** [3d-city.pages.dev](https://3d-city.pages.dev/) (front end only; see [What needs the local server](#what-needs-the-local-server))
 
----
-
-## ✨ Features
-
-### 3D City View
-- **Interactive 3D Viewer** — Navigate, pan, orbit and zoom a procedurally generated city using Three.js / React Three Fiber
-- **Sector System** — Create and manage residential, commercial, industrial, parks, and mixed-use sectors
-- **Building Designer** — Design custom buildings with configurable floors, width/depth, facades, and roof styles
-- **Procedural Generation** — Buildings, roads, vegetation, vehicles, and street assets generated from seed data
-- **LOD Rendering** — Level-of-Detail system for smooth performance at all zoom levels
-- **Instanced Rendering** — Instanced meshes for buildings, trees, vehicles, and street lamps
-
-### Terrain & Roads
-- **Procedural Terrain** — Deterministic heightmap using Simplex noise; roads follow gradients and buildings sit on graded platforms
-- **Road Network** — Unified routed road network so road ribbons and vehicle paths share the same geometry (no more cars driving beside their roads)
-- **Road Crossings** — At-grade, bridge/overpass, and **roundabout** junction styles, all affecting travel time
-- **Building Collision** — Footprint overlap detection with configurable minimum gap; roads bend around buildings automatically
-- **Max Buildable Size** — Binary-search solver finds the largest building that fits given its neighbours and road corridors
-
-### Transport Modelling
-- **Trip Model** — Gravity model origin-destination trips derived from occupancy curves; moving a building changes which roads carry its traffic
-- **Traffic Assignment** — Frank-Wolfe user-equilibrium assignment: roads have capacity, travel time rises as they fill, and drivers re-route until no one can switch to a faster path
-- **Dijkstra Routing** — Shortest-path routing by driving time (not distance), so arterials beat residential shortcuts the way real drivers choose
-- **Intersection Info Panel** — Click any crossing to inspect flow, junction type, and delay
-
-### Solar & Shadow Analysis
-- **Accurate Solar Position** — Ephemeris-quality sun position from latitude, date, and local solar time (replaces the old fixed east-west arc)
-- **Shadow Study** — Midwinter / equinox / midsummer presets; shadow-ratio calculation gives planners the number they argue over
-- **Day Length** — Polar-day and polar-night edge cases handled correctly
-
-### Analytics & UI
-- **Real-time Metrics** — Sector-level population, energy, carbon, land use, and road V/C ratios
-- **Mini Map** — 2D overview map with sector overlays
-- **Weather System** — Dynamic weather (rain, snow, fog, sun) affecting vehicle free-flow speeds in the assignment model
-- **Location Comments** — Pin comments and annotations to map locations
-- **Route Preview** — Visualise road routes overlaid on the 3D scene
-- **Dark Mode** — System-aware dark/light theme toggle
-- **Offline / Demo Mode** — `localStorage`-backed data store; works with no backend and no login
+![React 18](https://img.shields.io/badge/React-18-149eca?logo=react&logoColor=white)
+![Three.js r160](https://img.shields.io/badge/Three.js-r160-000?logo=three.js)
+![TypeScript 5](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
+![Tests: Vitest + pytest](https://img.shields.io/badge/tests-Vitest%20%2B%20pytest-6e9f18?logo=vitest&logoColor=white)
 
 ---
 
-## 🗂 Project Structure
+## Contents
 
-```
-3D-City/
-├── src/
-│   ├── components/               # UI and 3D scene components
-│   │   ├── IntersectionInfo.tsx  # Junction detail panel
-│   │   ├── IntersectionPanel.tsx # Crossing style picker
-│   │   ├── optimized/            # Instanced & LOD rendering
-│   │   └── layers/               # Roads, buildings, environment, junctions
-│   ├── features/
-│   │   └── dashboard/            # Dashboard page & sub-components
-│   ├── hooks/
-│   │   ├── useRoadNetwork.ts     # Memoised road network builder
-│   │   └── useAssignment.ts      # Frank-Wolfe assignment hook
-│   ├── lib/
-│   │   └── localRepo.ts          # localStorage-backed project store
-│   ├── store/                    # Zustand global state stores
-│   ├── types/                    # TypeScript interfaces and types
-│   ├── utils/
-│   │   ├── assignment.ts         # Frank-Wolfe traffic assignment
-│   │   ├── buildingCollision.ts  # Footprint overlap & max-size solver
-│   │   ├── buildingDimensions.ts # Design limits & effective dimensions
-│   │   ├── cityMetrics.ts        # Population, energy, carbon metrics
-│   │   ├── roadCrossings.ts      # Junction detection & styles
-│   │   ├── roadGeometry.ts       # Ribbon mesh builder
-│   │   ├── roadNetwork.ts        # Unified routed network & keep-outs
-│   │   ├── roadRouting.ts        # Obstacle-avoidance path planner
-│   │   ├── scale.ts              # World-space constants
-│   │   ├── selectVisibleCity.ts  # Frustum-culling helpers
-│   │   ├── solar.ts              # Sun position, shadow ratio, day length
-│   │   ├── terrain.ts            # Simplex heightmap & grade utilities
-│   │   ├── trafficDemand.ts      # Hourly demand curves
-│   │   ├── tripModel.ts          # O-D gravity model & vehicle paths
-│   │   ├── vehicleGeometries.ts  # Instanced vehicle meshes
-│   │   └── vehicleHeading.ts     # Heading interpolation
-│   └── data/                     # City sector & planning seed data
-├── public/
-│   └── _redirects                # Cloudflare Pages SPA routing
-├── index.html
-├── vite.config.ts
-├── tailwind.config.js
-├── vercel.json                   # Vercel SPA config
-├── netlify.toml                  # Netlify SPA config
-└── package.json
-```
+- [What it does](#what-it-does)
+- [Quick start](#quick-start)
+- [What needs the local server](#what-needs-the-local-server)
+- [Configuration](#configuration)
+- [Accessibility](#accessibility)
+- [How it works](#how-it-works)
+- [Project structure](#project-structure)
+- [Testing](#testing)
+- [Limits](#limits)
+- [Deployment](#deployment)
+- [Contributing](#contributing)
+- [License](#license)
 
 ---
 
-## 🚀 Getting Started
+## What it does
 
-### Prerequisites
+**Site and ground**
+- Pick the site on a map. Its latitude and longitude set the sun path, which side of the road traffic keeps to, and which terrain to fetch.
+- Load measured elevation for the site (AWS Terrarium tiles, about 30 m between samples over India). Without it, the city stands on generated ground.
+- Import buildings and streets from OpenStreetMap, or start from a city or campus template.
 
-- **Node.js** ≥ 18
-- **npm** ≥ 9
+**Streets and junctions**
+- Streets route around buildings and follow the ground, with carriageway, kerbed footways and embankments.
+- Streets steeper than 8% are flagged. Regrading puts them on fill at just inside 8%, with 1-in-3 embankments, and reports cut and fill per street.
+- Each crossing can run on signals, as a roundabout, as a bridge or as an underpass. Bridge spans lengthen with the crossing's skew; roundabouts size themselves to the buildings and junctions around them.
 
-### 1. Clone & Install
+**Traffic**
+- Trips leave each building at the hour you choose, from occupancy curves by building type.
+- Drivers re-route until nobody can save time by switching (user equilibrium, solved by Frank–Wolfe); a road slows as it fills along the BPR curve.
+- Vehicles on screen follow the car in front (Intelligent Driver Model), so queues grow back from the stop line. The signal lamps and the vehicles obey one controller.
+- Rain and snow cut road capacity by Highway Capacity Manual adjustment factors.
+
+**Buildings, land and sun**
+- Design buildings: floors, footprint, facade and roof. Collision checks keep footprints and road corridors clear, and a solver finds the largest building that fits a plot.
+- Plots are inferred from the layout and checked against a zoning code for floor area.
+- The sun sits where it really is for the site, date and hour, so shadows are the ones a building would cast.
+
+**Scenarios and assistant**
+- Save a scenario, fork it, change one thing, and compare travel time, floor area and earthworks side by side.
+- A planning assistant (Claude) works through the same tools you do: add a building, find the steepest streets, compare junction styles. It asks before removing anything.
+
+---
+
+## Quick start
+
+Requirements: **Node.js 18+**. For the local server, **Python 3.11+**.
 
 ```bash
 git clone https://github.com/Inward17/3D-City.git
 cd 3D-City
 npm install
-```
-
-### 2. Environment Variables (optional)
-
-The app runs fully offline in demo mode with no configuration needed. If you want Supabase cloud sync, copy the example:
-
-```bash
-cp .env.example .env
-```
-
-```env
-VITE_SUPABASE_URL=https://<your-project>.supabase.co
-VITE_SUPABASE_ANON_KEY=<your-anon-key>
-```
-
-### 3. Run Locally
-
-```bash
 npm run dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173).
+Open <http://localhost:5173>. Projects save to the browser's local storage; there is no account and no sign-in.
 
-### 4. Build for Production
+To run the local server as well:
 
 ```bash
-npm run build
-npm run preview
+cd backend
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+# source .venv/bin/activate     # macOS / Linux
+pip install -r requirements.txt
+python run.py
+```
+
+It listens on <http://localhost:8000>, with API docs at <http://localhost:8000/docs>.
+
+---
+
+## What needs the local server
+
+The 3D view, layout, traffic model, grading, sun and zoning all run in the browser. These features call the local server:
+
+| Feature | Endpoint |
+|---|---|
+| Measured elevation | `POST /api/v1/scenarios/{id}/terrain/ingest` |
+| OpenStreetMap import | `POST /api/v1/scenarios/{id}/osm/import` |
+| Saved and forked scenarios, comparison | `/api/v1/scenarios` |
+| Planning assistant | `/api/v1/assistant` |
+
+The live demo has no server behind it, so these are unavailable there.
+
+---
+
+## Configuration
+
+**Front end** (`.env` in the project root, optional):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VITE_API_BASE` | `http://localhost:8000/api/v1` | Where the local server is |
+
+**Local server** (`backend/.env`, optional):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | `sqlite:///./data/city.db` | Scenario and job storage |
+| `TERRAIN_ZOOM` | `13` | Terrarium tile zoom used for elevation |
+| `ANTHROPIC_API_KEY` | none | Enables the planning assistant |
+| `ASSISTANT_MODEL` | `claude-opus-5-5` | Model the assistant uses |
+| `ASSISTANT_ALLOW_REMOTE` | `false` | The assistant only answers requests from this machine unless set |
+
+The API key stays on the server. It is never sent to the browser.
+
+---
+
+## Accessibility
+
+What is in place:
+- Light and dark themes, following the system setting until you choose one.
+- Visible focus rings on buttons, links and form controls.
+- Labels on icon-only buttons for screen readers.
+- A skip-to-content link on the landing page.
+- The landing page's animated site plan stops when the system asks for reduced motion, and pauses whenever it is off screen.
+- The comments dialog closes with Escape and is announced as a dialog.
+- Layouts reflow to a single column at phone width with no sideways scrolling.
+
+Known gaps:
+- The 3D scene itself is a canvas. A screen reader cannot read what is in it; the side panels (building details, intersections, analytics) carry the same information as text.
+- Moving the camera needs a mouse, trackpad or touch.
+- Colour carries meaning in the congestion overlay; it does not yet have a pattern or text alternative.
+
+Reports of barriers are welcome as issues.
+
+---
+
+## How it works
+
+```
+Location ──► Terrain (heightfield, ~30 m)
+                │
+Buildings ──► Road network ──► Junctions (signals / roundabout / bridge / underpass)
+                │                       │
+                ▼                       ▼
+         Corridor geometry       Traffic assignment (Frank–Wolfe, BPR)
+         (carriageway, kerbs,           │
+          footways, banks)              ▼
+                │                Vehicles (IDM car following, one signal controller)
+                ▼
+          Ground stack: every surface ordered by height and depth bias,
+          checked by an overlap audit test on real terrain
+```
+
+Design notes worth knowing:
+- **Fill only.** Roads are never cut below the ground: the terrain mesh is sampled every 10 m, too coarse to hold a cutting, so hillside would be drawn over the carriageway.
+- **The ground is the drawn mesh.** Heights are read from the same triangulated surface that is rendered, so nothing floats or sinks between samples.
+- **One answer per question.** Junction levels, bridge spans, signal states and lane sides are each computed in one place and shared by everything that needs them.
+
+---
+
+## Project structure
+
+```
+3D-City/
+├── src/
+│   ├── components/           3D scene layers and UI panels
+│   │   └── layers/           Roads, junctions, buildings, terrain, environment
+│   ├── features/
+│   │   ├── landing/          Landing page and its site-plan drawing
+│   │   ├── dashboard/        Projects list
+│   │   └── projects/         Create and edit a project
+│   ├── hooks/                Network, traffic, terrain and assistant hooks
+│   ├── lib/                  Local storage and server clients
+│   ├── store/                Zustand state
+│   └── utils/                The models: roads, junctions, grading, traffic,
+│                             signals, solar, zoning, terrain
+├── backend/
+│   ├── app/
+│   │   ├── api/routes/       Scenarios, jobs, terrain, OSM, assistant
+│   │   └── services/         Terrain tiles, OSM conversion, jobs, assistant
+│   └── tests/                pytest suite
+└── public/                   Static files and SPA redirects
 ```
 
 ---
 
-## 🧪 Testing
+## Testing
 
 ```bash
-# Run all tests
-npm test
-
-# Watch mode
-npm run test:watch
-
-# Coverage report
+npm test                  # front end (Vitest)
 npm run test:coverage
+
+cd backend
+pytest                    # local server
 ```
 
-Tests use **Vitest** + jsdom. Test files live alongside source files (`*.test.ts`).
+Notable suites:
 
-Key test suites:
-| File | What it covers |
-|------|---------------|
-| `assignment.test.ts` | Frank-Wolfe convergence, V/C ratios, junction delay |
-| `tripModel.test.ts` | O-D gravity model, Dijkstra routing, vehicle advance |
-| `roadNetwork.test.ts` | Network build, bridge elevation, keep-out circles |
-| `roadRouting.test.ts` | Obstacle-avoidance path planner |
-| `buildingCollision.test.ts` | Overlap detection, max-size binary search |
+| Suite | Covers |
+|---|---|
+| `groundStack.test.ts` | Every ground surface against every other: wrong-order and coplanar overlaps, for signals, roundabouts and bridges. Set `REAL_TERRAIN=<heightfield.f32>` to run it on measured ground. |
+| `roadNetwork.test.ts` | Network build, junction levelling, bridges, roundabouts, gradients |
+| `assignment.test.ts` | Equilibrium convergence, junction delay, weather |
+| `roadGrading.test.ts` | Slope-limited profiles and earthworks |
+| `signalController.test.ts` | One controller for lamps and vehicles |
 | `solar.test.ts` | Sun position, shadow ratio, polar edge cases |
-| `terrain.test.ts` | Heightmap determinism, grade calculation |
-| `cityMetrics.test.ts` | Population, energy, carbon |
-| `scale.test.ts` | World-space constants |
 
 ---
 
-## 🛠 Tech Stack
+## Limits
 
-| Layer | Technology |
-|-------|-----------|
-| Frontend Framework | React 18 + TypeScript |
-| 3D Rendering | Three.js via React Three Fiber |
-| Post Processing | @react-three/postprocessing |
-| State Management | Zustand |
-| Routing | React Router v6 |
-| Styling | Tailwind CSS |
-| Animations | Framer Motion |
-| Charts | Recharts |
-| Map Tiles | MapLibre GL + react-map-gl |
-| Noise | simplex-noise (terrain) |
-| Build Tool | Vite |
-| Testing | Vitest + jsdom |
+- The numbers are estimates for comparing options. They do not replace a survey, a traffic count or an engineer's sign-off.
+- Free elevation has about 30 m between samples over India: right for the slope across a site, too coarse for a kerb or a drain.
+- The zoning rules are a generic code, not any city's regulations.
+- Projects live in the browser's storage. Clearing site data clears them too.
 
 ---
 
-## ☁️ Deployment
+## Deployment
 
-The repo is pre-configured for one-click deployment on:
+The front end is a static Vite build:
 
-| Platform | Config file | Notes |
-|----------|-------------|-------|
-| **Cloudflare Pages** | `public/_redirects` | Build: `npm run build`, Output: `dist` |
-| **Vercel** | `vercel.json` | Auto-detected as Vite |
-| **Netlify** | `netlify.toml` | Auto-detected |
+```bash
+npm run build      # output in dist/
+```
 
-Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as environment variables on your platform if using Supabase.
+Configured for Cloudflare Pages (`public/_redirects`), Vercel (`vercel.json`) and Netlify (`netlify.toml`). Set `VITE_API_BASE` at build time to point a deployment at a hosted server.
 
 ---
 
-## 🤝 Contributing
+## Contributing
 
-1. Fork the repo
-2. Create a feature branch: `git checkout -b feat/my-feature`
-3. Commit your changes: `git commit -m "feat: add my feature"`
-4. Push and open a PR: `git push origin feat/my-feature`
+1. Fork the repository and create a branch: `git checkout -b feat/your-change`
+2. Run `npm test` and `npm run lint` before committing.
+3. Open a pull request describing what changed and why.
 
 ---
 
-## 📄 License
+## License
 
-MIT — see [LICENSE](LICENSE) for details.
+No license has been chosen yet, so all rights are reserved by the author. Open an issue if you would like to use the code.
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Elevation from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/).
