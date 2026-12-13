@@ -19,4 +19,3 @@ from pathlib import Path
 _tmp = Path(tempfile.mkdtemp(prefix="citytest-"))
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{(_tmp / 'test.db').as_posix()}")
 os.environ.setdefault("DATA_DIR", str(_tmp))
-os.environ.setdefault("SECRET_KEY", "test-only-not-a-real-secret")

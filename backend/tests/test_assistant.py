@@ -19,7 +19,6 @@ from pathlib import Path
 _tmp = Path(tempfile.mkdtemp(prefix="citytest-assistant-"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(_tmp / 'test.db').as_posix()}"
 os.environ["DATA_DIR"] = str(_tmp)
-os.environ.setdefault("SECRET_KEY", "test-only-not-a-real-secret")
 
 import anthropic                                   # noqa: E402
 import httpx2                                      # noqa: E402

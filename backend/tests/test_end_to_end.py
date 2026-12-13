@@ -15,7 +15,6 @@ import pytest
 _tmp = Path(tempfile.mkdtemp(prefix="citye2e-"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(_tmp / 'e2e.db').as_posix()}"
 os.environ["DATA_DIR"] = str(_tmp)
-os.environ["SECRET_KEY"] = "test-only"
 
 from fastapi import FastAPI                          # noqa: E402
 from fastapi.testclient import TestClient            # noqa: E402

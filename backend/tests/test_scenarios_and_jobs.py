@@ -16,7 +16,6 @@ import pytest
 _tmp = Path(tempfile.mkdtemp(prefix="citytest-"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(_tmp / 'test.db').as_posix()}"
 os.environ["DATA_DIR"] = str(_tmp)
-os.environ["SECRET_KEY"] = "test-only-not-a-real-secret"
 
 from fastapi.testclient import TestClient          # noqa: E402
 from app.api.routes import jobs as jobs_routes     # noqa: E402

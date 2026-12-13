@@ -1,5 +1,3 @@
-import secrets
-import warnings
 from pathlib import Path
 from typing import Optional
 
@@ -8,17 +6,6 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables"""
-
-    # ------------------------------------------------------------------
-    # Legacy document store.
-    #
-    # Optional so the service can start without it. The Mongo-backed project
-    # endpoints predate the relational store below and are not used by the
-    # viewer; leaving the setting required meant the app could not boot at all
-    # without a Mongo instance, including for work that never touches it.
-    # ------------------------------------------------------------------
-    MONGODB_URL: Optional[str] = None
-    DATABASE_NAME: str = "city_planning"
 
     # ------------------------------------------------------------------
     # Relational store: scenarios and jobs.
@@ -86,11 +73,6 @@ class Settings(BaseSettings):
     # else on the network could otherwise spend the key.
     ASSISTANT_ALLOW_REMOTE: bool = False
 
-    # JWT
-    SECRET_KEY: Optional[str] = None
-    ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-
     # App
     APP_NAME: str = "City Planning Platform"
     APP_VERSION: str = "1.0.0"
@@ -99,26 +81,6 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         case_sensitive = True
-
-    def model_post_init(self, __context) -> None:
-        """
-        Generate a throwaway signing key when none is configured.
-
-        Deliberately *not* a constant checked into the repository: a default
-        secret in source is a real vulnerability the moment someone deploys
-        without setting it. A per-process random key means tokens do not
-        survive a restart, which is harmless in development and impossible to
-        mistake for production-ready.
-        """
-        if not self.SECRET_KEY:
-            object.__setattr__(self, "SECRET_KEY", secrets.token_urlsafe(32))
-            warnings.warn(
-                "SECRET_KEY is not set; using a random key for this process. "
-                "Issued tokens will not survive a restart. Set SECRET_KEY in "
-                "the environment for any real deployment.",
-                RuntimeWarning,
-                stacklevel=2,
-            )
 
 
 settings = Settings()
