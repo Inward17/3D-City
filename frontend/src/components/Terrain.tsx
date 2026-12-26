@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useCityStore } from '../store/cityStore';
 import { ThreeEvent } from '@react-three/fiber';
-import { Vec3 } from '../types/city';
 import { getBuildingDimensions } from '../utils/buildingDimensions';
+import { usePlots } from '../hooks/usePlots';
+import { Site, siteFor } from '../utils/plots';
 import { streetKeepOuts } from '../utils/streets';
 import { snapToStreets } from '../utils/drawStreet';
 import { isPlacementClear, MIN_BUILDING_GAP } from '../utils/buildingCollision';
@@ -130,7 +131,7 @@ export function Terrain() {
     isPlacingBuilding, isPlacingRoute, buildingTypeToPlace, addBuilding, pickRoutePoint,
     showGeoMap, locations, roads
   } = useCityStore();
-  const [ghost, setGhost] = useState<Vec3 | null>(null);
+  const [ghost, setGhost] = useState<Site | null>(null);
   const placingRef = useRef(false);
 
   const epoch = useCityStore(s => s.groundEpoch);
@@ -140,15 +141,23 @@ export function Terrain() {
   // own duplicate of the footprint sizes, which drifted from the real ones.
   const dims = useMemo(() => {
     const d = getBuildingDimensions(buildingTypeToPlace ?? 'Building');
-    return { w: d.width, h: d.height, d: d.depth };
-  }, [buildingTypeToPlace]);
+    return { w: ghost?.width ?? d.width, h: d.height, d: ghost?.depth ?? d.depth };
+  }, [buildingTypeToPlace, ghost]);
+
+  const plots = usePlots(locations, roads);
+  /** On the empty plot under the pointer, or else on the grid. */
+  const siteAt = useCallback((x: number, z: number): Site => {
+    const type = buildingTypeToPlace ?? 'Building';
+    const onPlot = siteFor(plots, x, z, type);
+    return onPlot.position[0] === x && onPlot.position[2] === z ? siteFor([], snap(x), snap(z), type) : onPlot;
+  }, [plots, buildingTypeToPlace]);
 
   const streetLand = useMemo(() => streetKeepOuts(roads), [roads]);
 
   /** Does the ghost currently sit clear of every building and street? */
   const ghostIsValid = useMemo(() => {
     if (!ghost || !buildingTypeToPlace) return true;
-    return isPlacementClear(ghost, buildingTypeToPlace, locations, streetLand);
+    return isPlacementClear(ghost.position, buildingTypeToPlace, locations, streetLand, ghost);
   }, [ghost, buildingTypeToPlace, locations, streetLand]);
 
   const handleTerrainClick = useCallback(
@@ -165,12 +174,11 @@ export function Terrain() {
 
       // `point` comes from the analytic raycast above, so it is already on the
       // visible ground rather than on a flat plane through it.
-      const x = snap(event.point.x);
-      const z = snap(event.point.z);
+      const site = siteAt(event.point.x, event.point.z);
 
       // Clicking an occupied spot does nothing; the ghost has already shown it
       // as invalid, so silently ignoring is less jarring than an error.
-      if (buildingTypeToPlace && !isPlacementClear([x, 0, z], buildingTypeToPlace, locations, streetLand)) {
+      if (buildingTypeToPlace && !isPlacementClear(site.position, buildingTypeToPlace, locations, streetLand, site)) {
         return;
       }
 
@@ -179,12 +187,12 @@ export function Terrain() {
       placingRef.current = true;
       setGhost(null);
       try {
-        await addBuilding([x, 0, z], name);
+        await addBuilding(site.position, name, site);
       } finally {
         placingRef.current = false;
       }
     },
-    [isPlacingBuilding, isPlacingRoute, buildingTypeToPlace, addBuilding, pickRoutePoint, locations, roads, streetLand]
+    [isPlacingBuilding, isPlacingRoute, buildingTypeToPlace, addBuilding, pickRoutePoint, locations, roads, streetLand, siteAt]
   );
 
   const handlePointerMove = useCallback(
@@ -193,9 +201,9 @@ export function Terrain() {
         if (ghost) setGhost(null);
         return;
       }
-      setGhost([snap(event.point.x), 0, snap(event.point.z)]);
+      setGhost(siteAt(event.point.x, event.point.z));
     },
-    [isPlacingBuilding, ghost]
+    [isPlacingBuilding, ghost, siteAt]
   );
 
   return (
@@ -226,9 +234,9 @@ export function Terrain() {
           the click will be ignored. */}
       {isPlacingBuilding && ghost && (
         <group position={[
-          ghost[0],
-          groundLevelFor({ position: ghost, design: { width: dims.w, depth: dims.d } }),
-          ghost[2]
+          ghost.position[0],
+          groundLevelFor({ position: ghost.position, design: { width: dims.w, depth: dims.d } }),
+          ghost.position[2]
         ]}>
           <mesh position={[0, dims.h / 2, 0]}>
             <boxGeometry args={[dims.w, dims.h, dims.d]} />

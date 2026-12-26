@@ -4,6 +4,7 @@ import { Suspense, useRef } from 'react';
 import { hasChosenGraphics, useCityStore } from '../store/cityStore';
 import { EnvironmentLayer } from './layers/Environment';
 import { BuildingsLayer } from './layers/Buildings';
+import { PlotLines } from './layers/PlotLines';
 import { RoadsLayer } from './layers/Roads';
 import { RoutePreview } from './layers/RoutePreview';
 import { UILayer } from './layers/UI';
@@ -83,7 +84,8 @@ function SceneContent({ locations, roads }: CitySceneProps) {
       <Water />
 
       {/* Buildings layer - back to original with optimizations */}
-      <BuildingsLayer locations={locations} />
+      <BuildingsLayer locations={locations} roads={roads} />
+      <PlotLines locations={locations} roads={roads} />
 
       {/* Roads layer - spline-based roads */}
       <RoadsLayer locations={locations} roads={roads} />

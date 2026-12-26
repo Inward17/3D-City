@@ -4,7 +4,7 @@ import { Location } from '../types/city';
 import { useCityStore } from '../store/cityStore';
 import { useRoadNetwork } from '../hooks/useRoadNetwork';
 import { roadKeepOuts } from '../utils/roadNetwork';
-import { parcelFor } from '../utils/parcels';
+import { parcelFor, parcelsFor } from '../utils/parcels';
 import { checkCompliance, ruleFor, parcelArea, permittedFloors } from '../utils/zoning';
 
 /**
@@ -21,7 +21,7 @@ export function ZoningNotice({ location }: { location: Location }) {
   const network = useRoadNetwork(locations, roads);
 
   const parcel = useMemo(
-    () => parcelFor(location, locations, roadKeepOuts(network)),
+    () => parcelsFor(locations, network).get(location.id) ?? parcelFor(location, locations, roadKeepOuts(network)),
     [location, locations, network]
   );
 

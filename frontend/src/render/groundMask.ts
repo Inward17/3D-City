@@ -1,19 +1,22 @@
+import { MASK_EXTENT } from './surface';
 import type { Location } from '../types/city';
 import type { RoadNetwork } from '../utils/roadNetwork';
 import { corridorSection } from '../utils/corridor';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { roundaboutRadii } from '../utils/roadCrossings';
 import { waterDepthAt } from '../utils/terrain';
+import { facing, Plot } from '../utils/plots';
+import { doorOf, OUTWARD, PATH_WIDTH, yardKind } from '../utils/yards';
 
 /**
- * Where something is built, as a picture.
+ * Where something is built, as a picture: red where nothing grows, green where
+ * a plot is paved, blue where its garden is mown.
  *
  * Drawn once from the routed network and the real footprints, then read both by
- * the grass shader, thousands of times a frame, and by the tree planting. The
- * planting used to test against the straight line between the two buildings a
- * road joins, so wherever a road bent, trees grew in it.
+ * the ground and grass shaders, thousands of times a frame, and by the tree
+ * planting. Painting plots into the ground itself, rather than laying surfaces
+ * on it, leaves nothing to show through or flicker.
  */
-export const MASK_EXTENT = 1600;
 const PIXELS = 2048;
 
 export interface GroundMask {
@@ -22,7 +25,7 @@ export interface GroundMask {
   blocked: (x: number, z: number) => boolean;
 }
 
-export function paintGroundMask(network: RoadNetwork, locations: Location[]): GroundMask {
+export function paintGroundMask(network: RoadNetwork, locations: Location[], plots: Plot[]): GroundMask {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = PIXELS;
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
@@ -31,7 +34,32 @@ export function paintGroundMask(network: RoadNetwork, locations: Location[]): Gr
   ctx.fillRect(0, 0, PIXELS, PIXELS);
   ctx.setTransform(scale, 0, 0, scale, PIXELS / 2, PIXELS / 2);
 
-  ctx.strokeStyle = ctx.fillStyle = '#fff';
+  // Each colour adds to what is there, so a path is paving and garden at once.
+  ctx.globalCompositeOperation = 'lighter';
+  const streets = network.roads.map(r => r.road);
+  for (const { ring, building } of plots) {
+    if (!building) continue;
+    const outline = new Path2D();
+    ring.forEach((p, i) => (i ? outline.lineTo(p.x, p.z) : outline.moveTo(p.x, p.z)));
+    outline.closePath();
+    const paved = yardKind(building) === 'paved';
+    ctx.fillStyle = paved ? '#ff0' : '#00f';
+    ctx.fill(outline);
+    if (yardKind(building) !== 'garden') continue;
+    const turn = facing(building, streets);
+    const [x, z] = doorOf(building, turn);
+    ctx.save();
+    ctx.clip(outline);
+    ctx.lineWidth = PATH_WIDTH;
+    ctx.strokeStyle = '#ff0';
+    ctx.beginPath();
+    ctx.moveTo(x, z);
+    ctx.lineTo(x + OUTWARD[turn][0] * 60, z + OUTWARD[turn][1] * 60);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.strokeStyle = ctx.fillStyle = '#f00';
   ctx.lineJoin = ctx.lineCap = 'round';
   for (const { path, road } of network.roads) {
     ctx.lineWidth = corridorSection(road.type).edge * 2 + 1.5;

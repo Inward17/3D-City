@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Location } from '../types/city';
 import { getEffectiveDimensions, hashUnit } from './buildingDimensions';
 import { groundLevelFor } from './terrain';
+import type { Turn } from './plots';
 
 /**
  * Procedural buildings: everything hung on, set into or stood on the plain mass.
@@ -20,7 +21,7 @@ const BAY = 3;
 export interface FacadeWindow {
   x: number; y: number; z: number;
   /** Quarter turns from facing +Z. */
-  turn: 0 | 1 | 2 | 3;
+  turn: Turn;
   width: number; height: number;
   /** Stable 0-1 draw for this pane, compared with how many are lit. */
   draw: number;
@@ -31,6 +32,8 @@ export interface FacadePart {
   sx: number; sy: number; sz: number;
   /** Tilt about X, for solar panels. */
   tilt?: number;
+  /** Turn about Y, for walls along a boundary. */
+  turn?: number;
   colour: string;
   shape: 'box' | 'tank';
 }
@@ -75,7 +78,8 @@ export function litShare(type: Location['type'], timeOfDay: number, dark: boolea
 const HOMELY: Array<Location['type']> = ['Hotel'];
 const SHOPFRONT: Array<Location['type']> = ['Shop', 'Restaurant', 'Cafe', 'Hotel', 'Building'];
 
-export function facadeOf(location: Location): { windows: FacadeWindow[]; parts: FacadePart[] } {
+/** @param front the side with the door in it: the one facing the street. */
+export function facadeOf(location: Location, front: Turn = 0): { windows: FacadeWindow[]; parts: FacadePart[] } {
   const windows: FacadeWindow[] = [];
   const parts: FacadePart[] = [];
   if (location.type === 'Park') return { windows, parts };
@@ -97,7 +101,7 @@ export function facadeOf(location: Location): { windows: FacadeWindow[]; parts: 
 
   /** A box on a face, given across it, up it and out from it. */
   const onFace = (
-    turn: 0 | 1 | 2 | 3, across: number, y: number, out: number,
+    turn: Turn, across: number, y: number, out: number,
     sx: number, sy: number, sz: number, colour: string
   ) => {
     const [fx, fz] = FACING[turn];
@@ -122,7 +126,7 @@ export function facadeOf(location: Location): { windows: FacadeWindow[]; parts: 
         const across = (bay - (bays - 1) / 2) * BAY;
         const ground = row === 0;
         // The way in takes the middle of the front.
-        if (ground && turn === 0 && Math.abs(across) < 2.6) continue;
+        if (ground && turn === front && Math.abs(across) < 2.6) continue;
 
         const y = row * STOREY + (ground ? 2.6 : 3);
         windows.push({
@@ -136,7 +140,7 @@ export function facadeOf(location: Location): { windows: FacadeWindow[]; parts: 
         });
 
         const side = draw(`ac:${turn}:${row}:${bay}`);
-        if (!ground && balconies && (turn === 0 || turn === 2) && (bay + Math.floor(character * 2)) % 2 === 0) {
+        if (!ground && balconies && turn % 2 === front % 2 && (bay + Math.floor(character * 2)) % 2 === 0) {
           onFace(turn, across, y - 1.35, 0.65, 2.7, 0.16, 1.3, trim);
           onFace(turn, across, y - 0.42, 1.27, 2.7, 0.07, 0.07, dark);
           for (let bar = -4; bar <= 4; bar++) onFace(turn, across + bar * 0.32, y - 0.84, 1.27, 0.04, 0.86, 0.04, dark);
@@ -160,10 +164,10 @@ export function facadeOf(location: Location): { windows: FacadeWindow[]; parts: 
   box(0, height - 0.2, 0, width + 0.9, 0.45, depth + 0.9, trim);
 
   // --- The way in --------------------------------------------------------------
-  onFace(0, 0, 1.7, 0.02, 3.4, 3.4, 0.2, '#20282d');
-  onFace(0, 0, 1.7, 0.14, 0.09, 3.3, 0.06, trim);
-  onFace(0, 0, 3.62, 1.05, 5.2, 0.24, 2.3, trim);
-  onFace(0, 0, 0.08, 1.4, 4.6, 0.16, 2.6, '#8f8c86');
+  onFace(front, 0, 1.7, 0.02, 3.4, 3.4, 0.2, '#20282d');
+  onFace(front, 0, 1.7, 0.14, 0.09, 3.3, 0.06, trim);
+  onFace(front, 0, 3.62, 1.05, 5.2, 0.24, 2.3, trim);
+  onFace(front, 0, 0.08, 1.4, 4.6, 0.16, 2.6, '#8f8c86');
 
   // --- The roof ------------------------------------------------------------------
   if (roof !== 'flat') return { windows, parts };

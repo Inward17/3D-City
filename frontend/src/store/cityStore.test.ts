@@ -55,6 +55,12 @@ describe('addBuilding', () => {
     expect(created.zone).toBe('commercial');
   });
 
+  it('builds it smaller when the plot is', async () => {
+    useCityStore.setState({ buildingTypeToPlace: 'Hotel' });
+    await useCityStore.getState().addBuilding([10, 0, 20], 'Narrow Hotel', { width: 14, depth: 12 });
+    expect(useCityStore.getState().locations[0].design).toEqual({ width: 14, depth: 12 });
+  });
+
   it('leaves the zone undefined when no sectors are active', async () => {
     useCityStore.setState({ buildingTypeToPlace: 'Hotel', activeSectors: [] });
     await useCityStore.getState().addBuilding([0, 0, 0], 'Orphan');

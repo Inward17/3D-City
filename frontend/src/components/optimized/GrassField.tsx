@@ -4,8 +4,7 @@ import * as THREE from 'three';
 import seedrandom from 'seedrandom';
 import { useCityStore } from '../../store/cityStore';
 import { GROUND_EXTENT, GROUND_SAMPLE, GROUND_SEGMENTS, elevationAt, waterscape } from '../../utils/terrain';
-import { GroundMask, MASK_EXTENT } from '../../render/groundMask';
-import { surfaceUniforms } from '../../render/surface';
+import { MASK_EXTENT, surfaceUniforms } from '../../render/surface';
 import { windUniform } from '../../render/foliage';
 
 /** Side of the square of grass that travels with the camera, in metres. */
@@ -67,24 +66,16 @@ function tuftGeometry(): THREE.InstancedBufferGeometry {
  * ground read from a texture. So a few hundred thousand blades cover a site
  * that would need tens of millions, and nothing is updated from JavaScript.
  */
-export function GrassField({ mask }: { mask: GroundMask }) {
+export function GrassField() {
   const mesh = useRef<THREE.Mesh>(null);
   const epoch = useCityStore(s => s.groundEpoch);
   const geometry = useMemo(() => tuftGeometry(), []);
   /* eslint-disable-next-line react-hooks/exhaustive-deps --
      epoch versions the module-level ground the texture is read from. */
   const ground = useMemo(() => groundTexture(), [epoch]);
-  const maskTexture = useMemo(() => {
-    const texture = new THREE.CanvasTexture(mask.canvas);
-    texture.flipY = false;
-    texture.generateMipmaps = false;
-    texture.minFilter = THREE.LinearFilter;
-    return texture;
-  }, [mask]);
-
   const uniforms = useMemo(() => ({
     uGround: { value: null as THREE.Texture | null },
-    uMask: { value: null as THREE.Texture | null },
+    uMask: surfaceUniforms.uPlots,
     uEye: { value: new THREE.Vector3() },
     uTime: surfaceUniforms.uTime, uNoise: surfaceUniforms.uNoise,
     uSnow: surfaceUniforms.uSnow, uWind: windUniform
@@ -125,8 +116,10 @@ export function GrassField({ mask }: { mask: GroundMask }) {
           vec2 spot = uEye.xz + mod(aSeed.xy * PATCH - uEye.xz, PATCH) - PATCH * 0.5;
           vec2 land = groundAt(spot);
           vec2 inMask = spot / ${MASK_EXTENT.toFixed(1)} + 0.5;
-          float built = all(greaterThan(inMask, vec2(0.0))) && all(lessThan(inMask, vec2(1.0)))
-            ? textureLod(uMask, inMask, 0.0).r : 0.0;
+          vec3 drawn = all(greaterThan(inMask, vec2(0.0))) && all(lessThan(inMask, vec2(1.0)))
+            ? textureLod(uMask, inMask, 0.0).rgb : vec3(0.0);
+          // Mown grass is the ground's own colour; only rough grass has blades.
+          float built = max(drawn.r, drawn.b);
 
           // The same patches the ground shader paints, so the two agree.
           float patches = textureLod(uNoise, spot * 0.0021, 0.0).r;
@@ -162,7 +155,6 @@ export function GrassField({ mask }: { mask: GroundMask }) {
   }, [uniforms]);
 
   useEffect(() => { uniforms.uGround.value = ground; return () => ground.dispose(); }, [ground, uniforms]);
-  useEffect(() => { uniforms.uMask.value = maskTexture; return () => maskTexture.dispose(); }, [maskTexture, uniforms]);
   useEffect(() => () => { geometry.dispose(); material.dispose(); }, [geometry, material]);
 
   useFrame(({ camera }) => {

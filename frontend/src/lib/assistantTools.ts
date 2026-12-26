@@ -9,6 +9,7 @@ import { buildingCapacity } from '../utils/cityMetrics';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { checkCompliance } from '../utils/zoning';
 import { parcelsFor } from '../utils/parcels';
+import { cityPlots, siteFor } from '../utils/plots';
 import { gradingEstimate } from '../utils/roadGrading';
 import { PlanPoint, streetName } from '../utils/streets';
 import { snapToStreets } from '../utils/drawStreet';
@@ -239,14 +240,15 @@ async function addBuilding(input: Record<string, unknown>): Promise<ToolOutcome>
   const type = oneOf(input, 'type', BUILDING_TYPES);
   const name = str(input, 'name').slice(0, 60);
   // Generous: the site is a few kilometres across at most.
-  const x = num(input, 'x', -5000, 5000);
-  const z = num(input, 'z', -5000, 5000);
+  const { network, locations } = analyse();
+  const site = siteFor(cityPlots(network, locations), num(input, 'x', -5000, 5000), num(input, 'z', -5000, 5000), type);
+  const [x, , z] = site.position;
 
   const store = useCityStore.getState();
   const before = new Set(store.locations.map(l => l.id));
 
   store.setBuildingTypeToPlace(type);
-  await store.addBuilding([x, 0, z], name);
+  await store.addBuilding(site.position, name, site);
 
   const created = useCityStore.getState().locations.find(l => !before.has(l.id));
   if (!created) {

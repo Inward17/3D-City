@@ -185,7 +185,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
             </span>
           </div>
           <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-            Click the ground to place. Positions snap to a 10m grid.
+            Click an outlined plot: the building stands at its street front. Anywhere else snaps to a 10 m grid.
             Right-drag to pan, scroll to zoom.
           </p>
         </div>

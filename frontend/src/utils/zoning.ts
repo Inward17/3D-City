@@ -72,11 +72,8 @@ export function ruleFor(location: Pick<Location, 'zone'>): ZoningRule {
 /**
  * A plot of land.
  *
- * Rectangular and axis-aligned, which real parcels are not. It is enough to
- * carry the thing that matters — a fixed area of land that the rules are
- * expressed against — without inventing a cadastre the app has no source for.
- * The shape is the part to replace when real parcel boundaries arrive; the
- * rules above will not need to change.
+ * The setback rules see the rectangle round it; the area is the plot's own.
+ * Where the two come from is in parcels.ts.
  */
 export interface Parcel {
   /** Centre, in world metres. */
@@ -86,9 +83,11 @@ export interface Parcel {
   depth: number;
   /** Which side faces the road, and so takes the front setback. */
   frontage: 'north' | 'south' | 'east' | 'west';
+  /** Its true area, where it is not a rectangle. */
+  area?: number;
 }
 
-export const parcelArea = (parcel: Parcel): number => parcel.width * parcel.depth;
+export const parcelArea = (parcel: Parcel): number => parcel.area ?? parcel.width * parcel.depth;
 
 /**
  * The largest footprint permitted on a parcel, after setbacks and coverage.

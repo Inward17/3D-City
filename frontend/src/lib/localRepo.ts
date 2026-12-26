@@ -15,6 +15,7 @@
 import { Location, Road } from '../types/city';
 import { cityPlanningData } from '../data/cityPlanningData';
 import { corporateCampusData } from '../data/corporateCampusData';
+import { findCollision, footprintOf } from '../utils/buildingCollision';
 import { buildingOn, streetKeepOuts, validStreet } from '../utils/streets';
 import type { CrossingStyle } from '../utils/roadCrossings';
 
@@ -291,7 +292,7 @@ export const localRepo = {
 
     // Whatever was built on the plot since keeps it.
     const taken = streetKeepOuts(db.roads[projectId] ?? []);
-    const clear = missing.filter(loc => !buildingOn(taken, [loc]));
+    const clear = missing.filter(loc => !buildingOn(taken, [loc]) && !findCollision(footprintOf(loc), existing, 0));
     const nextLocations = [...existing, ...clear.map(loc => ({ ...loc, id: newId() }))];
     db.locations[projectId] = nextLocations;
     write(db);

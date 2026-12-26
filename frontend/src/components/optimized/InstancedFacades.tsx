@@ -3,7 +3,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { useCityStore } from '../../store/cityStore';
 import { useSun } from '../../hooks/useSun';
-import type { Location } from '../../types/city';
+import type { Location, Road } from '../../types/city';
+import { usePlots } from '../../hooks/usePlots';
+import { facing } from '../../utils/plots';
+import { gardenWall } from '../../utils/yards';
 import { facadeOf, FacadePart, FacadeWindow, litShare } from '../../utils/facade';
 import { surface, surfaceUniforms } from '../../render/surface';
 
@@ -135,10 +138,10 @@ function Parts({ parts, shape }: { parts: FacadePart[]; shape: FacadePart['shape
     const position = new THREE.Vector3();
     const turn = new THREE.Quaternion();
     const scale = new THREE.Vector3();
-    const axis = new THREE.Vector3(1, 0, 0);
+    const angles = new THREE.Euler();
     const colour = new THREE.Color();
     own.forEach((p, i) => {
-      turn.setFromAxisAngle(axis, p.tilt ?? 0);
+      turn.setFromEuler(angles.set(p.tilt ?? 0, p.turn ?? 0, 0));
       mesh.setMatrixAt(i, matrix.compose(position.set(p.x, p.y, p.z), turn, scale.set(p.sx, p.sy, p.sz)));
       mesh.setColorAt(i, colour.set(p.colour));
     });
@@ -159,14 +162,17 @@ function Parts({ parts, shape }: { parts: FacadePart[]; shape: FacadePart['shape
 }
 
 /** Every building's detail, city-wide, in four draw calls. */
-export function InstancedFacades({ locations }: { locations: Location[] }) {
+export function InstancedFacades({ locations, roads }: { locations: Location[]; roads: Road[] }) {
+  const plots = usePlots(locations, roads);
   // Buildings stand on the ground, so new ground moves everything on them.
   const groundEpoch = useCityStore(s => s.groundEpoch);
   /* eslint-disable-next-line react-hooks/exhaustive-deps --
      groundEpoch versions the module-level ground facadeOf measures from. */
-  const facades = useMemo(() => locations.map(facadeOf), [locations, groundEpoch]);
+  const facades = useMemo(() => locations.map(l => facadeOf(l, facing(l, roads))), [locations, roads, groundEpoch]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- as above.
+  const walls = useMemo(() => plots.flatMap(p => (p.building ? gardenWall(p, facing(p.building, roads)) : [])), [plots, roads, groundEpoch]);
   const windows = useMemo(() => facades.map(f => f.windows), [facades]);
-  const parts = useMemo(() => facades.flatMap(f => f.parts), [facades]);
+  const parts = useMemo(() => [...facades.flatMap(f => f.parts), ...walls], [facades, walls]);
 
   return (
     <group name="facades">

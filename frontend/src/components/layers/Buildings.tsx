@@ -4,7 +4,7 @@ import { ThreeEvent } from '@react-three/fiber';
 import { useCityStore } from '../../store/cityStore';
 import { groundLevelFor } from '../../utils/terrain';
 import { createTerrainDisc, parkOuterRadius, PARK_PATH_WIDTH } from '../../utils/roadGeometry';
-import { Location } from '../../types/city';
+import { Location, Road } from '../../types/city';
 import { InstancedFacades } from '../optimized/InstancedFacades';
 import { surface } from '../../render/surface';
 import { wallColour } from '../../utils/facade';
@@ -13,6 +13,7 @@ import * as THREE from 'three';
 
 interface BuildingsLayerProps {
   locations: Location[];
+  roads: Road[];
 }
 
 function Building({ location }: { location: Location }) {
@@ -180,7 +181,7 @@ function Park({ location, outer }: { location: Location; outer: number }) {
   );
 }
 
-export function BuildingsLayer({ locations }: BuildingsLayerProps) {
+export function BuildingsLayer({ locations, roads }: BuildingsLayerProps) {
   const buildings = useMemo(() => locations.filter(loc => loc.type !== 'Park'), [locations]);
   const parks = useMemo(() => locations.filter(loc => loc.type === 'Park'), [locations]);
 
@@ -198,7 +199,7 @@ export function BuildingsLayer({ locations }: BuildingsLayerProps) {
       ))}
 
       {/* Windows, cornices, balconies, rooftop plant */}
-      <InstancedFacades locations={buildings} />
+      <InstancedFacades roads={roads} locations={locations} />
 
       {parks.map(location => (
         <Park key={location.id} location={location} outer={parkOuterRadius(location, parks)} />

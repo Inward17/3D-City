@@ -46,6 +46,11 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 - Streets steeper than 8% are flagged. Regrading puts them on fill at just inside 8%, with 1-in-3 embankments, and reports cut and fill per street.
 - Each crossing can run on signals, as a roundabout, as a bridge or as an underpass. Bridge spans lengthen with the crossing's skew; roundabouts size themselves to the buildings and junctions around them.
 
+**Blocks and plots**
+- The land inside each loop of streets is a block, and every block divides into plots that front a street. Boundaries run between the buildings already there; draw a street through a block and it becomes two.
+- Pick a building type and the empty plots light up. Click one and the building stands at the building line, facing the street, made smaller if the plot is.
+- Homes, schools and hospitals get a walled garden with a gate and a path to the door; shops and offices are paved to the footway.
+
 **Traffic**
 - Trips leave each building at the hour you choose, from occupancy curves by building type.
 - Drivers re-route until nobody can save time by switching (user equilibrium, solved by Frank–Wolfe); a road slows as it fills along the BPR curve.
@@ -54,7 +59,7 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 
 **Buildings, land and sun**
 - Design buildings: floors, footprint, facade and roof. Collision checks keep footprints and road corridors clear, and a solver finds the largest building that fits a plot.
-- Plots are inferred from the layout and checked against a zoning code for floor area.
+- Each building is checked against a zoning code for floor area, height, cover and setbacks on its own plot.
 - The sun sits where it really is for the site, date and hour, so shadows are the ones a building would cast.
 
 **Looks**
@@ -247,6 +252,7 @@ Notable suites:
 |---|---|
 | `groundStack.test.ts` | Every ground surface against every other: wrong-order and coplanar overlaps, for signals, roundabouts and bridges. Set `REAL_TERRAIN=<heightfield.f32>` to run it on measured ground. |
 | `water.test.ts` | Shorelines, river beds and banks, bridges over water, no building in a river |
+| `plots.test.ts` | Blocks, division into plots, siting and facing |
 | `streets.test.ts` | Template grids, driving lines, T-junctions, rules for drawing a street |
 | `roadNetwork.test.ts` | Network build, junction levelling, bridges, roundabouts, gradients |
 | `assignment.test.ts` | Equilibrium convergence, junction delay, weather |

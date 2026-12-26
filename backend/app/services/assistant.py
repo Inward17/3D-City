@@ -115,8 +115,10 @@ TOOLS: list[dict] = [
     ),
     _tool(
         "add_building",
-        "Place a new building. It joins the first active sector. Fails if the "
-        "spot is on a street or overlaps another building.",
+        "Place a new building. On an empty plot it is moved to the building line, "
+        "facing the street, and made smaller if the plot is; the result says "
+        "where it went. It joins the first active sector. Fails if the spot is "
+        "on a street or overlaps another building.",
         {
             "type": {"type": "string", "enum": BUILDING_TYPES},
             "name": {"type": "string", "description": "A short, specific name."},

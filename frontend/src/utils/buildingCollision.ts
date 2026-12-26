@@ -100,9 +100,9 @@ export function isPlacementClear(
   others: Location[],
   /** Land taken by streets, from `streetKeepOuts`. */
   keepOut: KeepOut[] = [],
-  gap = MIN_BUILDING_GAP
+  /** The type's own footprint unless it is built smaller. */
+  { width, depth }: { width: number; depth: number } = getBuildingDimensions(type)
 ): boolean {
-  const { width, depth } = getBuildingDimensions(type);
   // Nor in the river: the corners and the middle all have to be on dry land.
   const [x, , z] = position;
   const wet = [[0, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]]
@@ -110,7 +110,7 @@ export function isPlacementClear(
   if (wet) return false;
   const box = footprintAt(position, width, depth);
   if (keepOut.some(k => distanceToFootprint(k.x, k.z, box) < k.radius)) return false;
-  return findCollision(box, others, gap) === null;
+  return findCollision(box, others) === null;
 }
 
 /**

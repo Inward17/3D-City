@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { noiseTexture } from './noiseTexture';
 import { ROAD_WIDTH } from '../utils/scale';
 
+/** Side of the square of ground the plots are painted over, metres. */
+export const MASK_EXTENT = 1600;
+
 /**
  * Physically based surface detail for the scene's plain materials.
  *
@@ -24,6 +27,8 @@ export type SurfaceKind =
 /** Shared by reference with every patched material, so one write reaches all. */
 export const surfaceUniforms = {
   uNoise: { value: null as THREE.Texture | null },
+  /** What each plot is laid with; see groundMask. */
+  uPlots: { value: null as THREE.Texture | null },
   /** 0 dry, 1 soaked. */
   uWet: { value: 0 },
   /** 0 bare, 1 snowed over. */
@@ -139,10 +144,27 @@ const SHADE: Record<SurfaceKind, string> = {
     grass = mix(grass, soil, smoothstep(0.72, 0.9, meso) * 0.55);
     float steep = 1.0 - surfN.y;
     grass = mix(grass, rock, smoothstep(0.10, 0.26, steep + (meso - 0.5) * 0.08));
+
+    vec2 inPlots = vSurfPos.xz / ${MASK_EXTENT.toFixed(1)} + 0.5;
+    vec3 plot = all(lessThan(abs(inPlots - 0.5), vec2(0.5))) ? texture2D(uPlots, inPlots).rgb : vec3(0.0);
+    float paved = smoothstep(0.4, 0.6, plot.g);
+    float mown = smoothstep(0.4, 0.6, plot.b) * (1.0 - paved);
+    // Mown grass: greener and more even, in the stripes a mower leaves.
+    float stripe = smoothstep(-0.2, 0.2, sin(vSurfPos.x * 1.9 + meso * 1.5));
+    grass = mix(grass, mix(lush, vec3(0.13, 0.175, 0.055), 0.35 + patches * 0.5) * (0.93 + stripe * 0.14), mown);
+    // Paving: slabs a metre and a half across, stained and uneven in colour.
+    vec2 slabs = vSurfPos.xz / 1.5;
+    vec2 fromJoint = 0.5 - abs(fract(slabs) - 0.5);
+    float soft = max(fwidth(slabs.x), fwidth(slabs.y));
+    float joint = (1.0 - smoothstep(0.012, 0.02 + soft, min(fromJoint.x, fromJoint.y))) * clamp(0.03 / (soft + 0.01), 0.0, 1.0);
+    float slab = texture2D(uNoise, floor(slabs) * 0.137).g;
+    vec3 paving = vec3(0.235, 0.225, 0.205) * (0.85 + (slab - 0.5) * 0.25 + (meso - 0.5) * 0.5) * (1.0 - joint * 0.4);
+    grass = mix(grass, paving, paved);
     // The vertex colour carries the hillshade and height tint as a multiplier.
     diffuseColor.rgb = grass * (0.72 + grain * 0.56) * diffuseColor.rgb * 2.0;
     surfRough = 0.96;
     surfBump = surfaceSlope(surfUv * 0.16) * 0.55 + surfaceSlope(surfUv * 0.023) * 0.35;
+    surfBump *= 1.0 - paved * 0.75;
     if (uContours > 0.0) {
       float line = abs(fract(vSurfPos.y / 5.0 - 0.5) - 0.5) * 5.0 / max(fwidth(vSurfPos.y), 1e-4);
       diffuseColor.rgb *= 1.0 - uContours * 0.55 * (1.0 - smoothstep(0.6, 1.6, line));
@@ -262,6 +284,7 @@ const FRAGMENT_PARS = /* glsl */ `
   varying vec3 vSurfNormal;
   varying vec2 vSurfUv;
   uniform sampler2D uNoise;
+  uniform sampler2D uPlots;
   uniform float uWet;
   uniform float uSnow;
   uniform float uTime;

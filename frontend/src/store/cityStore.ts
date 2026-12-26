@@ -166,7 +166,8 @@ interface CityStore {
   setIsPlacingRoute: (isPlacing: boolean) => void;
   buildingTypeToPlace: Location['type'] | null;
   setBuildingTypeToPlace: (type: Location['type'] | null) => void;
-  addBuilding: (position: [number, number, number], name: string) => Promise<void>;
+  /** `size` when it is built smaller than its type usually is. */
+  addBuilding: (position: [number, number, number], name: string, size?: { width: number; depth: number }) => Promise<void>;
   removeLocation: (locationId: string) => Promise<void>;
   /** Apply design edits (footprint, floors, colour, roof) to a building. */
   updateLocationDesign: (locationId: string, design: Partial<BuildingDesign>) => void;
@@ -438,14 +439,14 @@ export const useCityStore = create<CityStore>((set, get) => ({
     }
   },
 
-  addBuilding: async (position: [number, number, number], name: string) => {
+  addBuilding: async (position, name, size) => {
     const { buildingTypeToPlace, locations, roads, currentProjectId, activeSectors } = get();
     if (!buildingTypeToPlace) return;
 
     // Refuse to stack a building on an existing footprint or a street. The placement ghost
     // already shows this as invalid, but a click can still arrive (a fast
     // double-click, or a caller that skipped the preview).
-    if (!isPlacementClear(position, buildingTypeToPlace, locations, streetKeepOuts(roads))) return;
+    if (!isPlacementClear(position, buildingTypeToPlace, locations, streetKeepOuts(roads), size)) return;
 
     // The viewer only renders locations whose zone is in the active sector set,
     // so a zone-less building would be placed and then immediately filtered out
@@ -458,7 +459,8 @@ export const useCityStore = create<CityStore>((set, get) => ({
       position,
       description: `New ${buildingTypeToPlace.toLowerCase()} in the city.`,
       color: BUILDING_TYPE_COLORS[buildingTypeToPlace] ?? '#60a5fa',
-      zone
+      zone,
+      ...(size ? { design: { width: size.width, depth: size.depth } } : {})
     };
 
     // Clear placement mode straight away so a double-click can't place twice

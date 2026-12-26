@@ -1,9 +1,15 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
+import * as THREE from 'three';
 import { createNoise2D } from 'simplex-noise';
 import seedrandom from 'seedrandom';
 import { useCityStore } from '../../store/cityStore';
 import { Location, Road } from '../../types/city';
 import { useRoadNetwork } from '../../hooks/useRoadNetwork';
+import { usePlots } from '../../hooks/usePlots';
+import { distanceToFootprint, footprintOf } from '../../utils/buildingCollision';
+import { Plot } from '../../utils/plots';
+import { yardKind } from '../../utils/yards';
+import { surfaceUniforms } from '../../render/surface';
 import { elevationAt, slopeAt, waterscape } from '../../utils/terrain';
 import { hashUnit } from '../../utils/buildingDimensions';
 import { parkOuterRadius } from '../../utils/roadGeometry';
@@ -24,7 +30,7 @@ const TOWN = 340;
  * one by one against what is built - adding a building clears the trees on its
  * plot and leaves the rest where they were.
  */
-function plant(mask: GroundMask, locations: Location[]): Record<PlantKind, Plant[]> {
+function plant(mask: GroundMask, locations: Location[], plots: Plot[]): Record<PlantKind, Plant[]> {
   const out: Record<PlantKind, Plant[]> = { broadleaf: [], columnar: [], bush: [] };
   const rng = seedrandom('planting');
   const wood = createNoise2D(seedrandom('woodland'));
@@ -67,6 +73,22 @@ function plant(mask: GroundMask, locations: Location[]): Record<PlantKind, Plant
     put(size < 0.4 ? 'bush' : 'broadleaf', x, z, 0.8 + size * 0.5);
   }
 
+  // Garden trees: one towards each corner of the plot, where there is room.
+  for (const { ring, building } of plots) {
+    if (!building || yardKind(building) !== 'garden') continue;
+    const seed = seedrandom(building.id);
+    const box = footprintOf(building);
+    const middle = [0, 1].map(axis => ring.reduce((n, p) => n + (axis ? p.z : p.x), 0) / ring.length);
+    for (const corner of ring) {
+      const away = Math.hypot(corner.x - middle[0], corner.z - middle[1]) || 1;
+      const inward = 5.5 + seed() * 2;
+      const x = corner.x + ((middle[0] - corner.x) / away) * inward;
+      const z = corner.z + ((middle[1] - corner.z) / away) * inward;
+      const size = seed();
+      if (distanceToFootprint(x, z, box) > 4.5) put(size < 0.35 ? 'columnar' : 'broadleaf', x, z, 0.55 + size * 0.3);
+    }
+  }
+
   const parks = locations.filter(l => l.type === 'Park');
   for (const park of parks) {
     const seed = seedrandom(park.id);
@@ -88,6 +110,7 @@ function plant(mask: GroundMask, locations: Location[]): Record<PlantKind, Plant
 
 export function InstancedVegetation({ locations, roads }: { locations: Location[]; roads: Road[] }) {
   const network = useRoadNetwork(locations, roads);
+  const plots = usePlots(locations, roads);
   const graphics = useCityStore(s => s.graphics);
   const showGeoMap = useCityStore(s => s.showGeoMap);
   /*
@@ -98,8 +121,17 @@ export function InstancedVegetation({ locations, roads }: { locations: Location[
 
   /* eslint-disable-next-line react-hooks/exhaustive-deps --
      groundEpoch versions the module-level ground the mask reads water from. */
-  const mask = useMemo(() => paintGroundMask(network, locations), [network, locations, groundEpoch]);
-  const plants = useMemo(() => plant(mask, locations), [mask, locations]);
+  const mask = useMemo(() => paintGroundMask(network, locations, plots), [network, locations, plots, groundEpoch]);
+  const plants = useMemo(() => plant(mask, locations, plots), [mask, locations, plots]);
+
+  // One picture for the ground to paint plots from and the grass to avoid.
+  useEffect(() => {
+    const texture = new THREE.CanvasTexture(mask.canvas);
+    texture.flipY = false;
+    texture.anisotropy = 4;
+    surfaceUniforms.uPlots.value = texture;
+    return () => { surfaceUniforms.uPlots.value = null; texture.dispose(); };
+  }, [mask]);
 
   // The map has its own woods; ours would float over it.
   if (showGeoMap) return null;
@@ -108,7 +140,7 @@ export function InstancedVegetation({ locations, roads }: { locations: Location[
       {(Object.keys(plants) as PlantKind[]).map(kind => (
         <Plants key={kind} kind={kind} plants={plants[kind]} />
       ))}
-      {graphics === 'high' && <GrassField mask={mask} />}
+      {graphics === 'high' && <GrassField />}
     </group>
   );
 }

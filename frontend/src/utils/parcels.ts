@@ -1,14 +1,15 @@
 import { Location, Road } from '../types/city';
 import { KeepOut } from './buildingCollision';
 import { RoadNetwork, roadKeepOuts } from './roadNetwork';
+import { cityPlots, facing } from './plots';
 import { Parcel } from './zoning';
 
 /**
  * Working out where one plot of land ends and the next begins.
  *
- * The app has no cadastre and never will have one for an invented city, so
- * parcels are inferred: land belongs to the building nearest it, up to the
- * kerb. That is roughly how a block subdivides in practice, and — crucially —
+ * A building in a block stands on one of its plots (plots.ts). Outside any
+ * block there is no such line to go by, so land there belongs to the building
+ * nearest it, up to the kerb. That is roughly how a block subdivides in practice, and — crucially —
  * it makes parcel area depend on layout. Move two buildings apart and both get
  * more land and more floorspace; crowd them and the code starts to bind. The
  * geometry of the plan drives the numbers, which is the whole point.
@@ -74,7 +75,7 @@ function reachIn(
 }
 
 /**
- * The plot a building stands on.
+ * The plot of a building outside any block.
  *
  * Deliberately not centred on the building: a plot squeezed on one side and
  * open on the other is the normal case, and centring would throw away the
@@ -122,8 +123,18 @@ export function parcelsFor(
   const keepOuts = roadKeepOuts(network);
   const parcels = new Map<string, Parcel>();
 
+  for (const { ring, area, building } of cityPlots(network, locations)) {
+    if (!building) continue;
+    const xs = ring.map(p => p.x);
+    const zs = ring.map(p => p.z);
+    const [minX, maxX, minZ, maxZ] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+    parcels.set(building.id, {
+      x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, width: maxX - minX, depth: maxZ - minZ, area,
+      frontage: (['south', 'east', 'north', 'west'] as const)[facing(building, network.roads.map(r => r.road))]
+    });
+  }
   for (const location of locations) {
-    parcels.set(location.id, parcelFor(location, locations, keepOuts));
+    if (!parcels.has(location.id)) parcels.set(location.id, parcelFor(location, locations, keepOuts));
   }
 
   return parcels;
