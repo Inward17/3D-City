@@ -7,7 +7,10 @@ import {
 import { buildRoadNetwork } from './roadNetwork';
 import { setHeightfield, elevationAt } from './terrain';
 import { ROAD_WIDTH } from './scale';
-import { Location, Road } from '../types/city';
+import { Road } from '../types/city';
+import { at, link as street } from './testStreets';
+
+const link = (id: string, from: string, to: string, type: Road['type'] = 'main') => street(id, from, to, type);
 
 /*
   Footways.
@@ -19,14 +22,6 @@ import { Location, Road } from '../types/city';
 */
 
 afterEach(() => setHeightfield(null));
-
-const at = (id: string, x: number, z: number, over: Partial<Location> = {}): Location => ({
-  id, name: id, type: 'Building', position: [x, 0, z],
-  description: '', zone: 'commercial', ...over
-});
-
-const link = (id: string, from: string, to: string, type: Road['type'] = 'main'): Road =>
-  ({ id, from, to, distance: 400, type });
 
 /** Level measured ground, so "beside the road" and "on the road" coincide. */
 const flatGround = (height: number) => {
@@ -213,7 +208,7 @@ describe('footwaysFor', () => {
   const town = () => {
     const locations = [at('a', -200, 0), at('b', 200, 0)];
     const roads = [link('r', 'a', 'b')];
-    return buildRoadNetwork(locations, roads, {}).roads;
+    return buildRoadNetwork(locations, roads, {});
   };
 
   const locations = [at('a', -200, 0), at('b', 200, 0)];
@@ -270,11 +265,15 @@ describe('footwaysFor', () => {
       link('ew', 'a', 'b'), link('ns', 'c', 'd')
     ], { 'ew~ns': 'bridge' });
 
-    const bridged = network.roads.filter(r => r.bridges.length > 0);
-    expect(bridged.length).toBeGreaterThan(0);
+    expect(network.roads.some(r => r.bridges.length > 0)).toBe(true);
 
-    const ways = footwaysFor(network.roads, four, 9, 1);
-    expect(ways.length).toBe((network.roads.length - bridged.length) * 2);
+    const ways = footwaysFor(network, four, 9, 1);
+    // Both streets keep their pavements: the one underneath whole, the other
+    // on the ground either side of its bridge.
+    expect(ways.length).toBe(6);
+    for (const way of ways) {
+      for (const p of way.line) expect(p.y - elevationAt(p.x, p.z)).toBeLessThan(1.5);
+    }
   });
 
   it('reports a real length for each footway', () => {

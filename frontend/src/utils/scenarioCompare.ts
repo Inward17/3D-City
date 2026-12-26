@@ -102,10 +102,8 @@ export function summarise(
     Carriageway length per road, measured once.
 
     Links are directional — a two-way street is two of them — so summing link
-    lengths would report every road twice and halve the apparent density. The
-    same table gives each link its distance for the vehicle-kilometre total.
+    lengths would report every road twice and halve the apparent density.
   */
-  const lengthOf = new Map<string, number>();
   let networkLength = 0;
 
   for (const entry of network.roads) {
@@ -113,7 +111,6 @@ export function summarise(
     for (let i = 1; i < entry.path.length; i++) {
       length += entry.path[i].distanceTo(entry.path[i - 1]);
     }
-    lengthOf.set(entry.road.id, length);
     networkLength += length;
   }
 
@@ -121,7 +118,7 @@ export function summarise(
   let overCapacity = 0;
 
   for (const link of assignment.links) {
-    vehicleKm += (link.volume * (lengthOf.get(link.roadId) ?? 0)) / 1000;
+    vehicleKm += (link.volume * link.length) / 1000;
     if (link.saturation > 1) overCapacity++;
   }
 

@@ -4,6 +4,9 @@ import {
 } from './scenarioCompare';
 import { isStoredCity } from '../lib/scenarioApi';
 import { Location, Road } from '../types/city';
+import { at, link as street } from './testStreets';
+
+const link = (id: string, from: string, to: string, type: Road['type'] = 'main') => street(id, from, to, type);
 
 /*
   Comparing plans.
@@ -16,14 +19,6 @@ import { Location, Road } from '../types/city';
   travel, the zoning code for development, the terrain for buildability. A
   comparison with its own numbers could disagree with the rest of the app.
 */
-
-const at = (id: string, x: number, z: number, over: Partial<Location> = {}): Location => ({
-  id, name: id, type: 'Building', position: [x, 0, z],
-  description: '', zone: 'commercial', ...over
-});
-
-const link = (id: string, from: string, to: string, type: Road['type'] = 'main'): Road =>
-  ({ id, from, to, distance: 200, type });
 
 /** A small but genuinely connected town, so the traffic model has work to do. */
 const town = () => {

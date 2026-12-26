@@ -1,40 +1,33 @@
 import { useMemo, useState, useEffect } from 'react';
 import { Line } from '@react-three/drei';
 import { useThree } from '@react-three/fiber';
-import { useCityStore } from '../../store/cityStore';
-import { Location } from '../../types/city';
 import * as THREE from 'three';
+import { useCityStore } from '../../store/cityStore';
+import { raycastTerrain, elevationAt } from '../../utils/terrain';
+import { snapToStreets, streetProblem } from '../../utils/drawStreet';
+import { densify } from '../../utils/roadNetwork';
+import { PlanPoint } from '../../utils/streets';
 
-interface RoutePreviewProps {
-  locations: Location[];
-}
+const COLOURS = { main: '#38bdf8', secondary: '#34d399', residential: '#fbbf24' };
 
 /**
- * Rubber-band line from the picked start building to the pointer while a route
- * is being drawn, so it's obvious a first endpoint was registered and where the
- * road will land.
+ * The street being drawn, before it is built: a marker where the next click
+ * would land, and the line from the start to it - red where nothing could be
+ * built, by the same rule the click is held to.
  */
-export function RoutePreview({ locations }: RoutePreviewProps) {
-  const { isPlacingRoute, routeStartId, roadTypeToPlace } = useCityStore();
+export function RoutePreview() {
+  const { isPlacingRoute, routeStart, roadTypeToPlace, locations, roads } = useCityStore();
   const { camera, gl } = useThree();
-  const [cursor, setCursor] = useState<THREE.Vector3 | null>(null);
-
-  const start = useMemo(
-    () => locations.find(l => l.id === routeStartId) ?? null,
-    [locations, routeStartId]
-  );
+  const [cursor, setCursor] = useState<PlanPoint | null>(null);
 
   useEffect(() => {
-    if (!isPlacingRoute || !start) {
+    if (!isPlacingRoute) {
       setCursor(null);
       return;
     }
 
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    // Road height matches RoadsLayer so the preview sits on the same plane.
-    const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1);
-    const hit = new THREE.Vector3();
     const el = gl.domElement;
 
     const onMove = (event: PointerEvent) => {
@@ -42,36 +35,39 @@ export function RoutePreview({ locations }: RoutePreviewProps) {
       pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
-      if (raycaster.ray.intersectPlane(ground, hit)) {
-        setCursor(hit.clone());
-      }
+      const hit = raycastTerrain(raycaster.ray.origin, raycaster.ray.direction);
+      if (!hit) return;
+      const next = snapToStreets(hit.x, hit.z, roads);
+      // Same landing point, same preview: most moves change nothing.
+      setCursor(now => (now && now[0] === next[0] && now[1] === next[1] ? now : next));
     };
 
     el.addEventListener('pointermove', onMove);
     return () => el.removeEventListener('pointermove', onMove);
-  }, [isPlacingRoute, start, camera, gl]);
+  }, [isPlacingRoute, roads, camera, gl]);
 
-  if (!isPlacingRoute || !start || !cursor) return null;
+  const blocked = useMemo(
+    () => !!routeStart && !!cursor &&
+      streetProblem([routeStart, cursor], roadTypeToPlace, locations, roads) !== null,
+    [routeStart, cursor, roadTypeToPlace, locations, roads]
+  );
 
-  const color =
-    roadTypeToPlace === 'main' ? '#38bdf8'
-      : roadTypeToPlace === 'secondary' ? '#34d399'
-        : '#fbbf24';
+  if (!isPlacingRoute) return null;
+  const colour = blocked ? '#ef4444' : COLOURS[roadTypeToPlace];
+  const onGround = ([x, z]: PlanPoint) => new THREE.Vector3(x, elevationAt(x, z) + 1.2, z);
+  const line = routeStart && cursor && (routeStart[0] !== cursor[0] || routeStart[1] !== cursor[1])
+    ? densify([routeStart, cursor].map(([x, z]) => new THREE.Vector3(x, 0, z)), 8).map(p => onGround([p.x, p.z]))
+    : null;
 
   return (
-    <Line
-      points={[
-        new THREE.Vector3(start.position[0], 1.2, start.position[2]),
-        cursor
-      ]}
-      color={color}
-      lineWidth={2}
-      dashed
-      dashScale={6}
-      dashSize={4}
-      gapSize={2}
-      transparent
-      opacity={0.9}
-    />
+    <>
+      {[routeStart, cursor].map((point, i) => point && (
+        <mesh key={i} position={onGround(point)} raycast={() => null}>
+          <sphereGeometry args={[1.8, 16, 12]} />
+          <meshBasicMaterial color={colour} transparent opacity={0.9} />
+        </mesh>
+      ))}
+      {line && <Line points={line} color={colour} lineWidth={4} transparent opacity={0.9} />}
+    </>
   );
 }

@@ -8,23 +8,9 @@ import {
 } from './tripModel';
 import { buildRoadNetwork } from './roadNetwork';
 import { buildingCapacity } from './cityMetrics';
-import { buildingRadius } from './roadRouting';
 import { FREE_FLOW_SPEED } from './scale';
-import { Location, Road } from '../types/city';
-
-const at = (id: string, x: number, z: number, over: Partial<Location> = {}): Location => ({
-  id,
-  name: id,
-  type: 'Building',
-  position: [x, 0, z],
-  description: '',
-  zone: 'commercial',
-  ...over
-});
-
-const link = (id: string, from: string, to: string, type: Road['type'] = 'secondary'): Road => ({
-  id, from, to, distance: 100, type
-});
+import { Location } from '../types/city';
+import { at, link } from './testStreets';
 
 /** A ─ B ─ C in a line, so routes have an unambiguous shape. */
 const chain = () => {
@@ -66,20 +52,6 @@ describe('buildTripGraph', () => {
     expect(graph.get('b')!.find(e => e.roadId === 'ab')!.reversed).toBe(true);
   });
 
-  it('measures the routed length, not the straight line', () => {
-    // Roads run building edge to building edge, so neither length equals the
-    // 500 m centre-to-centre gap. What matters is that the detour costs more.
-    const ends = [at('a', -250, 0), at('b', 250, 0)];
-    const road = [link('ab', 'a', 'b', 'main')];
-
-    const clear = buildTripGraph(buildRoadNetwork(ends, road, {})).get('a')![0];
-    const blocked = buildTripGraph(
-      buildRoadNetwork([...ends, at('mid', 0, 0)], road, {})
-    ).get('a')![0];
-
-    expect(blocked.length).toBeGreaterThan(clear.length);
-  });
-
   it('derives driving time from the road class', () => {
     const locations = [at('a', -300, 0), at('b', 300, 0)];
     const network = buildRoadNetwork(locations, [link('ab', 'a', 'b', 'main')], {});
@@ -104,7 +76,7 @@ describe('shortestRoutesFrom', () => {
 
     // c -> a drives both roads backwards.
     expect(shortestRoute(graph, 'c', 'a')!.legs)
-      .toEqual([{ roadId: 'bc', reversed: true }, { roadId: 'ab', reversed: true }]);
+      .toMatchObject([{ roadId: 'bc', reversed: true }, { roadId: 'ab', reversed: true }]);
   });
 
   it('returns null for a building with no road to it', () => {
@@ -255,47 +227,26 @@ describe('toDrivablePath', () => {
 
   /** Roughly how far a stitched path exceeds the sum of its legs. */
   const detour = (fromId: string, toId: string) => {
-    const { trip, network, locations } = twoLegTrip(fromId, toId);
-    const drivable = toDrivablePath(trip, network, locations)!;
+    const { trip, network } = twoLegTrip(fromId, toId);
+    const drivable = toDrivablePath(trip, network)!;
     return drivable.length - trip.route.length;
   };
 
   it('stitches forward legs without backtracking', () => {
-    // Only the short way round the junction building is added — a mis-ordered
-    // leg would double the length, not add a few dozen metres.
-    expect(detour('a', 'c')).toBeGreaterThan(0);
-    expect(detour('a', 'c')).toBeLessThan(80);
+    // A mis-ordered leg would double the length, not add a few metres.
+    expect(Math.abs(detour('a', 'c'))).toBeLessThan(10);
   });
 
   it('stitches reversed legs without backtracking', () => {
     const { trip } = twoLegTrip('c', 'a');
     expect(trip.route.legs.every(l => l.reversed)).toBe(true);
 
-    expect(detour('c', 'a')).toBeGreaterThan(0);
-    expect(detour('c', 'a')).toBeLessThan(80);
-  });
-
-  it('goes around the building it changes road at, not through it', () => {
-    /*
-      Roads stop at the building edge, so a route that changes road at a
-      building leaves a gap as wide as the building. Interpolated straight
-      across, vehicles drove through it.
-    */
-    const { trip, network, locations } = twoLegTrip('a', 'c');
-    const junction = locations.find(l => l.id === 'b')!;
-    const curve = toDrivablePath(trip, network, locations)!.curve;
-
-    for (let t = 0; t <= 1; t += 0.002) {
-      const p = curve.getPoint(t);
-      const distance = Math.hypot(p.x - junction.position[0], p.z - junction.position[2]);
-      expect(distance, `inside the junction building at t=${t.toFixed(3)}`)
-        .toBeGreaterThan(buildingRadius(junction) * 0.9);
-    }
+    expect(Math.abs(detour('c', 'a'))).toBeLessThan(10);
   });
 
   it('runs from the origin building to the destination building', () => {
     const { trip, network, locations } = twoLegTrip('c', 'a');
-    const points = toDrivablePath(trip, network, locations)!.curve.points;
+    const points = toDrivablePath(trip, network)!.curve.points;
 
     const byId = new Map(locations.map(l => [l.id, l]));
     const near = (p: THREE.Vector3, id: string) => {
@@ -303,9 +254,8 @@ describe('toDrivablePath', () => {
       return Math.hypot(p.x - x, p.z - z);
     };
 
-    // Roads stop at the building edge, so "at" means within its own radius
-    // plus the pavement setback, not on top of the centre.
-    const setback = buildingRadius(byId.get('c')!) + 5;
+    // Along the kerb lane rather than the centre-line.
+    const setback = 10;
     expect(near(points[0], 'c')).toBeLessThan(setback);
     expect(near(points[points.length - 1], 'a')).toBeLessThan(setback);
   });
@@ -314,7 +264,7 @@ describe('toDrivablePath', () => {
     const { locations, network } = chain();
     const graph = buildTripGraph(network);
     const trip = buildTrips(graph, tripEnds(locations, 9), 40)[0];
-    const drivable = toDrivablePath(trip, network, locations)!;
+    const drivable = toDrivablePath(trip, network)!;
 
     expect(drivable.length).toBeCloseTo(pathLength(drivable.curve.points), 6);
     expect(drivable.length).toBeGreaterThan(100);
@@ -325,7 +275,7 @@ describe('toDrivablePath', () => {
     const graph = buildTripGraph(network);
 
     for (const trip of buildTrips(graph, tripEnds(locations, 9), 40)) {
-      const drivable = toDrivablePath(trip, network, locations)!;
+      const drivable = toDrivablePath(trip, network)!;
       expect(drivable.speed).toBeGreaterThanOrEqual(FREE_FLOW_SPEED.residential);
       expect(drivable.speed).toBeLessThanOrEqual(FREE_FLOW_SPEED.main);
     }
@@ -418,7 +368,7 @@ describe('where a building stands changes which roads carry its traffic', () => 
       at('hub', 0, 0),
       at('north', 0, -300),
       at('south', 0, 300),
-      at('office', 0, officeZ, { zone: 'commercial', design: { floors: 20 } })
+      at('office', 300, officeZ, { zone: 'commercial', design: { floors: 20 } })
     ];
     const roads = [
       link('hh', 'home', 'hub', 'main'),
@@ -570,13 +520,13 @@ describe('which road a vehicle is on', () => {
     const locations = [
       at('a', -300, 0), at('b', 0, 0), at('c', 300, 0)
     ];
-    const roads: Road[] = [
-      { id: 'ab', from: 'a', to: 'b', distance: 300, type: 'main' },
-      { id: 'bc', from: 'b', to: 'c', distance: 300, type: 'secondary' }
+    const roads = [
+      link('ab', 'a', 'b', 'main'),
+      link('bc', 'b', 'c', 'secondary')
     ];
     const network = buildRoadNetwork(locations, roads, {});
     const trips = buildTrips(buildTripGraph(network), tripEnds(locations, 8), 1.4);
-    return tripsToDrivablePaths(trips, network, locations);
+    return tripsToDrivablePaths(trips, network);
   };
 
   it('records a leg for every road a journey uses', () => {

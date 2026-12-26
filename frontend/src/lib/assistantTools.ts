@@ -10,13 +10,15 @@ import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { checkCompliance } from '../utils/zoning';
 import { parcelsFor } from '../utils/parcels';
 import { gradingEstimate } from '../utils/roadGrading';
+import { PlanPoint, streetName } from '../utils/streets';
+import { snapToStreets } from '../utils/drawStreet';
 import { CrossingStyle } from '../utils/roadCrossings';
 
 /**
  * What the planning assistant can do to the open plan.
  *
  * Every tool goes through the same store actions and the same analyses the
- * rest of the viewer uses - the placement check, the duplicate-road check,
+ * rest of the viewer uses - the placement check, the street check,
  * persistence, the traffic assignment. The assistant is one more way of
  * driving the app, not a second implementation of it, so it cannot place a
  * building the UI would have refused or report a number the panels would not.
@@ -77,8 +79,12 @@ function analyse(): { network: RoadNetwork; assignment: Assignment; locations: L
   return { network, assignment, locations, roads };
 }
 
-function nameOf(id: string, locations: Location[]): string {
-  return locations.find(l => l.id === id)?.name ?? id;
+const nameOfStreet = (id: string, roads: Road[]) => streetName(roads.find(r => r.id === id));
+
+/** Compass word for a heading in plan, where +x is east and +z south. */
+function heading(from: PlanPoint, to: PlanPoint): string {
+  const [dx, dz] = [to[0] - from[0], to[1] - from[1]];
+  return Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'eastbound' : 'westbound') : (dz > 0 ? 'southbound' : 'northbound');
 }
 
 function cityOverview() {
@@ -113,8 +119,9 @@ function cityOverview() {
       };
     }),
     roads: roads.map(r => ({
-      id: r.id, from: r.from, fromName: nameOf(r.from, locations),
-      to: r.to, toName: nameOf(r.to, locations), class: r.type, lengthM: r.distance,
+      id: r.id, name: streetName(r), class: r.type, lengthM: round(r.distance),
+      // [x, z] along its centre-line.
+      path: r.path.map(p => p.map(v => round(v))),
       regraded: s.gradedRoads.includes(r.id)
     }))
   };
@@ -122,7 +129,8 @@ function cityOverview() {
 
 function trafficReport() {
   const s = useCityStore.getState();
-  const { assignment, locations } = analyse();
+  const { network, assignment, roads } = analyse();
+  const stretches = new Map(network.links.map(l => [l.id, l]));
   const links = [...assignment.links].sort((a, b) => b.saturation - a.saturation);
 
   return {
@@ -133,31 +141,36 @@ function trafficReport() {
     converged: assignment.relativeGap < 1e-3,
     directionsOverCapacity: links.filter(l => l.saturation > 1).length,
     directionsQueueing: links.filter(l => l.saturation > 0.85).length,
-    busiest: links.slice(0, REPORT_LINKS).map(l => ({
+    busiest: links.slice(0, REPORT_LINKS).map(l => {
+      // The stretch it is, and which way: a street has many.
+      const stretch = stretches.get(l.linkId.slice(0, l.linkId.lastIndexOf(':')))!;
+      const ends = [stretch.path[0], stretch.path[stretch.path.length - 1]]
+        .map((p): PlanPoint => [round(p.x), round(p.z)]);
+      if (l.linkId.endsWith(':r')) ends.reverse();
+      return {
       roadId: l.roadId,
-      direction: `${nameOf(l.from, locations)} → ${nameOf(l.to, locations)}`,
+      road: nameOfStreet(l.roadId, roads),
+      direction: heading(ends[0], ends[1]),
+      from: ends[0],
+      to: ends[1],
       vehiclesPerHour: round(l.volume),
       capacityPerHour: round(l.capacity),
       saturation: round(l.saturation, 2),
       travelSeconds: round(l.time)
-    }))
+      };
+    })
   };
 }
 
 function crossingsReport() {
-  const { network, assignment, locations, roads } = analyse();
-  const roadName = (id: string) => {
-    const r = roads.find(x => x.id === id);
-    return r ? `${nameOf(r.from, locations)}–${nameOf(r.to, locations)}` : id;
-  };
-
+  const { network, assignment, roads } = analyse();
   return network.crossings.map(c => {
     const type = roads.find(r => r.id === c.primaryId)?.type ?? 'secondary';
     return {
       key: c.key,
       roads: [
-        { id: c.primaryId, name: roadName(c.primaryId) },
-        { id: c.secondaryId, name: roadName(c.secondaryId) }
+        { id: c.primaryId, name: nameOfStreet(c.primaryId, roads) },
+        { id: c.secondaryId, name: nameOfStreet(c.secondaryId, roads) }
       ],
       // What is actually built, which differs from what was asked for when a
       // roundabout did not fit and fell back to signals.
@@ -174,12 +187,12 @@ function crossingsReport() {
 }
 
 function siteIssues() {
-  const { network, locations } = analyse();
+  const { network, locations, roads } = analyse();
   const parcels = parcelsFor(locations, network);
 
   const steep = steepRoads(network).map(r => ({
     roadId: r.roadId,
-    between: `${nameOf(r.fromId, locations)} and ${nameOf(r.toId, locations)}`,
+    name: nameOfStreet(r.roadId, roads),
     steepestPercent: round(r.steepest * 100, 1)
   }));
 
@@ -243,7 +256,7 @@ async function addBuilding(input: Record<string, unknown>): Promise<ToolOutcome>
       Math.hypot(a.position[0] - x, a.position[2] - z) - Math.hypot(b.position[0] - x, b.position[2] - z)
     )[0];
     return fail(
-      `That spot overlaps an existing building${nearest ? ` (${nearest.name}, at x ${round(nearest.position[0])}, z ${round(nearest.position[2])})` : ''}. Try further away.`
+      `That spot is on a street or overlaps an existing building${nearest ? ` (nearest is ${nearest.name}, at x ${round(nearest.position[0])}, z ${round(nearest.position[2])})` : ''}. Pick a clear spot.`
     );
   }
 
@@ -254,46 +267,29 @@ async function addBuilding(input: Record<string, unknown>): Promise<ToolOutcome>
 }
 
 async function addRoad(input: Record<string, unknown>): Promise<ToolOutcome> {
-  const from = findBuilding(str(input, 'from_building_id'));
-  const to = findBuilding(str(input, 'to_building_id'));
-  if (from.id === to.id) return fail('A road needs two different buildings.');
+  const at = (x: string, z: string) => snapToStreets(
+    num(input, x, -5000, 5000), num(input, z, -5000, 5000), useCityStore.getState().roads
+  );
+  const path = [at('from_x', 'from_z'), at('to_x', 'to_z')];
   const roadClass = oneOf(input, 'road_class', ROAD_CLASSES);
+  const name = typeof input.name === 'string' ? input.name.trim().slice(0, 60) : '';
 
-  const store = useCityStore.getState();
-  const before = new Set(store.roads.map(r => r.id));
-  const previousClass = store.roadTypeToPlace;
-
-  // The same two-pick flow the route tool uses, so the same checks apply.
-  store.setRoadTypeToPlace(roadClass);
-  store.setRouteStartId(null);
-  await store.pickRouteEndpoint(from.id);
-  await store.pickRouteEndpoint(to.id);
-
-  const after = useCityStore.getState();
-  // pickRouteEndpoint chains from the last endpoint; leave nothing armed.
-  after.setRouteStartId(null);
-  after.setRoadTypeToPlace(previousClass);
-
-  const created = after.roads.find(r => !before.has(r.id));
-  if (!created) return fail(`${from.name} and ${to.name} are already connected.`);
+  const built = await useCityStore.getState().addStreet(path, roadClass, name || undefined);
+  if (typeof built === 'string') return fail(built);
 
   return ok(
-    { id: created.id, from: from.name, to: to.name, class: created.type, lengthM: created.distance },
-    `Added ${roadClass} road ${from.name} → ${to.name}`
+    { id: built.id, name: built.name, class: built.type, lengthM: built.distance, path: built.path },
+    `Added ${roadClass} street “${built.name}”`
   );
 }
 
 async function removeBuilding(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
   const building = findBuilding(str(input, 'building_id'));
-  const served = useCityStore.getState().roads.filter(r => r.from === building.id || r.to === building.id).length;
-
-  const approved = await ctx.confirm(
-    `Remove ${building.name}${served ? ` and the ${served} road${served > 1 ? 's' : ''} serving it` : ''}?`
-  );
+  const approved = await ctx.confirm(`Remove ${building.name}?`);
   if (!approved) return ok({ removed: false, note: 'The person declined. Nothing was removed.' });
 
   await useCityStore.getState().removeLocation(building.id);
-  return ok({ removed: true, name: building.name, roadsRemoved: served }, `Removed ${building.name}`);
+  return ok({ removed: true, name: building.name }, `Removed ${building.name}`);
 }
 
 function setCrossingStyle(input: Record<string, unknown>): ToolOutcome {

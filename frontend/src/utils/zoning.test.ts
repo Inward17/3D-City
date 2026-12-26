@@ -7,6 +7,9 @@ import { parcelFor, parcelsFor } from './parcels';
 import { buildRoadNetwork, roadKeepOuts } from './roadNetwork';
 import { STOREY_HEIGHT } from './buildingDimensions';
 import { Location, Road, ZoneType } from '../types/city';
+import { at, link as street } from './testStreets';
+
+const link = (id: string, from: string, to: string, type: Road['type'] = 'main') => street(id, from, to, type);
 
 /*
   Land and its rules.
@@ -21,14 +24,6 @@ import { Location, Road, ZoneType } from '../types/city';
 const plot = (over: Partial<Parcel> = {}): Parcel => ({
   x: 0, z: 0, width: 60, depth: 60, frontage: 'north', ...over
 });
-
-const at = (id: string, x: number, z: number, over: Partial<Location> = {}): Location => ({
-  id, name: id, type: 'Building', position: [x, 0, z],
-  description: '', zone: 'commercial', ...over
-});
-
-const link = (id: string, from: string, to: string): Road =>
-  ({ id, from, to, distance: 100, type: 'main' });
 
 describe('the zoning code', () => {
   it('covers every zone the app can assign', () => {
@@ -195,11 +190,12 @@ describe('parcels follow the layout', () => {
   it('addresses the plot from the side the road is on', () => {
     // The frontage decides which boundary takes the deeper setback, so getting
     // it wrong pushes the building towards the road instead of away from it.
-    const locations = [at('a', 0, 0), at('b', 0, 300)];
-    const network = buildRoadNetwork(locations, [link('r', 'a', 'b')], {});
+    const locations = [at('a', 0, 0)];
+    const ends = [at('w', -200, 30), at('e', 200, 30)].map(l => l.id);
+    const network = buildRoadNetwork(locations, [link('r', ends[0], ends[1])], {});
     const parcel = parcelFor(locations[0], locations, roadKeepOuts(network));
 
-    expect(['north', 'south']).toContain(parcel.frontage);
+    expect(parcel.frontage).toBe('south');
   });
 
   it('leans the plot away from whatever is crowding it', () => {

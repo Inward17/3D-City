@@ -1,3 +1,4 @@
+import { streetName } from '../utils/streets';
 import { useMemo } from 'react';
 import {
   Mountain, Loader2, AlertTriangle, Download, RotateCcw, Waves, Wrench
@@ -59,8 +60,7 @@ export function TerrainPanel({
   */
   const tooSteep = useMemo(() => steepRoads(network), [network]);
 
-  const nameOf = (id: string) =>
-    locations.find(l => l.id === id)?.name ?? 'unknown';
+  const nameOf = (id: string) => streetName(roads.find(r => r.id === id));
 
   /*
     What regrading these roads would actually involve.
@@ -160,7 +160,7 @@ export function TerrainPanel({
                 className="flex items-baseline justify-between gap-2 text-[10px] text-slate-600 dark:text-slate-400"
               >
                 <span className="truncate">
-                  {nameOf(road.fromId)} → {nameOf(road.toId)}
+                  {nameOf(road.roadId)}
                 </span>
                 <span className="shrink-0 font-medium tabular-nums text-red-600 dark:text-red-400">
                   {(road.steepest * 100).toFixed(1)}%

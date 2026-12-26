@@ -8,7 +8,10 @@ import {
   buildTripGraph, tripEnds, buildTrips, tripsToDrivablePaths
 } from './tripModel';
 import { isReleased } from './signalController';
-import { Location, Road } from '../types/city';
+import { Road } from '../types/city';
+import { at, link as street } from './testStreets';
+
+const link = (id: string, from: string, to: string, type: Road['type'] = 'main') => street(id, from, to, type);
 
 /*
   Signals the driver can see.
@@ -18,14 +21,6 @@ import { Location, Road } from '../types/city';
   crossings the model was penalising them for. These measure the one thing the
   route did not carry: how far it is to each stop line.
 */
-
-const at = (id: string, x: number, z: number): Location => ({
-  id, name: id, type: 'Building', position: [x, 0, z],
-  description: '', zone: 'commercial'
-});
-
-const link = (id: string, from: string, to: string): Road =>
-  ({ id, from, to, distance: 400, type: 'main' });
 
 const crossroads = (style: 'signals' | 'roundabout' | 'bridge') => {
   const locations = [
@@ -51,7 +46,7 @@ const routeAcross = (
   const trips = buildTrips(
     buildTripGraph(fixture.network), tripEnds(fixture.locations, 8), 1.4
   );
-  const paths = tripsToDrivablePaths(trips, fixture.network, fixture.locations);
+  const paths = tripsToDrivablePaths(trips, fixture.network);
   return paths.find(p => p.fromId === fromId && p.toId === toId) ?? paths[0];
 };
 
@@ -103,7 +98,7 @@ describe('signalStopsAlong', () => {
     const roads = [link('r', 'a', 'b')];
     const network = buildRoadNetwork(locations, roads, {});
     const trips = buildTrips(buildTripGraph(network), tripEnds(locations, 8), 1.4);
-    const paths = tripsToDrivablePaths(trips, network, locations);
+    const paths = tripsToDrivablePaths(trips, network);
 
     expect(signalStopsAlong(paths[0], network)).toEqual([]);
   });

@@ -38,10 +38,11 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 - Load measured elevation for the site (AWS Terrarium tiles, about 30 m between samples over India). Without it, the city stands on generated ground.
 - Rivers and lakes come with it, from the map: real ones on measured ground, a generated river on generated ground. Roads bridge them, and buildings cannot be placed in them.
 - Turn on the street map to see the plan over the real place, to scale.
-- Import buildings and streets from OpenStreetMap, or start from a city or campus template.
+- Import buildings and streets from OpenStreetMap, or start from a city or campus template laid out on a street grid.
 
 **Streets and junctions**
-- Streets route around buildings and follow the ground, with carriageway, kerbed footways and embankments.
+- Streets come first and buildings stand in the blocks between them. Add one with two clicks: it snaps to existing streets, forms a junction wherever it meets one, and is refused if a building is in the way or two junctions would be too close.
+- Streets follow the ground, with carriageway, kerbed footways and embankments.
 - Streets steeper than 8% are flagged. Regrading puts them on fill at just inside 8%, with 1-in-3 embankments, and reports cut and fill per street.
 - Each crossing can run on signals, as a roundabout, as a bridge or as an underpass. Bridge spans lengthen with the crossing's skew; roundabouts size themselves to the buildings and junctions around them.
 
@@ -180,7 +181,7 @@ Reports of barriers are welcome as issues.
 ```
 Location ──► Terrain (heightfield, ~30 m)
                 │
-Buildings ──► Road network ──► Junctions (signals / roundabout / bridge / underpass)
+Streets   ──► Road network ──► Junctions (signals / roundabout / bridge / underpass)
                 │                       │
                 ▼                       ▼
          Corridor geometry       Traffic assignment (Frank–Wolfe, BPR)
@@ -246,6 +247,7 @@ Notable suites:
 |---|---|
 | `groundStack.test.ts` | Every ground surface against every other: wrong-order and coplanar overlaps, for signals, roundabouts and bridges. Set `REAL_TERRAIN=<heightfield.f32>` to run it on measured ground. |
 | `water.test.ts` | Shorelines, river beds and banks, bridges over water, no building in a river |
+| `streets.test.ts` | Template grids, driving lines, T-junctions, rules for drawing a street |
 | `roadNetwork.test.ts` | Network build, junction levelling, bridges, roundabouts, gradients |
 | `assignment.test.ts` | Equilibrium convergence, junction delay, weather |
 | `roadGrading.test.ts` | Slope-limited profiles and earthworks |

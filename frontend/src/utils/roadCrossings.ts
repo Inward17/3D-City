@@ -9,9 +9,8 @@ import { distanceToNearestBuilding } from './buildingCollision';
  * Intersections.
  *
  * An intersection is a place where two road centre-lines actually cross
- * mid-span. It is *not* a building where several roads terminate: roads in this
- * model connect buildings, so treating those as junctions put roundabouts and
- * signal poles inside the buildings themselves.
+ * mid-span, or where one street ends on another. Two streets drawn from the same
+ * point are one street turning a corner, not a crossing.
  *
  * How each intersection is resolved is the user's choice — see CrossingStyle.
  */
@@ -98,7 +97,7 @@ const MIN_ROUNDABOUT_SCALE = 1.0;
 const NATURAL_ROUNDABOUT_SCALE = 1.5;
 
 /**
- * Roundabout geometry, shared by the renderer and the path deformation so the
+ * Roundabout geometry, shared by the renderer and the driving line so the
  * tarmac and the driving line describe the same circle.
  *
  * Uses the fitted radius worked out against nearby buildings, not the natural
@@ -141,88 +140,6 @@ export function fitRoundabout(junctionWidth: number, clearance: number): Roundab
 }
 
 /**
- * Direction of travel around a roundabout, seen from above.
- *
- * Clockwise matches left-hand traffic, which is what the default map centre
- * (Pune) uses. Flip the sign for right-hand-traffic countries.
- */
-const ROUNDABOUT_CLOCKWISE = true;
-
-/**
- * Bend a road's centre-line around any roundabout it passes through.
- *
- * Without this both roads at a roundabout run straight through the middle — so
- * traffic drove over the island rather than around it. The section inside the
- * junction is replaced with an arc along the circulating carriageway.
- */
-export function routeAroundRoundabouts(
-  path: THREE.Vector3[],
-  crossings: Crossing[]
-): THREE.Vector3[] {
-  const roundabouts = crossings.filter(c => c.style === 'roundabout');
-  if (roundabouts.length === 0) return path;
-
-  let result = path;
-
-  for (const crossing of roundabouts) {
-    const { lane } = roundaboutRadii(crossing);
-    const centre = crossing.point;
-
-    const distance = (p: THREE.Vector3) => Math.hypot(p.x - centre.x, p.z - centre.y);
-    const inside = result.map(p => distance(p) < lane);
-
-    const firstInside = inside.indexOf(true);
-    const lastInside = inside.lastIndexOf(true);
-
-    // Never reaches the junction at all.
-    if (firstInside === -1) continue;
-
-    // Entirely swallowed by it — no approach to arc between.
-    if (firstInside === 0 && lastInside === result.length - 1) continue;
-
-    /*
-      A road can begin or end inside the junction, when a roundabout lands close
-      to the building a road terminates at. Clamp to the road's own end rather
-      than skipping: bailing out here left that road running straight over the
-      island while the other one circulated correctly around it.
-    */
-    const entry = result[Math.max(0, firstInside - 1)];
-    const exit = result[Math.min(result.length - 1, lastInside + 1)];
-
-    const angleOf = (p: THREE.Vector3) => Math.atan2(p.z - centre.y, p.x - centre.x);
-    const startAngle = angleOf(entry);
-    let endAngle = angleOf(exit);
-
-    // Walk consistently in the traffic direction, which may mean going the
-    // long way round rather than taking the shorter sweep.
-    const sweepSign = ROUNDABOUT_CLOCKWISE ? -1 : 1;
-    while (sweepSign * (endAngle - startAngle) <= 0) {
-      endAngle += sweepSign * Math.PI * 2;
-    }
-
-    const steps = Math.max(6, Math.ceil(Math.abs(endAngle - startAngle) / 0.2));
-    const arc: THREE.Vector3[] = [];
-    for (let i = 0; i <= steps; i++) {
-      const angle = startAngle + ((endAngle - startAngle) * i) / steps;
-      const x = centre.x + Math.cos(angle) * lane;
-      const z = centre.y + Math.sin(angle) * lane;
-      // Take the height from the ground, not from the approach: copying the
-      // entry point's level left the circulating carriageway as a flat disc
-      // hovering over sloping terrain.
-      arc.push(new THREE.Vector3(x, elevationAt(x, z) + ROAD_SURFACE_Y, z));
-    }
-
-    result = [
-      ...result.slice(0, firstInside),
-      ...arc,
-      ...result.slice(lastInside + 1)
-    ];
-  }
-
-  return result;
-}
-
-/**
  * Intersection of segments p1->p2 and p3->p4, or null if they don't cross
  * within both spans.
  */
@@ -240,15 +157,20 @@ function segmentIntersection(
   const t = (diff.x * d2.y - diff.y * d2.x) / denominator;
   const u = (diff.x * d1.y - diff.y * d1.x) / denominator;
 
-  if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+  // Half a metre of grace at each end: a street that stops on another's
+  // centre-line meets it, whichever side of the line rounding left its end.
+  const slackT = 0.5 / d1.length();
+  const slackU = 0.5 / d2.length();
+  if (t < -slackT || t > 1 + slackT || u < -slackU || u > 1 + slackU) return null;
 
   return new THREE.Vector2().addVectors(p1, d1.multiplyScalar(t));
 }
 
 export interface RoutedRoad {
   road: Road;
-  /** Centre-line, already routed around buildings. */
+  /** Centre-line, on the ground or on its deck. */
   path: THREE.Vector3[];
+  /** The places its two ends are, shared with any street drawn from there. */
   fromId: string;
   toId: string;
 }
@@ -271,8 +193,8 @@ export function findCrossings(
       const a = roads[i];
       const b = roads[j];
 
-      // Sharing an endpoint means they terminate at the same building, not
-      // that they cross.
+      // Sharing an endpoint means one carries on from the other, not that
+      // they cross.
       const shared =
         a.fromId === b.fromId || a.fromId === b.toId ||
         a.toId === b.fromId || a.toId === b.toId;
@@ -413,6 +335,18 @@ export function pointAlong(path: THREE.Vector3[], distance: number): THREE.Vecto
   }
 
   return path[path.length - 1].clone();
+}
+
+/** The part of a path between two distances along it. */
+export function slicePath(path: THREE.Vector3[], from: number, to: number): THREE.Vector3[] {
+  const out = [pointAlong(path, from)];
+  let travelled = 0;
+  for (let i = 1; i < path.length; i++) {
+    travelled += planarLength(path[i - 1], path[i]);
+    if (travelled > from + 0.01 && travelled < to - 0.01) out.push(path[i].clone());
+  }
+  out.push(pointAlong(path, to));
+  return out;
 }
 
 /** A stretch of road carried on structure rather than on the ground. */

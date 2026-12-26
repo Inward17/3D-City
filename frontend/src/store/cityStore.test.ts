@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useCityStore } from './cityStore';
 import { localRepo } from '../lib/localRepo';
-import { Location, Road } from '../types/city';
+import { Location } from '../types/city';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
 
 const loc = (over: Partial<Location> = {}): Location => ({
@@ -24,7 +24,7 @@ function resetStore() {
     isPlacingBuilding: false,
     isPlacingRoute: false,
     buildingTypeToPlace: null,
-    routeStartId: null,
+    routeStart: null,
     roadTypeToPlace: 'secondary',
     cameraController: null
   });
@@ -98,101 +98,95 @@ describe('addBuilding', () => {
   });
 });
 
-describe('pickRouteEndpoint', () => {
-  const a = loc({ id: 'a', position: [0, 0, 0] });
-  const b = loc({ id: 'b', position: [300, 0, 300] });
+describe('drawing a street', () => {
+  const pick = (x: number, z: number) => useCityStore.getState().pickRoutePoint([x, z]);
 
   beforeEach(() => {
-    useCityStore.setState({ locations: [a, b], roads: [], isPlacingRoute: true });
+    useCityStore.setState({ locations: [], roads: [], routeStart: null, drawnRoadIds: [], isPlacingRoute: true });
   });
 
-  it('records the first click as the start point', async () => {
-    await useCityStore.getState().pickRouteEndpoint('a');
-    expect(useCityStore.getState().routeStartId).toBe('a');
+  it('takes the first point as the start, and builds on the second', async () => {
+    await pick(0, 0);
+    expect(useCityStore.getState().routeStart).toEqual([0, 0]);
     expect(useCityStore.getState().roads).toHaveLength(0);
-  });
 
-  it('creates a road on the second click', async () => {
-    await useCityStore.getState().pickRouteEndpoint('a');
-    await useCityStore.getState().pickRouteEndpoint('b');
-
-    const { roads } = useCityStore.getState();
-    expect(roads).toHaveLength(1);
-    expect(roads[0].from).toBe('a');
-    expect(roads[0].to).toBe('b');
-  });
-
-  it('computes the distance from the two positions', async () => {
-    await useCityStore.getState().pickRouteEndpoint('a');
-    await useCityStore.getState().pickRouteEndpoint('b');
-    // sqrt(300^2 + 300^2) = 424.26
-    expect(useCityStore.getState().roads[0].distance).toBe(424);
-  });
-
-  it('uses the selected road class', async () => {
     useCityStore.setState({ roadTypeToPlace: 'main' });
-    await useCityStore.getState().pickRouteEndpoint('a');
-    await useCityStore.getState().pickRouteEndpoint('b');
-    expect(useCityStore.getState().roads[0].type).toBe('main');
+    await pick(300, 300);
+    expect(useCityStore.getState().roads).toMatchObject([
+      { path: [[0, 0], [300, 300]], distance: 424, type: 'main' }
+    ]);
   });
 
-  it('chains from the second building so a run can continue', async () => {
-    await useCityStore.getState().pickRouteEndpoint('a');
-    await useCityStore.getState().pickRouteEndpoint('b');
-    expect(useCityStore.getState().routeStartId).toBe('b');
+  it('carries on from where the last street ended', async () => {
+    await pick(0, 0);
+    await pick(200, 0);
+    await pick(200, 200);
+    expect(useCityStore.getState().roads.map(r => r.path)).toEqual([[[0, 0], [200, 0]], [[200, 0], [200, 200]]]);
   });
 
-  it('cancels the pick when the same building is clicked twice', async () => {
-    await useCityStore.getState().pickRouteEndpoint('a');
-    await useCityStore.getState().pickRouteEndpoint('a');
-
-    expect(useCityStore.getState().routeStartId).toBeNull();
+  it('puts the start down when it is clicked again', async () => {
+    await pick(0, 0);
+    await pick(0, 0);
+    expect(useCityStore.getState().routeStart).toBeNull();
     expect(useCityStore.getState().roads).toHaveLength(0);
   });
 
-  it('refuses to duplicate an existing connection in either direction', async () => {
-    useCityStore.setState({
-      roads: [{ id: 'r1', from: 'a', to: 'b', distance: 424, type: 'main' } as Road]
-    });
+  it('refuses to run through a building, and says which', async () => {
+    useCityStore.setState({ locations: [loc({ id: 'hall', name: 'Town Hall', position: [100, 0, 0] })] });
+    await pick(0, 0);
+    await pick(200, 0);
+    expect(useCityStore.getState().roads).toHaveLength(0);
+    expect(useCityStore.getState().routeProblem).toContain('Town Hall');
+    // The start is kept, so another end can be tried.
+    expect(useCityStore.getState().routeStart).toEqual([0, 0]);
+  });
 
-    await useCityStore.getState().pickRouteEndpoint('b');
-    await useCityStore.getState().pickRouteEndpoint('a');
-
+  it('refuses to lay a street along another', async () => {
+    await pick(0, 0);
+    await pick(200, 0);
+    await pick(0, 0);
     expect(useCityStore.getState().roads).toHaveLength(1);
-    expect(useCityStore.getState().routeStartId).toBeNull();
+    expect(useCityStore.getState().routeProblem).toMatch(/runs along/);
   });
 
-  it('ignores an endpoint that is not a known building', async () => {
-    await useCityStore.getState().pickRouteEndpoint('a');
-    await useCityStore.getState().pickRouteEndpoint('ghost');
+  it('names a new street, and frees the name when it goes', async () => {
+    await pick(0, 0);
+    await pick(200, 0);
+    const [first] = useCityStore.getState().roads;
+    expect(first.name).toBe('New Street 1');
 
+    await useCityStore.getState().removeRoad(first.id);
     expect(useCityStore.getState().roads).toHaveLength(0);
-    expect(useCityStore.getState().routeStartId).toBeNull();
+    expect(useCityStore.getState().drawnRoadIds).toEqual([]);
   });
 
-  it('persists the road through the repository', async () => {
+  it('persists the street through the repository', async () => {
     const project = await localRepo.createProject({
       name: 'P', description: '', model_type: 'planning', sectors: [], theme: 'default'
     });
-    useCityStore.setState({ currentProjectId: project.id, locations: [a, b], roads: [] });
-
-    await useCityStore.getState().pickRouteEndpoint('a');
-    await useCityStore.getState().pickRouteEndpoint('b');
-
-    const { roads } = await localRepo.getCityData(project.id);
-    expect(roads).toHaveLength(1);
-    expect(roads[0].distance).toBe(424);
+    const before = (await localRepo.getCityData(project.id)).roads.length;
+    useCityStore.setState({ currentProjectId: project.id });
+    await pick(0, 0);
+    await pick(300, 0);
+    const stored = (await localRepo.getCityData(project.id)).roads;
+    expect(stored).toHaveLength(before + 1);
+    expect(stored[stored.length - 1].distance).toBe(300);
   });
-});
 
-describe('setIsPlacingRoute', () => {
-  it('clears a half-finished pick when leaving route mode', async () => {
-    useCityStore.setState({ locations: [loc({ id: 'a' })], isPlacingRoute: true });
-    await useCityStore.getState().pickRouteEndpoint('a');
-    expect(useCityStore.getState().routeStartId).toBe('a');
-
+  it('forgets a half-drawn street on leaving route mode', async () => {
+    await pick(0, 0);
     useCityStore.getState().setIsPlacingRoute(false);
-    expect(useCityStore.getState().routeStartId).toBeNull();
+    expect(useCityStore.getState().routeStart).toBeNull();
+  });
+
+  it('keeps new buildings off it', async () => {
+    await pick(0, 0);
+    await pick(300, 0);
+    useCityStore.setState({ buildingTypeToPlace: 'Shop' });
+    await useCityStore.getState().addBuilding([150, 0, 5], 'In the road');
+    expect(useCityStore.getState().locations).toHaveLength(0);
+    await useCityStore.getState().addBuilding([150, 0, 60], 'Beside it');
+    expect(useCityStore.getState().locations).toHaveLength(1);
   });
 });
 
@@ -204,10 +198,7 @@ describe('removeLocation', () => {
   beforeEach(() => {
     useCityStore.setState({
       locations: [a, b, c],
-      roads: [
-        { id: 'r1', from: 'a', to: 'b', distance: 100, type: 'main' },
-        { id: 'r2', from: 'b', to: 'c', distance: 100, type: 'main' }
-      ]
+      roads: [{ id: 'r1', path: [[0, 40], [200, 40]], distance: 200, type: 'main' }]
     });
   });
 
@@ -216,19 +207,9 @@ describe('removeLocation', () => {
     expect(useCityStore.getState().locations.map(l => l.id)).toEqual(['b', 'c']);
   });
 
-  it('removes roads attached to it and leaves the rest', async () => {
+  it('leaves the street it stood on', async () => {
     await useCityStore.getState().removeLocation('a');
-    const { roads } = useCityStore.getState();
-    expect(roads.map(r => r.id)).toEqual(['r2']);
-  });
-
-  it('never leaves a road pointing at a missing building', async () => {
-    await useCityStore.getState().removeLocation('b');
-    const { locations, roads } = useCityStore.getState();
-    const ids = new Set(locations.map(l => l.id));
-    for (const road of roads) {
-      expect(ids.has(road.from) && ids.has(road.to)).toBe(true);
-    }
+    expect(useCityStore.getState().roads.map(r => r.id)).toEqual(['r1']);
   });
 
   it('clears the selection when the selected building is deleted', async () => {
@@ -241,12 +222,6 @@ describe('removeLocation', () => {
     useCityStore.setState({ selectedLocation: c });
     await useCityStore.getState().removeLocation('a');
     expect(useCityStore.getState().selectedLocation?.id).toBe('c');
-  });
-
-  it('clears the route start when that building is deleted', async () => {
-    useCityStore.setState({ routeStartId: 'a' });
-    await useCityStore.getState().removeLocation('a');
-    expect(useCityStore.getState().routeStartId).toBeNull();
   });
 });
 

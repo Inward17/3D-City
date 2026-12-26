@@ -22,6 +22,8 @@ export interface Arm {
   bearing: number;
   /** Half the carriageway width on this arm. */
   halfWidth: number;
+  /** Out to the far side of its footway. */
+  edge?: number;
   /**
    * Lanes on the approach.
    *
@@ -332,17 +334,22 @@ export function stopBarDistance(junctionRadius: number): number {
   return junctionRadius * STOP_BAR_SETBACK + CROSSING_DEPTH + STOP_BAR_DEPTH;
 }
 
+/** How far past the junction's surface its corners run along each arm. */
+const CORNER_RUN = 2;
+
 /**
- * The kerbed corners between a junction's arms.
+ * The paved corners between a junction's arms.
  *
- * What gives a real crossroads its shape: the footway turns each corner on a
- * radius, and the tarmac is the rounded square left between them. Drawn as
- * annulus sectors that stop short of each carriageway, so the corners appear
- * without any of them being laid across a road.
+ * What gives a real crossroads its shape: the footway turns each corner, and
+ * the tarmac is the rounded square left between them. Each corner reaches along
+ * both its arms to where their own footways start - as a ring of even width it
+ * stopped short of them, with grass between.
  *
- * Built in world coordinates rather than as a rotated ring, because a ring's
- * angles are measured in its own plane and the mapping through the rotation is
- * exactly the kind of sign error that cannot be seen until it is on screen.
+ * Built in polar slices about the centre, from the junction's surface or the
+ * kerb, whichever is further, out to the footways' outer edge. Where a street
+ * runs straight on, opposite the stem of a T, that is one long slice.
+ *
+ * @param width of the footway round the corner.
  */
 export function createJunctionKerbs(
   arms: Arm[],
@@ -354,53 +361,56 @@ export function createJunctionKerbs(
   const positions: number[] = [];
   const indices: number[] = [];
   const outerRadius = innerRadius + width;
+  const run = outerRadius + CORNER_RUN;
+  const edgeOf = (arm: Arm) => arm.edge ?? arm.halfWidth + width;
 
-  /*
-    Angular half-width each arm's carriageway occupies at this radius.
+  /** Out to the kerb line, at this angle off the arm. */
+  const toKerb = (arm: Arm, angle: number) =>
+    (angle < Math.PI / 2 ? arm.halfWidth / Math.sin(angle) : 0);
+  /** Out to the edge of the footway, or its end. */
+  const toEdge = (arm: Arm, angle: number) =>
+    (angle < Math.PI / 2 ? Math.min(edgeOf(arm) / Math.sin(angle), run / Math.cos(angle)) : 0);
 
-    asin, not atan: the lateral distance from a centreline at angle t and
-    radius r is r·sin(t), so clearing a half-width w needs sin(t) = w/r. Using
-    atan under-turns the corner and lays kerb across the near edge of the road
-    — by more than a metre on a 14 m carriageway.
-
-    A road at least as wide as the junction radius leaves no corner at all.
-  */
-  const clearance = arms.map(arm =>
-    Math.asin(Math.min(1, arm.halfWidth / Math.max(0.1, innerRadius)))
-  );
-
-  const order = arms
-    .map((arm, i) => ({ bearing: arm.bearing, i }))
-    .sort((a, b) => a.bearing - b.bearing);
+  const order = [...arms].sort((a, b) => a.bearing - b.bearing);
 
   for (let k = 0; k < order.length; k++) {
     const from = order[k];
     const to = order[(k + 1) % order.length];
-
-    const start = from.bearing + clearance[from.i];
-    let end = to.bearing - clearance[to.i];
+    let gap = to.bearing - from.bearing;
     // Wrapping round the last gap back to the first arm.
-    while (end < start) end += Math.PI * 2;
+    while (gap <= 0) gap += Math.PI * 2;
 
-    const sweep = end - start;
+    const start = Math.atan2(from.halfWidth, run);
+    const end = gap - Math.atan2(to.halfWidth, run);
     // A corner narrower than this is two roads meeting at a shallow angle;
     // there is no room for a kerb there and forcing one produces a spike.
-    if (sweep <= 0.05) continue;
+    if (end - start <= 0.05) continue;
 
-    const steps = Math.max(2, Math.ceil(sweep / 0.2));
-    for (let s = 0; s <= steps; s++) {
-      const angle = start + (sweep * s) / steps;
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
+    // Even slices, and one at each angle where the outline turns.
+    const turns = [
+      Math.atan2(edgeOf(from), run),
+      gap - Math.atan2(edgeOf(to), run),
+      Math.atan2(edgeOf(from) * Math.sin(gap), edgeOf(to) + edgeOf(from) * Math.cos(gap)),
+      Math.asin(Math.min(1, from.halfWidth / innerRadius)),
+      gap - Math.asin(Math.min(1, to.halfWidth / innerRadius))
+    ].filter(a => a > start && a < end);
+    const steps = Math.ceil((end - start) / 0.1);
+    const angles = [...Array.from({ length: steps + 1 }, (_, s) => start + ((end - start) * s) / steps), ...turns]
+      .sort((a, b) => a - b);
 
-      positions.push(cos * innerRadius, 0, sin * innerRadius);
-      positions.push(cos * outerRadius, 0, sin * outerRadius);
+    angles.forEach((angle, s) => {
+      const inner = Math.max(innerRadius, toKerb(from, angle), toKerb(to, gap - angle));
+      const outer = Math.max(inner, outerRadius, toEdge(from, angle), toEdge(to, gap - angle));
+      const cos = Math.cos(from.bearing + angle);
+      const sin = Math.sin(from.bearing + angle);
+      positions.push(cos * inner, 0, sin * inner);
+      positions.push(cos * outer, 0, sin * outer);
 
-      if (s < steps) {
+      if (s < angles.length - 1) {
         const base = (positions.length / 3) - 2;
-        indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+        indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
       }
-    }
+    });
   }
 
   if (indices.length === 0) return null;

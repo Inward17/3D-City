@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { localRepo } from './localRepo';
+import { localRepo, STORAGE_KEY } from './localRepo';
 import { cityPlanningData } from '../data/cityPlanningData';
 
-const STORAGE_KEY = 'city3d.demo.v1';
+const across: Array<[number, number]> = [[-500, 400], [-500, 700]];
 
 const readDb = () => JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
 
@@ -47,15 +47,14 @@ describe('createProject', () => {
     }
   });
 
-  it('rewrites seeded roads to point at the new location ids', async () => {
+  it('lays out every street, whichever sectors were chosen', async () => {
     const project = await makeProject(['commercial']);
-    const { locations, roads } = await localRepo.getCityData(project.id);
-    const ids = new Set(locations.map(l => l.id));
+    const { roads } = await localRepo.getCityData(project.id);
 
-    for (const road of roads) {
-      expect(ids.has(road.from)).toBe(true);
-      expect(ids.has(road.to)).toBe(true);
-    }
+    expect(roads.map(r => r.name)).toEqual(cityPlanningData.roads.map(r => r.name));
+    // Ids of its own, so two projects never share a crossing's key.
+    const templateIds = new Set(cityPlanningData.roads.map(r => r.id));
+    expect(roads.some(r => templateIds.has(r.id))).toBe(false);
   });
 
   it('records the chosen sectors as already seeded', async () => {
@@ -141,6 +140,16 @@ describe('ensureSectorLocations', () => {
       .toEqual(expect.arrayContaining(templateNamesFor(['healthcare'])));
   });
 
+  it('leaves the plots a new street was built on empty', async () => {
+    const project = await makeProject(['commercial']);
+    const [x, , z] = cityPlanningData.locations.find(l => l.zone === 'healthcare')!.position;
+    await localRepo.addRoad(project.id, { path: [[x, z - 60], [x, z + 60]], distance: 120, type: 'main' });
+
+    const { locations } = await localRepo.ensureSectorLocations(project.id, 'planning', ['commercial', 'healthcare']);
+    expect(locations.some(l => l.position[0] === x && l.position[2] === z)).toBe(false);
+    expect(locations.some(l => l.zone === 'healthcare')).toBe(true);
+  });
+
   it('does not duplicate roads when re-run', async () => {
     const project = await makeProject(['commercial']);
     const first = await localRepo.ensureSectorLocations(project.id, 'planning', ['commercial']);
@@ -167,39 +176,27 @@ describe('addLocation / addRoad', () => {
     expect(locations.map(l => l.id)).toContain(created.id);
   });
 
-  it('persists a road between two buildings', async () => {
+  it('persists a street, and forgets it when it is deleted', async () => {
     const project = await makeProject(['commercial']);
-    const { locations } = await localRepo.getCityData(project.id);
+    const created = await localRepo.addRoad(project.id, { path: across, distance: 300, type: 'main' });
+    const stored = async () => (await localRepo.getCityData(project.id)).roads.find(r => r.id === created.id);
 
-    const created = await localRepo.addRoad(project.id, {
-      from: locations[0].id,
-      to: locations[1].id,
-      distance: 424,
-      type: 'main'
-    });
-
-    const { roads } = await localRepo.getCityData(project.id);
-    expect(roads.map(r => r.id)).toContain(created.id);
-    expect(roads.find(r => r.id === created.id)?.distance).toBe(424);
+    expect((await stored())?.path).toEqual(across);
+    await localRepo.deleteRoad(project.id, created.id);
+    expect(await stored()).toBeUndefined();
   });
 });
 
 describe('deleteLocation', () => {
-  it('removes roads that referenced the deleted building', async () => {
+  it('leaves the streets where they are', async () => {
     const project = await makeProject(['commercial']);
-    const { locations } = await localRepo.getCityData(project.id);
-    const [a, b] = locations;
-    await localRepo.addRoad(project.id, { from: a.id, to: b.id, distance: 10, type: 'main' });
+    const { locations, roads } = await localRepo.getCityData(project.id);
 
-    await localRepo.deleteLocation(project.id, a.id);
+    await localRepo.deleteLocation(project.id, locations[0].id);
 
-    const { locations: after, roads } = await localRepo.getCityData(project.id);
-    expect(after.map(l => l.id)).not.toContain(a.id);
-    // No road may reference a building that is gone.
-    const ids = new Set(after.map(l => l.id));
-    for (const road of roads) {
-      expect(ids.has(road.from) && ids.has(road.to)).toBe(true);
-    }
+    const after = await localRepo.getCityData(project.id);
+    expect(after.locations.map(l => l.id)).not.toContain(locations[0].id);
+    expect(after.roads).toEqual(roads);
   });
 });
 
@@ -234,7 +231,7 @@ describe('storage resilience', () => {
 });
 
 describe('incompatible projects', () => {
-  const KEY = 'city3d.demo.v1';
+  const KEY = STORAGE_KEY;
   const stored = () => JSON.parse(localStorage.getItem(KEY)!);
 
   it('keeps every project the templates create', async () => {
@@ -244,7 +241,7 @@ describe('incompatible projects', () => {
     expect((await localRepo.listProjects()).map(p => p.name).sort()).toEqual(['All', 'Campus']);
   });
 
-  it('removes a project whose roads lead to missing buildings, and its data', async () => {
+  it('removes a project with a road that has no line of its own, and its data', async () => {
     const good = await localRepo.createProject({ name: 'Good', description: '', model_type: 'planning', sectors: ['residential'], theme: 'default' });
     const bad = await localRepo.createProject({ name: 'Bad', description: '', model_type: 'planning', sectors: ['residential'], theme: 'default' });
     const db = stored();

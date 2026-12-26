@@ -15,7 +15,7 @@ const STEPS = [
   },
   {
     title: 'Lay it out',
-    body: 'Start from a city or campus template, import buildings and streets from OpenStreetMap, or place them yourself. Streets route around buildings and follow the ground.'
+    body: 'Start from a city or campus template, import buildings and streets from OpenStreetMap, or place them yourself. Lay the streets first, then fill the blocks between them.'
   },
   {
     title: 'Make it work',

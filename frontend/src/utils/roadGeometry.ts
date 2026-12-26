@@ -90,6 +90,7 @@ export function createRoadRibbon(
   points = refine(points);
 
   const half = width / 2;
+  const columns = 2 * Math.ceil(half / 2);
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -106,7 +107,7 @@ export function createRoadRibbon(
     if (dir.lengthSq() === 0) dir.set(1, 0, 0);
     dir.normalize();
 
-    // Left-hand normal in the ground plane.
+    // Right-hand normal in the ground plane.
     offsets.push(new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(half));
   }
 
@@ -132,13 +133,14 @@ export function createRoadRibbon(
     const height = y ?? levelAt(p, p.x, p.z);
 
     /*
-      Five columns across, at the kerbs, the crown and halfway between. With
-      three, each half of the carriageway was one flat chord up to seven metres
-      wide, and the ground under it bulged through by a centimetre or two
-      wherever the terrain mesh creased between the crown and the kerb.
+      Columns no more than two metres apart, always with one on the crown. With
+      only the kerbs and the crown, each half of the carriageway was one flat
+      chord up to seven metres wide, and the ground bulged through by a
+      centimetre or two wherever the terrain mesh creased under it.
     */
     const covering = raised.filter(r => along >= r.from && along <= r.to);
-    for (const t of [-1, -0.5, 0, 0.5, 1]) {
+    for (let column = 0; column <= columns; column++) {
+      const t = (2 * column) / columns - 1;
       const x = p.x + o.x * t;
       const z = p.z + o.z * t;
       const h = t === 0 ? height : y === null ? levelAt(p, x, z) : height;
@@ -158,15 +160,15 @@ export function createRoadRibbon(
 
     if (i > 0) travelled += points[i].distanceTo(points[i - 1]);
     // V runs along the road in metres so any future texture tiles at real scale.
-    uvs.push(0, travelled, 0.25, travelled, 0.5, travelled, 0.75, travelled, 1, travelled);
+    for (let column = 0; column <= columns; column++) uvs.push(column / columns, travelled);
 
     if (i < points.length - 1) {
       const step = Math.hypot(points[i + 1].x - p.x, points[i + 1].z - p.z);
       const middle = along + step / 2;
       if (!gaps.some(([from, to]) => middle >= from && middle <= to)) {
-        for (let column = 0; column < 4; column++) {
-          const a = i * 5 + column;
-          const b = a + 5;
+        for (let column = 0; column < columns; column++) {
+          const a = i * (columns + 1) + column;
+          const b = a + columns + 1;
           indices.push(a, a + 1, b, a + 1, b + 1, b);
         }
       }
@@ -237,7 +239,7 @@ export function createSideRibbon(
     if (dir.lengthSq() === 0) dir.set(1, 0, 0);
     dir.normalize();
 
-    // Left-hand normal in the ground plane.
+    // Right-hand normal in the ground plane.
     const nx = -dir.z;
     const nz = dir.x;
     const p = points[i];
@@ -263,7 +265,10 @@ export function createSideRibbon(
         for (let column = 0; column < 2; column++) {
           const a = i * 3 + column;
           const b = a + 3;
-          indices.push(a, a + 1, b, a + 1, b + 1, b);
+          // Wound to face up on either side. Wound one way only, the
+          // footway on one side of every street faced down and was never drawn.
+          if (outer > inner) indices.push(a, a + 1, b, a + 1, b + 1, b);
+          else indices.push(a, b, a + 1, a + 1, b, b + 1);
         }
       }
       along += step;

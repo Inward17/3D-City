@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 import { Location, Road } from '../types/city';
-import { routeRoad } from './roadRouting';
 import {
-  findCrossings, elevatePath, routeAroundRoundabouts, roundaboutRadii, BRIDGE_CLEARANCE,
+  findCrossings, elevatePath, roundaboutRadii, slicePath, BRIDGE_CLEARANCE,
   Crossing, RoutedRoad, CrossingStyle
 } from './roadCrossings';
 import { ROAD_SURFACE_Y } from './scale';
@@ -13,11 +12,12 @@ import {
 import { regradeProfile } from './roadGrading';
 import { refine } from './roadGeometry';
 import { KeepOut, maxDimensionsFor } from './buildingCollision';
-import { DESIGN_LIMITS, getEffectiveDimensions } from './buildingDimensions';
+import { getEffectiveDimensions } from './buildingDimensions';
+import { Frontage, frontagesOf, nearestOnStreet, streetKeepOuts, streetLength } from './streets';
 
 /**
- * The finished road network: every centre-line routed around buildings and
- * raised over any crossing it bridges.
+ * The finished road network: every street laid on the ground, levelled with the
+ * ones it crosses and raised over any it bridges.
  *
  * This exists so the road ribbons and the vehicle paths are built from the same
  * source. They were computed independently once before, and the two drifted —
@@ -29,9 +29,33 @@ export interface NetworkRoad extends RoutedRoad {
   bridges: Crossing[];
 }
 
+/**
+ * A stretch of one street between two places a driver can turn or stop: a
+ * junction, a building's access, or the street's own end.
+ */
+export interface StreetLink {
+  id: string;
+  roadId: string;
+  from: string;
+  to: string;
+  /** Where it starts and ends, in metres along the street. */
+  start: number;
+  end: number;
+  path: THREE.Vector3[];
+  /** Key of the at-grade crossing at each end, where there is one. */
+  fromCrossing?: string;
+  toCrossing?: string;
+  /** Crossings it passes over or under without meeting. */
+  separated: string[];
+}
+
 export interface RoadNetwork {
   roads: NetworkRoad[];
   crossings: Crossing[];
+  /** The streets cut up where traffic can change direction or stop. */
+  links: StreetLink[];
+  /** Where each building meets its street. Absent: nothing serves it. */
+  access: Map<string, Frontage>;
   /**
    * Cuttings and embankments the graded roads require.
    *
@@ -93,28 +117,21 @@ export function buildRoadNetwork(
   crossingStyles: Record<string, CrossingStyle>,
   gradedRoads: string[] = []
 ): RoadNetwork {
-  const byId = new Map(locations.map(l => [l.id, l]));
   const graded = new Set(gradedRoads);
   const base: RoutedRoad[] = [];
 
   for (const road of roads) {
-    const from = byId.get(road.from);
-    const to = byId.get(road.to);
-    if (!from || !to) continue;
-
-    const routed = routeRoad(from, to, road.type, { obstacles: locations });
-    if (routed.length < 2) continue;
+    if (road.path.length < 2 || streetLength(road.path) < 1) continue;
 
     /*
-      routeRoad works purely in plan and returns y = 0. Height is applied here,
-      because the ribbon builder takes it from each point — so a road both
-      follows the ground and can ramp over a crossing.
-
-      Following the terrain is what gives a road a gradient, and a gradient is
-      what makes one route genuinely harder than another of the same length.
+      The street is drawn in plan; height is applied here, because the ribbon
+      builder takes it from each point - so a street both follows the ground and
+      can ramp over a crossing. Following the terrain is what gives it a
+      gradient, and a gradient is what makes one route genuinely harder than
+      another of the same length.
     */
     const plan = densify(
-      routed.map(p => new THREE.Vector3(p.x, 0, p.z)), TERRAIN_SAMPLE
+      road.path.map(([x, z]) => new THREE.Vector3(x, 0, z)), TERRAIN_SAMPLE
     );
     const natural = plan.map(p => new THREE.Vector3(
       p.x, naturalElevationAt(p.x, p.z) + ROAD_SURFACE_Y, p.z
@@ -129,7 +146,9 @@ export function buildRoadNetwork(
     */
     const path = graded.has(road.id) ? regradeProfile(natural) : natural;
 
-    base.push({ road, path, fromId: from.id, toId: to.id });
+    base.push({
+      road, path, fromId: endNode(road.path[0]), toId: endNode(road.path[road.path.length - 1])
+    });
   }
 
   // Buildings are passed in so a roundabout can be sized to fit the space
@@ -148,32 +167,7 @@ export function buildRoadNetwork(
     // roads at an at-grade crossing stay on the ground.
     const bridges = crossings.filter(c => c.overId === entry.road.id);
 
-    // Both roads circulate at a roundabout, so match on either endpoint.
-    const roundabouts = crossings.filter(
-      c => c.style === 'roundabout' &&
-        (c.primaryId === entry.road.id || c.secondaryId === entry.road.id)
-    );
-
-    let path = entry.path;
-
-    /*
-      Bend in plan first: straight through the middle of a roundabout means
-      driving over the island. Then lift, so a bridge ramps above whatever
-      level the bend left the road at.
-
-      Both steps need vertices to work with — a two-point road has nothing
-      inside the junction to replace and no way to express a ramp — but the
-      terrain sampling above has already provided them, so neither densifies
-      again here. Doing so would lerp between ground samples and lift the road
-      a few millimetres clear of the surface it is supposed to be lying on.
-    */
-    if (roundabouts.length > 0) {
-      path = routeAroundRoundabouts(path, roundabouts);
-    }
-
-    if (bridges.length > 0) {
-      path = elevatePath(path, bridges);
-    }
+    const path = bridges.length > 0 ? elevatePath(entry.path, bridges) : entry.path;
 
     return { ...entry, bridges, path };
   });
@@ -218,23 +212,108 @@ export function buildRoadNetwork(
       halfWidth: corridorSection(entry.road.type).edge
     }));
 
-  return { roads: withBridges, crossings, earthworks };
+  return { roads: withBridges, crossings, earthworks, ...linksOf(withBridges, crossings, locations) };
 }
 
+/** A street's end as a place, so two streets drawn from one point join there. */
+const endNode = ([x, z]: [number, number]) => `end:${Math.round(x)},${Math.round(z)}`;
+
+/** The node a crossing is, to the traffic model. */
+export const junctionNode = (key: string) => `junction:${key}`;
+
+/** Driveways keep this far from a junction, clear of the turns made there. */
+const ACCESS_SETBACK = 20;
+/** And this far from each other, so two never fall on one spot. */
+const ACCESS_SPACING = 5;
+
 /**
- * Ground a building must leave clear: the carriageway plus a pavement's width
- * either side.
+ * Cut the streets into links.
  *
- * Roads curve around buildings, so the corridor is sampled along the routed
- * centre-line rather than assumed straight. Each sample is a circle covering
- * the carriageway and its pavement, spaced half a width apart so consecutive
- * circles overlap and the corridor has no gaps for a footprint to slip through.
- *
- * @param forLocationId the building being sized. Roads that terminate at it are
- *   skipped — a building is not blocked by its own access road, which by
- *   construction runs to its centre. Those roads stop constraining it entirely,
- *   including at their far end; harmless, since that end is a street away.
+ * A bridge makes no node: the two streets do not connect there. A building's
+ * node carries the building's own id, because journeys start and end there.
  */
+function linksOf(
+  roads: NetworkRoad[], crossings: Crossing[], locations: Location[]
+): Pick<RoadNetwork, 'links' | 'access'> {
+  const access = new Map<string, Frontage>();
+  for (const location of locations) {
+    const [nearest] = frontagesOf(location, roads.map(r => r.road));
+    if (nearest) access.set(location.id, nearest);
+  }
+
+  interface Mark { at: number; node: string; crossing?: string }
+  const links: StreetLink[] = [];
+  /** Street ends a building stands at: that end is the building's node. */
+  const occupied = new Map<string, string>();
+
+  const cut = roads.map(entry => {
+    const { road } = entry;
+    const total = streetLength(road.path);
+    const mine = crossings
+      .filter(c => c.primaryId === road.id || c.secondaryId === road.id)
+      .map(c => ({ crossing: c, at: nearestOnStreet(road.path, c.point.x, c.point.y).along }));
+
+    const fixed: Mark[] = mine
+      .filter(({ crossing }) => crossing.overId === null)
+      .map(({ crossing, at }) => ({ at, node: junctionNode(crossing.key), crossing: crossing.key }));
+    if (!fixed.some(m => m.at < 1)) fixed.push({ at: 0, node: entry.fromId });
+    if (!fixed.some(m => m.at > total - 1)) fixed.push({ at: total, node: entry.toId });
+    fixed.sort((a, b) => a.at - b.at);
+
+    const marks: Mark[] = [...fixed];
+    const doors = [...access]
+      .filter(([, a]) => a.roadId === road.id)
+      .map(([id, a]) => ({ id, at: a.along }))
+      .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+
+    for (let i = 0; i + 1 < fixed.length; i++) {
+      const [lo, hi] = [fixed[i], fixed[i + 1]];
+      let here = doors.filter(d => d.at >= lo.at && (d.at < hi.at || i + 2 === fixed.length));
+
+      for (const end of [lo, hi]) {
+        const at = here.find(d => Math.abs(d.at - end.at) < 1);
+        if (!at || end.crossing || occupied.has(end.node)) continue;
+        occupied.set(end.node, at.id);
+        here = here.filter(d => d !== at);
+      }
+
+      const inset = (m: Mark) => (m.crossing ? Math.min(ACCESS_SETBACK, (hi.at - lo.at) / 3) : ACCESS_SPACING);
+      const from = lo.at + inset(lo);
+      const to = hi.at - inset(hi);
+      let previous = -Infinity;
+      const placed = here.map(d => (previous = Math.max(Math.min(Math.max(d.at, from), to), previous + ACCESS_SPACING)));
+      // No room at that spacing: share the stretch out evenly instead.
+      const crowded = placed.length > 0 && placed[placed.length - 1] > to;
+      here.forEach((d, k) => marks.push({
+        at: crowded ? lo.at + ((hi.at - lo.at) * (k + 1)) / (here.length + 1) : placed[k], node: d.id
+      }));
+    }
+    return { entry, mine, marks: marks.sort((a, b) => a.at - b.at) };
+  });
+
+  const nodeOf = (mark: Mark) => occupied.get(mark.node) ?? mark.node;
+  for (const { entry, mine, marks } of cut) {
+    for (let i = 0; i + 1 < marks.length; i++) {
+      const [a, b] = [marks[i], marks[i + 1]];
+      links.push({
+        id: `${entry.road.id}#${i}`,
+        roadId: entry.road.id,
+        from: nodeOf(a),
+        to: nodeOf(b),
+        start: a.at,
+        end: b.at,
+        path: slicePath(entry.path, a.at, b.at),
+        fromCrossing: a.crossing,
+        toCrossing: b.crossing,
+        separated: mine
+          .filter(m => m.crossing.overId !== null && m.at >= a.at && m.at < b.at)
+          .map(m => m.crossing.key)
+      });
+    }
+  }
+  return { links, access };
+}
+
 /**
  * Distance over which an approach is eased onto a junction's common level.
  *
@@ -361,7 +440,7 @@ export interface RoadGaps {
   carriageway: Array<[number, number]>;
   /**
    * Where the carriageway runs over part of a lesser road arriving at the same
-   * building. Raised a few centimetres there, so the overlap that cannot be cut
+   * place. Raised a few centimetres there, so the overlap that cannot be cut
    * away cleanly - the metres where the roads diverge - is decided by height.
    * `tier` is how many roads at that building this one outranks, so three
    * roads meeting there still lie at three distinct heights.
@@ -420,7 +499,7 @@ export function roadGaps(network: RoadNetwork): Map<string, RoadGaps> {
         const at = new THREE.Vector3(c.point.x, 0, c.point.y);
         const half = Math.max(...[c.primaryId, c.secondaryId].map(id =>
           corridorSection(network.roads.find(r => r.road.id === id)?.road.type ?? 'secondary').edge));
-        return { path: [at, at], reach: half + corridorSection('secondary').footwayWidth };
+        return { path: [at, at], reach: half + corridorSection('secondary').footwayWidth, surface: half };
       });
     /*
       A roundabout is its own carriageway. The roads meeting there are routed
@@ -453,9 +532,11 @@ export function roadGaps(network: RoadNetwork): Map<string, RoadGaps> {
       };
     });
     const toeLimit = (x: number, z: number, nx: number, nz: number, reach: number) => {
+      // Within reach of the bank on any side, not only under it: at a corner
+      // the other street runs beside the bank and never crosses its line.
       const near = others.filter(o =>
-        Math.min(x, x + nx * reach) <= o.maxX && Math.max(x, x + nx * reach) >= o.minX &&
-        Math.min(z, z + nz * reach) <= o.minZ + (o.maxZ - o.minZ) && Math.max(z, z + nz * reach) >= o.minZ);
+        Math.min(x, x + nx * reach) - reach <= o.maxX && Math.max(x, x + nx * reach) + reach >= o.minX &&
+        Math.min(z, z + nz * reach) - reach <= o.maxZ && Math.max(z, z + nz * reach) + reach >= o.minZ);
       if (near.length === 0) return reach;
       for (let d = own.edge; d <= reach; d += 0.5) {
         const px = x + nx * d;
@@ -480,6 +561,9 @@ export function roadGaps(network: RoadNetwork): Map<string, RoadGaps> {
       }, [...corridors, ...corners, ...rings], 'any'),
       carriageway: [
         ...overlapGaps(entry.path, () => [-own.kerb, 0, own.kerb], above, 'all'),
+        // Under a signalised junction's own surface neither street shows, and
+        // on a hillside one or the other came up through it.
+        ...overlapGaps(entry.path, () => [-own.kerb, 0, own.kerb], corners.map(c => ({ ...c, reach: c.surface })), 'all'),
         /*
           Everything whose centre-line reaches the circulating lane: the arc
           round the island, and the last strip of each approach, whose corners
@@ -543,7 +627,13 @@ function overlapGaps(
   // metres of where the overlap does rather than at the next road sample.
   path = refine(path);
 
-  const inside = (x: number, z: number) => others.some(({ path: other, reach }) => {
+  // Most streets are nowhere near most of the others, and measuring to them all
+  // cost a second on every edit to the demo city.
+  const boxed = others.map(other => ({
+    ...other, box: new THREE.Box3().setFromPoints(other.path).expandByScalar(other.reach)
+  }));
+  const inside = (x: number, z: number) => boxed.some(({ path: other, reach, box }) => {
+    if (x < box.min.x || x > box.max.x || z < box.min.z || z > box.max.z) return false;
     const near = nearestCentre([other], x, z);
     return !!near && Math.hypot(near.x - x, near.z - z) < reach;
   });
@@ -574,54 +664,27 @@ function overlapGaps(
   return gaps;
 }
 
-export function roadKeepOuts(
-  network: RoadNetwork,
-  forLocationId?: string
-): KeepOut[] {
-  const out: KeepOut[] = [];
-
-  for (const entry of network.roads) {
-    if (entry.fromId === forLocationId || entry.toId === forLocationId) continue;
-
-    // A building has to clear the whole corridor, footway included.
-    const section = corridorSection(entry.road.type);
-    for (const p of densify(entry.path, section.kerb)) {
-      out.push({ x: p.x, z: p.z, radius: section.edge });
-    }
-  }
-
-  for (const crossing of network.crossings) {
-    if (crossing.style !== 'roundabout') continue;
-    out.push({
-      x: crossing.point.x,
-      z: crossing.point.y,
-      radius: roundaboutRadii(crossing).outer + corridorSection('main').footwayWidth
-    });
-  }
-
-  return out;
+/**
+ * Ground a building must leave clear: every street with its footways, and every
+ * roundabout, which is wider than the streets that meet at it.
+ */
+export function roadKeepOuts(network: RoadNetwork): KeepOut[] {
+  return [
+    ...streetKeepOuts(network.roads.map(entry => entry.road)),
+    ...network.crossings.filter(c => c.style === 'roundabout').map(c => ({
+      x: c.point.x,
+      z: c.point.y,
+      radius: roundaboutRadii(c).outer + corridorSection('main').footwayWidth
+    }))
+  ];
 }
 
 /**
- * How big this building could actually be built, letting the roads move.
+ * How big this building could be built where it stands.
  *
- * `maxDimensionsFor` answers a narrower question: given where the roads run
- * *right now*, how far can this footprint grow? That is the wrong question for
- * a slider, because roads bend around buildings — so the road is close because
- * the building is small, and the building can't grow because the road is close.
- * The cap tracked the current size about a metre above it, which read as a
- * fixed per-building limit. Past the point where the roads had bent as far as
- * they could, the same one-step answer collapsed instead: an oversized building
- * reported a maximum of 8 m while its slider still showed room.
- *
- * So: search for the largest value that survives its own consequences — set the
- * size, re-route every road around it, and ask whether the result is still
- * legal. The axes are solved one at a time, each against the other's current
- * value, matching how the editor is used.
- *
- * Binary search assumes bigger is never easier to fit. Road re-routing makes
- * that not quite guaranteed in theory; in practice the search agrees with a
- * linear scan (see the tests).
+ * Never reported below its own size: a slider whose maximum is under its handle
+ * cannot be dragged anywhere, and a building already over the limit can still
+ * be shrunk.
  */
 export function maxBuildableSize(
   location: Location,
@@ -630,57 +693,18 @@ export function maxBuildableSize(
   crossingStyles: Record<string, CrossingStyle>
 ): { width: number; depth: number } {
   const current = getEffectiveDimensions(location);
-
-  const solve = (axis: 'width' | 'depth', otherValue: number): number => {
-    const other = axis === 'width' ? 'depth' : 'width';
-    const { min, max } = DESIGN_LIMITS[axis];
-
-    const fits = (value: number): boolean => {
-      const trial = locations.map(l =>
-        l.id === location.id
-          ? { ...l, design: { ...l.design, [axis]: value, [other]: otherValue } }
-          : l
-      );
-      const me = trial.find(l => l.id === location.id);
-      if (!me) return false;
-
-      const network = buildRoadNetwork(trial, roads, crossingStyles);
-      const room = maxDimensionsFor(me, trial, roadKeepOuts(network, location.id));
-      return room[axis] >= value;
-    };
-
-    // Almost every building in an uncrowded city clears the cap outright; check
-    // that first so the common case costs one routing pass, not eight.
-    if (fits(max)) return max;
-
-    let lo: number = min;
-    let hi: number = max;
-    while (hi - lo > 1) {
-      const mid = Math.floor((lo + hi) / 2);
-      if (fits(mid)) lo = mid;
-      else hi = mid;
-    }
-    return lo;
-  };
-
-  /*
-    Never report a ceiling below the building's own size. A design saved before
-    these limits existed can sit above them, and a slider whose maximum is under
-    its handle can't be dragged anywhere — which is how an oversized building
-    came to advertise a maximum of 8 m. It can still be shrunk, and the panel
-    flags it as constrained; it just isn't described as impossible.
-  */
+  const room = maxDimensionsFor(
+    location, locations, roadKeepOuts(buildRoadNetwork(locations, roads, crossingStyles))
+  );
   return {
-    width: Math.max(Math.round(current.width), solve('width', current.depth)),
-    depth: Math.max(Math.round(current.depth), solve('depth', current.width))
+    width: Math.max(Math.round(current.width), room.width),
+    depth: Math.max(Math.round(current.depth), room.depth)
   };
 }
 
 /** A road too steep to build, and by how much. */
 export interface SteepRoad {
   roadId: string;
-  fromId: string;
-  toId: string;
   /** Worst pitch anywhere along it, in either direction. */
   steepest: number;
   /** End-to-end gradient, signed. */
@@ -719,17 +743,10 @@ export function steepRoads(
 
     found.push({
       roadId: entry.road.id,
-      fromId: entry.fromId,
-      toId: entry.toId,
       steepest: grade.steepestAbsolute,
       overall: grade.overall
     });
   }
 
   return found.sort((a, b) => b.steepest - a.steepest);
-}
-
-/** Driving line for a road, as a curve vehicles can sample. */
-export function drivingCurve(road: NetworkRoad): THREE.CatmullRomCurve3 {
-  return new THREE.CatmullRomCurve3(road.path);
 }

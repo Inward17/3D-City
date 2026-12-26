@@ -7,7 +7,8 @@ import {
 } from './terrain';
 import { buildRoadNetwork, steepRoads } from './roadNetwork';
 import { ROAD_SURFACE_Y } from './scale';
-import { Location, Road } from '../types/city';
+import { Road } from '../types/city';
+import { at, link } from './testStreets';
 
 /*
   Regrading a road.
@@ -216,11 +217,6 @@ describe('roadEarthworks', () => {
 });
 
 describe('regrading through the network', () => {
-  const at = (id: string, x: number, z: number): Location => ({
-    id, name: id, type: 'Building', position: [x, 0, z],
-    description: '', zone: 'commercial'
-  });
-
   /** Measured ground at a constant gradient, steeper than any road allows. */
   const slope = (grade: number): Heightfield => {
     const size = 81;
@@ -237,7 +233,7 @@ describe('regrading through the network', () => {
 
   const locations = [at('low', -300, 0), at('high', 300, 0)];
   const roads: Road[] = [
-    { id: 'r', from: 'low', to: 'high', distance: 600, type: 'main' }
+    link('r', 'low', 'high', 'main')
   ];
 
   afterEach(() => setHeightfield(null));
@@ -259,7 +255,7 @@ describe('regrading through the network', () => {
     const pair = [...locations, at('other', 0, 400)];
     const twoRoads: Road[] = [
       ...roads,
-      { id: 'r2', from: 'low', to: 'other', distance: 500, type: 'main' }
+      link('r2', 'low', 'other', 'main')
     ];
 
     const found = steepRoads(buildRoadNetwork(pair, twoRoads, {}, ['r']));
@@ -303,11 +299,6 @@ describe('the ground is left alone', () => {
 
     Grading entirely on fill removes the question. The ground is the ground.
   */
-  const at = (id: string, x: number, z: number): Location => ({
-    id, name: id, type: 'Building', position: [x, 0, z],
-    description: '', zone: 'commercial'
-  });
-
   const bumpy = (): Heightfield => {
     const size = 161;
     const extentM = 800;
@@ -323,7 +314,7 @@ describe('the ground is left alone', () => {
 
   const locations = [at('west', -300, 0), at('east', 300, 0)];
   const roads: Road[] = [
-    { id: 'r', from: 'west', to: 'east', distance: 600, type: 'main' }
+    link('r', 'west', 'east', 'main')
   ];
 
   afterEach(() => {
@@ -387,11 +378,6 @@ describe('roads are surveyed on natural ground', () => {
     on state installed by a previous render's effect — geometry that quietly
     differs depending on what had already been drawn.
   */
-  const at = (id: string, x: number, z: number): Location => ({
-    id, name: id, type: 'Building', position: [x, 0, z],
-    description: '', zone: 'commercial'
-  });
-
   const slope = (grade: number): Heightfield => {
     const size = 81;
     const extentM = 800;
@@ -417,8 +403,8 @@ describe('roads are surveyed on natural ground', () => {
       at('north', 0, -300), at('south', 0, 300)
     ];
     const roads: Road[] = [
-      { id: 'graded', from: 'west', to: 'east', distance: 600, type: 'main' },
-      { id: 'plain', from: 'north', to: 'south', distance: 600, type: 'main' }
+      link('graded', 'west', 'east', 'main'),
+      link('plain', 'north', 'south', 'main')
     ];
 
     const before = buildRoadNetwork(locations, roads, {}, ['graded']);
@@ -439,7 +425,7 @@ describe('roads are surveyed on natural ground', () => {
     setHeightfield(slope(0.02));
     const locations = [at('west', -300, 0), at('east', 300, 0)];
     const roads: Road[] = [
-      { id: 'r', from: 'west', to: 'east', distance: 600, type: 'main' }
+      link('r', 'west', 'east', 'main')
     ];
 
     const network = buildRoadNetwork(locations, roads, {});

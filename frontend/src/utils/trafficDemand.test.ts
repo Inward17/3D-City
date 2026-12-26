@@ -14,8 +14,7 @@ const loc = (id: string, over: Partial<Location> = {}): Location => ({
 
 const road = (from: string, to: string): Road => ({
   id: `${from}-${to}`,
-  from,
-  to,
+  path: [[-50, 0], [50, 0]],
   distance: 100,
   type: 'main'
 });

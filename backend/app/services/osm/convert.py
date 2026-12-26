@@ -193,10 +193,7 @@ def convert(
     Build a city from raw Overpass elements.
 
     Buildings become locations at their centroid, sized from their footprint.
-    Highways become roads between the nearest imported buildings to each end,
-    because the viewer's road model connects *buildings*, not free nodes — a
-    structural mismatch with OSM, and the one real compromise in this import.
-    Roads whose ends resolve to the same building, or to nothing, are dropped.
+    Highways become streets along the line they were mapped on.
 
     `max_buildings` exists because a dense city centre can return tens of
     thousands of footprints and the viewer renders every one. The largest are
@@ -270,20 +267,7 @@ def convert(
     locations = [entry for _, entry in candidates[:max_buildings]]
 
     # --- roads -----------------------------------------------------------
-    def nearest(x: float, z: float) -> tuple[str | None, float]:
-        best_id = None
-        best = float("inf")
-        for location in locations:
-            dx = location["position"][0] - x
-            dz = location["position"][2] - z
-            distance = math.hypot(dx, dz)
-            if distance < best:
-                best = distance
-                best_id = location["id"]
-        return best_id, best
-
     roads: list[dict] = []
-    pairs: set[tuple[str, str]] = set()
     highways_seen = 0
 
     for way in ways:
@@ -297,23 +281,11 @@ def convert(
         if len(points) < 2:
             continue
 
-        start = (points[0][0], -points[0][1])
-        end = (points[-1][0], -points[-1][1])
-
-        from_id, from_distance = nearest(*start)
-        to_id, to_distance = nearest(*end)
-
-        # A way whose end is nowhere near any imported building is describing a
-        # part of the network this site does not contain.
-        if from_id is None or to_id is None or from_id == to_id:
+        # -Z is north in the viewer, as for the buildings.
+        path = [[round(x, 2), round(-north, 2)] for x, north in points]
+        # A way that only passes the site by describes somewhere else.
+        if not any(abs(x) <= extent_m and abs(z) <= extent_m for x, z in path):
             continue
-        if from_distance > 150 or to_distance > 150:
-            continue
-
-        key = (min(from_id, to_id), max(from_id, to_id))
-        if key in pairs:
-            continue
-        pairs.add(key)
 
         length = sum(
             math.hypot(points[i + 1][0] - points[i][0], points[i + 1][1] - points[i][1])
@@ -322,8 +294,8 @@ def convert(
 
         roads.append({
             "id": f"osm-r{way['id']}",
-            "from": from_id,
-            "to": to_id,
+            "name": tags.get("name") or tags.get("ref") or "Unnamed street",
+            "path": path,
             "distance": round(length, 1),
             "type": HIGHWAY_CLASS[highway],
         })

@@ -353,7 +353,8 @@ function stepFleet(
         ? `road:${leg.roadId}:${leg.reversed}`
         : `route:${vehicle.pathIndex}`;
 
-    const offset = stop ? stop.distance : leg ? leg.start : 0;
+    // Along the street for one on a street: journeys join it at different places.
+    const offset = stop ? stop.distance : leg ? leg.start - leg.along : 0;
 
     let queue = queues.get(key);
     if (!queue) {
@@ -388,7 +389,9 @@ function stepFleet(
 
     // Arrived: drive on from here, rather than reappearing across the city.
     if (vehicle.state.position >= path.length) {
-      vehicle.pathIndex = nextTripFrom(trafficPaths, path.toId, Math.random());
+      vehicle.pathIndex = nextTripFrom(
+        trafficPaths, path.toId, Math.random(), path.legs[path.legs.length - 1]
+      );
       const next = trafficPaths[vehicle.pathIndex];
       vehicle.state.position = 0;
 
@@ -414,7 +417,8 @@ export function InstancedVehicles({ locations, roads }: InstancedVehiclesProps) 
   // Same network the road ribbons are drawn from, including bridge elevation.
   const network = useRoadNetwork(locations, roads);
   // Where in the world this site is decides which side its traffic keeps to.
-  const side = drivingSide(useCityStore(s => s.driveOn));
+  const driveOn = useCityStore(s => s.driveOn);
+  const side = drivingSide(driveOn);
 
   /*
     Journeys, not roads. Each path runs from one building to another, so where a
@@ -427,8 +431,8 @@ export function InstancedVehicles({ locations, roads }: InstancedVehiclesProps) 
   */
   const assignment = useAssignment(locations, roads);
   const trafficPaths = useMemo(
-    () => tripsToDrivablePaths(assignment.trips, network, locations),
-    [assignment, network, locations]
+    () => tripsToDrivablePaths(assignment.trips, network, driveOn),
+    [assignment, network, driveOn]
   );
 
   /*

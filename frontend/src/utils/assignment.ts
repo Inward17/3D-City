@@ -150,11 +150,13 @@ export function crossingEffect(
   }
 }
 
-/** One direction of one road. */
+/** One direction of one stretch of street. */
 export interface Link {
   id: string;
   roadId: string;
   reversed: boolean;
+  /** Crossings it runs into, or passes over or under. */
+  crossings: string[];
   from: string;
   to: string;
   length: number;
@@ -162,50 +164,34 @@ export interface Link {
   freeFlowTime: number;
   /** Vehicles per hour, after any junction restriction. */
   capacity: number;
-  /** Crossings on this road that cost it time. */
+  /** Waits at the junction it runs into. */
   delays: ((saturation: number) => number)[];
 }
 
-export function linkId(roadId: string, reversed: boolean): string {
-  return `${roadId}:${reversed ? 'r' : 'f'}`;
+export function linkId(streetLinkId: string, reversed: boolean): string {
+  return `${streetLinkId}:${reversed ? 'r' : 'f'}`;
 }
 
 /**
  * Directional links with capacities, including whatever the junctions on them
  * take away.
  *
- * A road is only as good as its worst junction: a dual carriageway metered by a
- * set of signals carries what the signals let through, not what the tarmac
- * could.
+ * A stretch is only as good as the junction it feeds: a dual carriageway
+ * metered by a set of signals carries what the signals let through, not what
+ * the tarmac could. Traffic leaving a junction has already paid for it, so only
+ * the direction running in is held.
  */
 export function buildLinks(network: RoadNetwork, weather: Weather = 'clear'): Link[] {
   const links: Link[] = [];
   const conditions = WEATHER_EFFECT[weather] ?? WEATHER_EFFECT.clear;
 
-  for (const entry of network.roads) {
-    const type = entry.road.type;
+  const typeOf = new Map(network.roads.map(r => [r.road.id, r.road.type]));
+  const styleOf = new Map(network.crossings.map(c => [c.key, c.style]));
+
+  for (const street of network.links) {
+    const type = typeOf.get(street.roadId)!;
     const lanes = LANES_PER_DIRECTION[type] ?? 1;
-
-    let capacity = SATURATION_FLOW_PER_LANE * lanes;
-    if (type === 'residential') capacity *= RESIDENTIAL_CAPACITY_FACTOR;
-
-    const delays: Link['delays'] = [];
-
-    for (const crossing of network.crossings) {
-      if (crossing.primaryId !== entry.road.id && crossing.secondaryId !== entry.road.id) {
-        continue;
-      }
-      const effect = crossingEffect(crossing.style, lanes);
-      capacity = Math.min(capacity, effect.capacity);
-      delays.push(effect.delayAt);
-    }
-
-    // Weather is applied after the junction cap: bad weather slows the approach
-    // to a set of signals as well as the open road between them.
-    capacity *= conditions.capacity;
-
-    const length = pathLength(entry.path);
-    if (length <= 0) continue;
+    const length = pathLength(street.path);
     const freeFlowTime = length / (FREE_FLOW_SPEED[type] * conditions.speed);
 
     /*
@@ -214,20 +200,33 @@ export function buildLinks(network: RoadNetwork, weather: Weather = 'clear'): Li
       directions with one number would average away the asymmetry that makes a
       hillside route bad in one direction and fine in the other.
     */
-    const grade = gradeOf(entry.path).overall;
+    const grade = length > 0 ? gradeOf(street.path).overall : 0;
 
     for (const reversed of [false, true]) {
       const climb = gradeFactors(reversed ? -grade : grade);
+      const ahead = reversed ? street.fromCrossing : street.toCrossing;
+
+      let capacity = SATURATION_FLOW_PER_LANE * lanes;
+      if (type === 'residential') capacity *= RESIDENTIAL_CAPACITY_FACTOR;
+      const delays: Link['delays'] = [];
+      if (ahead !== undefined) {
+        const effect = crossingEffect(styleOf.get(ahead)!, lanes);
+        capacity = Math.min(capacity, effect.capacity);
+        delays.push(effect.delayAt);
+      }
 
       links.push({
-        id: linkId(entry.road.id, reversed),
-        roadId: entry.road.id,
+        id: linkId(street.id, reversed),
+        roadId: street.roadId,
         reversed,
-        from: reversed ? entry.toId : entry.fromId,
-        to: reversed ? entry.fromId : entry.toId,
+        crossings: ahead === undefined ? street.separated : [...street.separated, ahead],
+        from: reversed ? street.to : street.from,
+        to: reversed ? street.from : street.to,
         length,
         freeFlowTime: freeFlowTime / climb.speed,
-        capacity: capacity * climb.capacity,
+        // Weather is applied after the junction cap: bad weather slows the
+        // approach to a set of signals as well as the open road before it.
+        capacity: capacity * conditions.capacity * climb.capacity,
         delays
       });
     }
@@ -346,6 +345,10 @@ export interface LinkFlow {
   linkId: string;
   roadId: string;
   reversed: boolean;
+  /** Metres. */
+  length: number;
+  /** Crossings it runs into, or passes over or under. */
+  crossings: string[];
   from: string;
   to: string;
   /** Vehicles per hour at equilibrium. */
@@ -486,7 +489,7 @@ export function assignTraffic(
     const legs = path.linkIds.map(id => {
       const link = byId.get(id)!;
       length += link.length;
-      return { roadId: link.roadId, reversed: link.reversed };
+      return { linkId: id.slice(0, -2), roadId: link.roadId, reversed: link.reversed };
     });
 
     const nodes = [movement.fromId];
@@ -507,6 +510,8 @@ export function assignTraffic(
       linkId: link.id,
       roadId: link.roadId,
       reversed: link.reversed,
+      length: link.length,
+      crossings: link.crossings,
       from: link.from,
       to: link.to,
       volume,
@@ -599,15 +604,25 @@ export const CONGESTION_BANDS = [
 ] as const;
 
 /**
- * Worst direction of each road, keyed by road id — what a congestion overlay
- * should show, since a road is a problem if either direction is.
+ * Worst direction of each stretch of street, keyed by street link - what a
+ * congestion overlay should show, since a stretch is a problem if either
+ * direction is. By stretch, not street: one full block should not paint the
+ * whole avenue red.
  */
-export function worstSaturationByRoad(assignment: Assignment): Map<string, number> {
+export function worstSaturationByLink(assignment: Assignment): Map<string, number> {
   const worst = new Map<string, number>();
   for (const link of assignment.links) {
-    worst.set(link.roadId, Math.max(worst.get(link.roadId) ?? 0, link.saturation));
+    const id = link.linkId.slice(0, -2);
+    worst.set(id, Math.max(worst.get(id) ?? 0, link.saturation));
   }
   return worst;
+}
+
+/** The busiest stream through a crossing, or null if nothing reaches it. */
+export function busiestThrough(crossing: Crossing, assignment: Assignment): LinkFlow | null {
+  return assignment.links
+    .filter(l => l.crossings.includes(crossing.key))
+    .reduce<LinkFlow | null>((most, l) => (!most || l.volume > most.volume ? l : most), null);
 }
 
 /**
@@ -622,10 +637,7 @@ export function compareCrossingStyles(
   const lanes = LANES_PER_DIRECTION[roadType] ?? 1;
 
   // Busiest direction through this crossing sets the delay each style implies.
-  const through = assignment.links.filter(
-    l => l.roadId === crossing.primaryId || l.roadId === crossing.secondaryId
-  );
-  const volume = through.reduce((most, l) => Math.max(most, l.volume), 0);
+  const volume = busiestThrough(crossing, assignment)?.volume ?? 0;
 
   return (['signals', 'roundabout', 'bridge', 'underpass'] as CrossingStyle[]).map(style => {
     const effect = crossingEffect(style, lanes);

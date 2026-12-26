@@ -85,7 +85,7 @@ export function BuildingDesigner({ location }: { location: Location }) {
   );
 
   /*
-    Solving the buildable size re-routes every road a handful of times, so it is
+    Solving the buildable size lays out the whole street network, so it is
     kept off the drag path. Each axis' cap depends on the *other* axis and never
     on itself, so dragging Width re-solves only Depth's cap — the slider you are
     holding never moves underneath you.

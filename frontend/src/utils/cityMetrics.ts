@@ -1,3 +1,4 @@
+import { frontagesOf } from './streets';
 import { Location, Road } from '../types/city';
 import { getEffectiveDimensions } from './buildingDimensions';
 
@@ -170,13 +171,9 @@ export function computeCityMetrics(
 ): CityMetrics {
   const hour = Math.floor(timeOfDay);
 
-  // Road degree per building — a real graph measure, not an invented score.
-  const degree = new Map<string, number>();
-  locations.forEach(l => degree.set(l.id, 0));
-  roads.forEach(road => {
-    if (degree.has(road.from)) degree.set(road.from, degree.get(road.from)! + 1);
-    if (degree.has(road.to)) degree.set(road.to, degree.get(road.to)! + 1);
-  });
+  // Streets each building fronts: a corner plot has two, a cut-off one none.
+  const streetsOf = new Map(locations.map(l => [l.id, frontagesOf(l, roads).map(f => f.roadId)]));
+  const degreeOf = (l: Location) => streetsOf.get(l.id)!.length;
 
   const sectorData: SectorMetrics[] = activeSectors.map((sector, index) => {
     const inSector = locations.filter(loc => loc.zone === sector);
@@ -187,14 +184,10 @@ export function computeCityMetrics(
       0
     );
 
-    const sectorRoads = roads.filter(road => {
-      const from = locations.find(l => l.id === road.from);
-      const to = locations.find(l => l.id === road.to);
-      return from?.zone === sector || to?.zone === sector;
-    });
+    const sectorRoads = new Set(inSector.flatMap(l => streetsOf.get(l.id)!));
 
-    const isolated = inSector.filter(l => (degree.get(l.id) ?? 0) === 0).length;
-    const totalDegree = inSector.reduce((sum, l) => sum + (degree.get(l.id) ?? 0), 0);
+    const isolated = inSector.filter(l => degreeOf(l) === 0).length;
+    const totalDegree = inSector.reduce((sum, l) => sum + degreeOf(l), 0);
 
     return {
       sector,
@@ -203,7 +196,7 @@ export function computeCityMetrics(
       capacity,
       occupancyNow: Math.round(occupancyNow),
       utilisation: capacity > 0 ? Math.round((occupancyNow / capacity) * 100) : 0,
-      roads: sectorRoads.length,
+      roads: sectorRoads.size,
       isolated,
       connectivity: inSector.length > 0
         ? Math.round((totalDegree / inSector.length) * 10) / 10
@@ -226,8 +219,8 @@ export function computeCityMetrics(
     0
   );
   const networkLength = roads.reduce((sum, r) => sum + (r.distance || 0), 0);
-  const connectedCount = locations.filter(l => (degree.get(l.id) ?? 0) > 0).length;
-  const totalDegree = locations.reduce((sum, l) => sum + (degree.get(l.id) ?? 0), 0);
+  const connectedCount = locations.filter(l => degreeOf(l) > 0).length;
+  const totalDegree = locations.reduce((sum, l) => sum + degreeOf(l), 0);
 
   return {
     sectorData,

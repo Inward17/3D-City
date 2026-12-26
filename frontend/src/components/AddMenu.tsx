@@ -35,8 +35,11 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
     setIsPlacingRoute,
     roadTypeToPlace,
     setRoadTypeToPlace,
-    routeStartId,
-    setRouteStartId
+    routeStart,
+    setRouteStart,
+    routeProblem,
+    drawnRoadIds,
+    removeRoad
   } = useCityStore();
 
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -131,10 +134,10 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
               </span>
               <span>
                 <span className="block text-sm font-medium text-slate-800 dark:text-slate-100">
-                  Add route
+                  Add street
                 </span>
                 <span className="block text-xs text-slate-500 dark:text-slate-400">
-                  Draw paths and roads
+                  Draw it on the ground
                 </span>
               </span>
             </button>
@@ -193,7 +196,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
           <div className="mb-2 flex items-center gap-2">
             <Route className="h-4 w-4 text-emerald-500" />
             <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-              Drawing route
+              Drawing street
             </span>
           </div>
 
@@ -213,20 +216,37 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
           </div>
 
           <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-            {routeStartId
-              ? 'Now click the building to connect to. Roads chain, so keep clicking to continue the run.'
-              : 'Click the first building to start from.'}
+            {routeStart
+              ? 'Now click where it ends. Streets chain, so keep clicking to carry on.'
+              : 'Click the ground where the street starts. Points near a street land on it.'}
           </p>
 
-          {routeStartId && (
-            <button
-              type="button"
-              onClick={() => setRouteStartId(null)}
-              className="mt-2 text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
-            >
-              Clear start point
-            </button>
+          {routeProblem && (
+            <p role="alert" className="mt-2 text-xs font-medium text-rose-600 dark:text-rose-400">
+              {routeProblem}
+            </p>
           )}
+
+          <div className="mt-2 flex gap-4">
+            {routeStart && (
+              <button
+                type="button"
+                onClick={() => setRouteStart(null)}
+                className="text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+              >
+                Clear start point
+              </button>
+            )}
+            {drawnRoadIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void removeRoad(drawnRoadIds[drawnRoadIds.length - 1])}
+                className="text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+              >
+                Undo last street
+              </button>
+            )}
+          </div>
         </div>
       )}
 

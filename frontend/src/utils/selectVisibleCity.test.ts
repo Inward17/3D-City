@@ -12,10 +12,9 @@ const loc = (id: string, zone?: string, over: Partial<Location> = {}): Location 
   ...over
 });
 
-const road = (id: string, from: string, to: string): Road => ({
+const road = (id: string): Road => ({
   id,
-  from,
-  to,
+  path: [[0, 0], [100, 0]],
   distance: 100,
   type: 'main'
 });
@@ -40,28 +39,10 @@ describe('selectVisibleCity', () => {
     expect(visible).toHaveLength(1);
   });
 
-  it('keeps a road only when both endpoints are visible', () => {
-    const locations = [loc('a', 'commercial'), loc('b', 'commercial'), loc('c', 'green')];
-    const roads = [road('ab', 'a', 'b'), road('ac', 'a', 'c')];
-
-    const { roads: visible } = selectVisibleCity(locations, roads, ['commercial']);
-    expect(visible.map(r => r.id)).toEqual(['ab']);
-  });
-
-  it('drops roads pointing at buildings that do not exist', () => {
+  it('keeps every street, whichever sectors are on', () => {
+    // Streets are the ground plan; switching a sector off empties its plots.
     const locations = [loc('a', 'commercial')];
-    const roads = [road('ghost', 'a', 'missing')];
-
-    const { roads: visible } = selectVisibleCity(locations, roads, ['commercial']);
-    expect(visible).toHaveLength(0);
-  });
-
-  it('connects a zone-less placed building to a visible one', () => {
-    const locations = [loc('a', 'commercial'), loc('placed', undefined)];
-    const roads = [road('r', 'a', 'placed')];
-
-    const { roads: visible } = selectVisibleCity(locations, roads, ['commercial']);
-    expect(visible.map(r => r.id)).toEqual(['r']);
+    expect(selectVisibleCity(locations, [road('r')], []).roads.map(r => r.id)).toEqual(['r']);
   });
 
   it('returns empty results for an empty city', () => {
@@ -70,7 +51,7 @@ describe('selectVisibleCity', () => {
 
   it('does not mutate its inputs', () => {
     const locations = [loc('a', 'commercial'), loc('b', 'green')];
-    const roads = [road('ab', 'a', 'b')];
+    const roads = [road('ab')];
     const locSnapshot = JSON.stringify(locations);
     const roadSnapshot = JSON.stringify(roads);
 

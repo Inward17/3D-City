@@ -98,6 +98,8 @@ export function isPlacementClear(
   position: [number, number, number],
   type: Location['type'],
   others: Location[],
+  /** Land taken by streets, from `streetKeepOuts`. */
+  keepOut: KeepOut[] = [],
   gap = MIN_BUILDING_GAP
 ): boolean {
   const { width, depth } = getBuildingDimensions(type);
@@ -106,7 +108,9 @@ export function isPlacementClear(
   const wet = [[0, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]]
     .some(([i, j]) => waterDepthAt(x + (i * width) / 2, z + (j * depth) / 2) > 0);
   if (wet) return false;
-  return findCollision(footprintAt(position, width, depth), others, gap) === null;
+  const box = footprintAt(position, width, depth);
+  if (keepOut.some(k => distanceToFootprint(k.x, k.z, box) < k.radius)) return false;
+  return findCollision(box, others, gap) === null;
 }
 
 /**

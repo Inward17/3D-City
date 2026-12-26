@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { Location } from '../types/city';
-import { RoadNetwork, NetworkRoad } from './roadNetwork';
+import { RoadNetwork, NetworkRoad, StreetLink } from './roadNetwork';
+import { Crossing, roundaboutRadii, slicePath } from './roadCrossings';
 import { buildingCapacity, occupancyFactor } from './cityMetrics';
 import { FREE_FLOW_SPEED } from './scale';
-import { corridorSection } from './corridor';
+import { corridorSection, levelAtNearest } from './corridor';
+import { streetLength } from './streets';
+import { DriveOn } from './drivingSide';
 
 /**
  * Trips.
@@ -46,6 +49,7 @@ export interface TripEnd {
 
 export interface GraphEdge {
   to: string;
+  linkId: string;
   roadId: string;
   /** True when the route traverses this road against its stored direction. */
   reversed: boolean;
@@ -58,9 +62,9 @@ export interface GraphEdge {
 export type TripGraph = Map<string, GraphEdge[]>;
 
 /**
- * Adjacency over the *routed* network, so edge lengths are the distance actually
- * driven — including the detour around a building and the climb over a bridge —
- * rather than the straight line between two centres.
+ * Adjacency over the network's links, so a journey can turn at any junction it
+ * comes to. Lengths are the distance actually driven, climb over a bridge
+ * included.
  */
 export function buildTripGraph(network: RoadNetwork): TripGraph {
   const graph: TripGraph = new Map();
@@ -71,14 +75,14 @@ export function buildTripGraph(network: RoadNetwork): TripGraph {
     else graph.set(from, [edge]);
   };
 
-  for (const entry of network.roads) {
-    const length = pathLength(entry.path);
-    if (length <= 0) continue;
+  const typeOf = new Map(network.roads.map(r => [r.road.id, r.road.type]));
+  for (const link of network.links) {
+    const length = pathLength(link.path);
+    const time = length / FREE_FLOW_SPEED[typeOf.get(link.roadId)!];
+    const edge = { linkId: link.id, roadId: link.roadId, length, time };
 
-    const time = length / FREE_FLOW_SPEED[entry.road.type];
-
-    add(entry.fromId, { to: entry.toId, roadId: entry.road.id, reversed: false, length, time });
-    add(entry.toId, { to: entry.fromId, roadId: entry.road.id, reversed: true, length, time });
+    add(link.from, { ...edge, to: link.to, reversed: false });
+    add(link.to, { ...edge, to: link.from, reversed: true });
   }
 
   return graph;
@@ -91,9 +95,9 @@ export function pathLength(path: THREE.Vector3[]): number {
 }
 
 export interface Route {
-  /** Roads traversed, in order, with the direction each is driven. */
-  legs: { roadId: string; reversed: boolean }[];
-  /** Buildings passed through, origin first and destination last. */
+  /** Links traversed, in order, with the direction each is driven. */
+  legs: { linkId: string; roadId: string; reversed: boolean }[];
+  /** Places passed through, origin first and destination last. */
   nodes: string[];
   /** Total driving distance, metres. */
   length: number;
@@ -159,7 +163,7 @@ export function shortestRoutesFrom(graph: TripGraph, from: string): Map<string, 
     while (at !== from) {
       const step = previous.get(at);
       if (!step) break;
-      legs.unshift({ roadId: step.edge.roadId, reversed: step.edge.reversed });
+      legs.unshift({ linkId: step.edge.linkId, roadId: step.edge.roadId, reversed: step.edge.reversed });
       nodes.unshift(step.node);
       length += step.edge.length;
       at = step.node;
@@ -282,7 +286,13 @@ export interface DrivableLeg {
   /** Distance along the journey at which this leg starts and ends. */
   start: number;
   end: number;
-  /** Half the carriageway, for placing a vehicle in its own lane. */
+  /**
+   * How far along the street, in the direction of travel, the leg starts.
+   * Journeys join a street anywhere, so this is what puts two vehicles on it
+   * into one coordinate.
+   */
+  along: number;
+  /** Half the carriageway, for placing a vehicle in its own lane. Zero on a ring. */
   halfWidth: number;
 }
 
@@ -300,123 +310,223 @@ export interface DrivablePath {
   toId: string;
 }
 
-/**
- * Points curving around an intermediate building, joining one road's end to the
- * next road's start.
- *
- * Roads stop at the building edge, so a route that changes road at a building
- * has a gap the width of that building. Left as a gap the curve interpolates
- * straight across it and vehicles drive through the building — so the two ends
- * are joined by an arc round the outside instead, which is also what a vehicle
- * actually does at a junction.
- */
-function arcAround(
-  centre: Location,
-  from: THREE.Vector3,
-  to: THREE.Vector3
-): THREE.Vector3[] {
-  const cx = centre.position[0];
-  const cz = centre.position[2];
+/** What building a driving line looks up, indexed once for all the trips. */
+interface DrivingIndex {
+  roads: Map<string, NetworkRoad>;
+  links: Map<string, StreetLink>;
+  crossings: Map<string, Crossing>;
+  /** Heights round each roundabout's circulating lane, evenly spaced. */
+  rings: Map<string, number[]>;
+}
 
-  const startAngle = Math.atan2(from.z - cz, from.x - cx);
-  const endAngle = Math.atan2(to.z - cz, to.x - cx);
+const RING_SAMPLES = 32;
 
-  // Sweep the short way round.
-  let sweep = endAngle - startAngle;
-  while (sweep > Math.PI) sweep -= Math.PI * 2;
-  while (sweep < -Math.PI) sweep += Math.PI * 2;
-
-  const radius = Math.max(
-    Math.hypot(from.x - cx, from.z - cz),
-    Math.hypot(to.x - cx, to.z - cz)
-  );
-
-  // One point per ~22 degrees, so even a U-turn stays smooth.
-  const steps = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 8)));
-  const points: THREE.Vector3[] = [];
-
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    const angle = startAngle + sweep * t;
-    points.push(new THREE.Vector3(
-      cx + Math.cos(angle) * radius,
-      from.y + (to.y - from.y) * t,
-      cz + Math.sin(angle) * radius
-    ));
+function drivingIndex(network: RoadNetwork): DrivingIndex {
+  const roads = new Map(network.roads.map(r => [r.road.id, r]));
+  const rings = new Map<string, number[]>();
+  for (const c of network.crossings) {
+    if (c.style !== 'roundabout') continue;
+    const arms = [c.primaryId, c.secondaryId].map(id => roads.get(id)!.path);
+    const { lane } = roundaboutRadii(c);
+    rings.set(c.key, Array.from({ length: RING_SAMPLES }, (_, i) => {
+      const a = (i / RING_SAMPLES) * Math.PI * 2;
+      return levelAtNearest(arms, c.point.x + Math.cos(a) * lane, c.point.y + Math.sin(a) * lane);
+    }));
   }
+  return {
+    roads, rings,
+    links: new Map(network.links.map(l => [l.id, l])),
+    crossings: new Map(network.crossings.map(c => [c.key, c]))
+  };
+}
 
-  return points;
+/** Room a turn takes beyond the carriageway being turned into, metres. */
+const TURN_RUN = 4;
+/** Where two streets join end to end there is no junction to size a turn by. */
+const CORNER_RUN = 10;
+/** Angle over which a vehicle joins and leaves a roundabout's lane. */
+const RING_MERGE = 0.35;
+
+/** A stretch of one street driven without turning. */
+interface Run {
+  entry: NetworkRoad;
+  reversed: boolean;
+  /** Along the street as drawn, whichever way it is driven. */
+  start: number;
+  end: number;
+  /** The crossing this run ends at, if it ends at one. */
+  crossing?: Crossing;
+}
+
+function runsOf(trip: Trip, index: DrivingIndex): Run[] {
+  const runs: Run[] = [];
+  for (const leg of trip.route.legs) {
+    const link = index.links.get(leg.linkId);
+    const entry = link && index.roads.get(link.roadId);
+    if (!link || !entry) continue;
+
+    const ahead = leg.reversed ? link.fromCrossing : link.toCrossing;
+    const crossing = ahead === undefined ? undefined : index.crossings.get(ahead);
+    const last = runs[runs.length - 1];
+    if (last && last.entry === entry && last.reversed === leg.reversed && last.crossing?.style !== 'roundabout') {
+      last.start = Math.min(last.start, link.start);
+      last.end = Math.max(last.end, link.end);
+      last.crossing = crossing;
+    } else {
+      runs.push({ entry, reversed: leg.reversed, start: link.start, end: link.end, crossing });
+    }
+  }
+  return runs;
+}
+
+/** Points turning from one street into another, on a curve through the corner. */
+function turn(from: THREE.Vector3, corner: THREE.Vector2, to: THREE.Vector3): THREE.Vector3[] {
+  return [1, 2, 3, 4, 5].map(i => {
+    const t = i / 6;
+    const [a, b, c] = [(1 - t) ** 2, 2 * t * (1 - t), t ** 2];
+    return new THREE.Vector3(
+      a * from.x + b * corner.x + c * to.x,
+      from.y + (to.y - from.y) * t,
+      a * from.z + b * corner.y + c * to.z
+    );
+  });
 }
 
 /**
- * Stitch a trip's roads into a single driving line.
+ * Points round a roundabout, the way this country's traffic goes round one.
  *
- * Each road's stored path runs from its `from` building to its `to` building,
- * so a leg driven the other way has to be reversed before it is appended —
- * otherwise the vehicle would jump to the far end of every second road.
+ * Seen from above the angle grows clockwise, which is the way round for traffic
+ * keeping left. The full sweep is taken whichever exit that makes it: turning
+ * across the oncoming side means going three quarters of the way round.
  */
-export function toDrivablePath(
-  trip: Trip,
-  network: RoadNetwork,
-  locations: Location[]
-): DrivablePath | null {
-  const roadById = new Map<string, NetworkRoad>(network.roads.map(r => [r.road.id, r]));
-  const buildingById = new Map(locations.map(l => [l.id, l]));
+function circulate(
+  from: THREE.Vector3, crossing: Crossing, to: THREE.Vector3, levels: number[], sign: 1 | -1
+): THREE.Vector3[] {
+  const { x: cx, y: cz } = crossing.point;
+  const { lane } = roundaboutRadii(crossing);
+  const full = Math.PI * 2;
+  const begin = Math.atan2(from.z - cz, from.x - cx);
+  const finish = Math.atan2(to.z - cz, to.x - cx);
+  const sweep = ((sign * (finish - begin)) % full + full) % full;
+  const merge = Math.min(RING_MERGE, sweep / 4);
+  const travelled = sweep - 2 * merge;
+  const steps = Math.max(2, Math.ceil(travelled / 0.25));
 
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const angle = begin + sign * (merge + (travelled * i) / steps);
+    const at = ((angle / full) * RING_SAMPLES % RING_SAMPLES + RING_SAMPLES) % RING_SAMPLES;
+    const low = Math.floor(at) % RING_SAMPLES;
+    const y = levels[low] + (levels[(low + 1) % RING_SAMPLES] - levels[low]) * (at - Math.floor(at));
+    return new THREE.Vector3(cx + Math.cos(angle) * lane, y, cz + Math.sin(angle) * lane);
+  });
+}
+
+/**
+ * A trip's streets joined into a single driving line.
+ *
+ * Each street is driven down its own centre-line - the lane offset is added
+ * when a vehicle is placed - and cut short of every junction it turns at, where
+ * a curve carries it into the next one. Everything stays on tarmac.
+ */
+function drivingLine(trip: Trip, index: DrivingIndex, side: DriveOn): DrivablePath | null {
+  const runs = runsOf(trip, index);
   const points: THREE.Vector3[] = [];
   const legs: DrivableLeg[] = [];
+  let travelled = 0;
   let speedDistance = 0;
 
-  trip.route.legs.forEach((leg, index) => {
-    const entry = roadById.get(leg.roadId);
-    if (!entry) return;
-
-    const legPoints = leg.reversed ? [...entry.path].reverse() : entry.path;
-
-    // Round the building where this leg meets the last one.
-    if (points.length > 0) {
-      const junction = buildingById.get(trip.route.nodes[index]);
-      const previous = points[points.length - 1];
-      if (junction) points.push(...arcAround(junction, previous, legPoints[0]));
+  const append = (more: THREE.Vector3[]) => {
+    for (const p of more) {
+      const last = points[points.length - 1];
+      const step = last ? last.distanceTo(p) : 0;
+      // A repeated point has no direction for a curve to leave it in.
+      if (last && step < 0.01) continue;
+      points.push(p);
+      travelled += step;
     }
+  };
 
-    // Measured after the joining arc, so a leg's span covers its own road.
-    const start = pathLength(points);
-    points.push(...legPoints);
+  const reach = (crossing?: Crossing) => !crossing ? CORNER_RUN
+    : crossing.style === 'roundabout' ? roundaboutRadii(crossing).outer + TURN_RUN
+      : crossing.junctionWidth / 2 + TURN_RUN;
+
+  runs.forEach((run, i) => {
+    const { entry, reversed } = run;
+    const before = runs[i - 1];
+    const length = run.end - run.start;
+    // At most just under half each, so a short block still has a middle.
+    const lead = before ? Math.min(reach(before.crossing), length * 0.45) : 0;
+    const tail = i + 1 < runs.length ? Math.min(reach(run.crossing), length * 0.45) : 0;
+    const start = run.start + (reversed ? tail : lead);
+    const end = run.end - (reversed ? lead : tail);
+    const own = slicePath(entry.path, start, end);
+    if (reversed) own.reverse();
+
+    if (before) {
+      const from = points[points.length - 1];
+      const ring = before.crossing && index.rings.get(before.crossing.key);
+      const joinedAt = travelled;
+      if (before.crossing && ring) {
+        append(circulate(from, before.crossing, own[0], ring, side === 'left' ? 1 : -1));
+        /*
+          Its own leg, with no width: on the ring a vehicle follows the
+          circulating lane itself. Keyed by the arm it came in on, since
+          vehicles from different arms are not in one another's coordinate.
+          ponytail: so they do not give way to each other on the ring either;
+          that needs gap acceptance at the entry.
+        */
+        legs.push({
+          roadId: `ring:${before.crossing.key}:${before.entry.road.id}`, reversed: before.reversed,
+          start: joinedAt, end: travelled, along: 0, halfWidth: 0
+        });
+      } else {
+        const last = slicePath(before.entry.path, before.start, before.end);
+        const corner = before.crossing?.point ?? (before.reversed
+          ? new THREE.Vector2(last[0].x, last[0].z)
+          : new THREE.Vector2(last[last.length - 1].x, last[last.length - 1].z));
+        append(turn(from, corner, own[0]));
+      }
+    }
+    if (before) append([own[0]]);
+    const at = travelled;
+    append(own);
 
     legs.push({
-      roadId: leg.roadId,
-      reversed: leg.reversed,
-      start,
-      end: pathLength(points),
+      roadId: entry.road.id,
+      reversed,
+      start: at,
+      end: travelled,
+      along: reversed ? streetLength(entry.road.path) - end : start,
       halfWidth: corridorSection(entry.road.type).kerb
     });
-
-    speedDistance += pathLength(entry.path) * FREE_FLOW_SPEED[entry.road.type];
+    speedDistance += (travelled - at) * FREE_FLOW_SPEED[entry.road.type];
   });
 
-  if (points.length < 2) return null;
-
-  const length = pathLength(points);
-  if (length <= 0) return null;
+  if (points.length < 2 || travelled <= 0) return null;
+  const onStreets = legs.reduce((sum, l) => sum + (l.halfWidth > 0 ? l.end - l.start : 0), 0);
 
   return {
     curve: new THREE.CatmullRomCurve3(points),
     legs,
-    length,
-    speed: speedDistance / trip.route.length,
+    length: travelled,
+    speed: onStreets > 0 ? speedDistance / onStreets : FREE_FLOW_SPEED.residential,
     flow: trip.flow,
     fromId: trip.fromId,
     toId: trip.toId
   };
 }
 
+export function toDrivablePath(
+  trip: Trip, network: RoadNetwork, side: DriveOn = 'left'
+): DrivablePath | null {
+  return drivingLine(trip, drivingIndex(network), side);
+}
+
 /**
  * Which road a vehicle is on, given how far it has travelled.
  *
- * Returns null in the gaps — the arcs that carry a journey round a building
- * from one road to the next, where the vehicle is between roads and belongs to
- * neither.
+ * Returns null in the gaps — the turns that carry a journey from one street
+ * into the next, where the vehicle is between the two and belongs to neither.
  */
 export function legAt(path: DrivablePath, distance: number): DrivableLeg | null {
   for (const leg of path.legs) {
@@ -429,11 +539,12 @@ export function legAt(path: DrivablePath, distance: number): DrivableLeg | null 
 export function tripsToDrivablePaths(
   trips: Trip[],
   network: RoadNetwork,
-  locations: Location[]
+  side: DriveOn = 'left'
 ): DrivablePath[] {
+  const index = drivingIndex(network);
   const paths: DrivablePath[] = [];
   for (const trip of trips) {
-    const path = toDrivablePath(trip, network, locations);
+    const path = drivingLine(trip, index, side);
     if (path) paths.push(path);
   }
   return paths;
@@ -450,11 +561,12 @@ export function buildDrivablePaths(
   network: RoadNetwork,
   locations: Location[],
   hour: number,
-  occupantsPerVehicle: number
+  occupantsPerVehicle: number,
+  side: DriveOn = 'left'
 ): DrivablePath[] {
   const graph = buildTripGraph(network);
   const trips = buildTrips(graph, tripEnds(locations, hour), occupantsPerVehicle);
-  return tripsToDrivablePaths(trips, network, locations);
+  return tripsToDrivablePaths(trips, network, side);
 }
 
 /**
@@ -495,21 +607,25 @@ export function advanceAlongTrip(
  * Falls back to sampling the whole city when nothing departs from here — a
  * dead-end destination that generates no trips of its own.
  *
+ * @param arriving the leg it arrived on. A journey carrying on the same way is
+ *   taken over one that would have it turn round on the spot.
  * @param roll a value in [0, 1)
  */
 export function nextTripFrom(
   paths: DrivablePath[],
   arrivedAt: string,
-  roll: number
+  roll: number,
+  arriving?: DrivableLeg
 ): number {
-  const onward: number[] = [];
-  let total = 0;
+  let onward: number[] = [];
+  for (let i = 0; i < paths.length; i++) if (paths[i].fromId === arrivedAt) onward.push(i);
 
-  for (let i = 0; i < paths.length; i++) {
-    if (paths[i].fromId !== arrivedAt) continue;
-    onward.push(i);
-    total += paths[i].flow;
-  }
+  const ahead = arriving ? onward.filter(i => {
+    const [first] = paths[i].legs;
+    return first?.roadId === arriving.roadId && first.reversed === arriving.reversed;
+  }) : [];
+  if (ahead.length > 0) onward = ahead;
+  const total = onward.reduce((sum, i) => sum + paths[i].flow, 0);
 
   if (onward.length === 0 || total <= 0) return sampleByFlow(paths, roll);
 

@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { GitFork, Info } from 'lucide-react';
+import { streetName } from '../utils/streets';
 import { useCityStore } from '../store/cityStore';
 import { buildRoadNetwork } from '../utils/roadNetwork';
 import { CROSSING_STYLES, CrossingStyle } from '../utils/roadCrossings';
@@ -23,13 +24,7 @@ export function IntersectionPanel({ onClose }: { onClose: () => void }) {
     [locations, roads, crossingStyles]
   );
 
-  const nameOf = (roadId: string) => {
-    const road = roads.find(r => r.id === roadId);
-    if (!road) return 'road';
-    const from = locations.find(l => l.id === road.from)?.name ?? '?';
-    const to = locations.find(l => l.id === road.to)?.name ?? '?';
-    return `${from} → ${to}`;
-  };
+  const nameOf = (roadId: string) => streetName(roads.find(r => r.id === roadId));
 
   return (
     <div className="panel flex min-h-0 w-[340px] max-w-full flex-col overflow-hidden">

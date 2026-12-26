@@ -77,9 +77,13 @@ describe('driveSideAt', () => {
 
 describe('the two signs the rest of the app uses', () => {
   it('puts a vehicle on the side its country drives on', () => {
-    // +1 is the left-hand normal of the direction of travel.
-    expect(drivingSide('left')).toBe(1);
-    expect(drivingSide('right')).toBe(-1);
+    // Heading east with north at -z, the left of the road is its north half.
+    const across = (side: 'left' | 'right') => {
+      const tangent = { x: 1, z: 0 };
+      return tangent.x * drivingSide(side);
+    };
+    expect(across('left')).toBeLessThan(0);
+    expect(across('right')).toBeGreaterThan(0);
   });
 
   it('paints the approach opposite the driving side', () => {

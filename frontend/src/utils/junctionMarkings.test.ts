@@ -250,7 +250,7 @@ describe('the paint and the traffic agree about which side is which', () => {
 
     /*
       A vehicle approaching along this arm travels in -x, so the renderer's
-      left-hand normal of its tangent is +z... times the driving side.
+      right-hand normal of its tangent is +z... times the driving side.
     */
     const tangent = { x: -1, z: 0 };
     const vehicleSide = Math.sign(tangent.x * DRIVES);
@@ -398,14 +398,29 @@ describe('createJunctionKerbs', () => {
     }
   });
 
-  it('reaches out by the width it was given', () => {
-    const reach = (width: number) => {
-      const v = vertices(createJunctionKerbs(crossroads(), RADIUS, width)!);
-      return Math.max(...v.map(p => Math.hypot(p.x, p.z)));
-    };
+  it('meets the footway along each arm, edge to edge', () => {
+    const v = vertices(createJunctionKerbs(crossroads(), RADIUS, 3)!);
+    const [arm] = crossroads();
+    const local = v.map(p => ({
+      along: p.x * Math.cos(arm.bearing) + p.z * Math.sin(arm.bearing),
+      across: -p.x * Math.sin(arm.bearing) + p.z * Math.cos(arm.bearing)
+    }));
+    // Its far end lies square across the footway, from kerb to outer edge.
+    const end = Math.max(...local.map(p => p.along));
+    const across = local.filter(p => p.along > end - 0.01).map(p => p.across);
+    expect(end).toBeGreaterThan(RADIUS + 3);
+    expect(Math.min(...across.map(Math.abs))).toBeCloseTo(arm.halfWidth, 4);
+    expect(Math.max(...across)).toBeCloseTo(arm.halfWidth + 3, 4);
+  });
 
-    expect(reach(4)).toBeCloseTo(RADIUS + 4, 4);
-    expect(reach(2)).toBeCloseTo(RADIUS + 2, 4);
+  it('paves the straight side of a T-junction in one piece', () => {
+    const [east, south, west] = [0, Math.PI / 2, Math.PI].map(bearing => ({ bearing, halfWidth: 4 }));
+    const v = vertices(createJunctionKerbs([east, south, west], RADIUS, 3)!);
+    const north = v.filter(p => p.z < 0);
+    expect(Math.min(...north.map(p => p.x))).toBeLessThan(-RADIUS);
+    expect(Math.max(...north.map(p => p.x))).toBeGreaterThan(RADIUS);
+    // Straight on: no arm, so nothing left open there.
+    expect(north.some(p => Math.abs(p.x) < 0.8)).toBe(true);
   });
 
   it('skips a corner too tight to hold one', () => {

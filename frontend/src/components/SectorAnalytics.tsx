@@ -104,7 +104,7 @@ export function SectorAnalytics({
           iconClass="text-rose-500"
           label="Connected"
           value={`${metrics.totals.connectedShare}%`}
-          sub={`avg ${metrics.totals.averageConnectivity} roads/building`}
+          sub={`avg ${metrics.totals.averageConnectivity} streets/building`}
         />
       </div>
 
@@ -116,7 +116,7 @@ export function SectorAnalytics({
               {metrics.totals.isolatedBuildings}{' '}
               {metrics.totals.isolatedBuildings === 1 ? 'building has' : 'buildings have'}
             </strong>{' '}
-            no road connection. Use <em>Add to city → Add route</em> to link them into the network.
+            no street within reach. Use <em>Add to city → Add street</em> to run one past them.
           </span>
         </div>
       )}

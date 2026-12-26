@@ -149,7 +149,7 @@ describe('population override', () => {
 
   it('feeds the traffic model', async () => {
     const { computeTrafficDemand } = await import('./trafficDemand');
-    const roads = [{ id: 'r', from: 'a', to: 'b', distance: 10, type: 'main' as const }];
+    const roads = [{ id: 'r', path: [[0, 0], [10, 0]] as Array<[number, number]>, distance: 10, type: 'main' as const }];
     const quiet = [
       loc({ id: 'a', design: { population: 5 } }),
       loc({ id: 'b', design: { population: 5 } })

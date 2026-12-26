@@ -3,6 +3,8 @@ import { useCityStore } from '../store/cityStore';
 import { ThreeEvent } from '@react-three/fiber';
 import { Vec3 } from '../types/city';
 import { getBuildingDimensions } from '../utils/buildingDimensions';
+import { streetKeepOuts } from '../utils/streets';
+import { snapToStreets } from '../utils/drawStreet';
 import { isPlacementClear, MIN_BUILDING_GAP } from '../utils/buildingCollision';
 import * as THREE from 'three';
 import { surface } from '../render/surface';
@@ -124,8 +126,10 @@ function raycastGround(
 }
 
 export function Terrain() {
-  const { isPlacingBuilding, buildingTypeToPlace, addBuilding, showGeoMap, locations } =
-    useCityStore();
+  const {
+    isPlacingBuilding, isPlacingRoute, buildingTypeToPlace, addBuilding, pickRoutePoint,
+    showGeoMap, locations, roads
+  } = useCityStore();
   const [ghost, setGhost] = useState<Vec3 | null>(null);
   const placingRef = useRef(false);
 
@@ -139,14 +143,23 @@ export function Terrain() {
     return { w: d.width, h: d.height, d: d.depth };
   }, [buildingTypeToPlace]);
 
-  /** Does the ghost currently sit clear of every existing building? */
+  const streetLand = useMemo(() => streetKeepOuts(roads), [roads]);
+
+  /** Does the ghost currently sit clear of every building and street? */
   const ghostIsValid = useMemo(() => {
     if (!ghost || !buildingTypeToPlace) return true;
-    return isPlacementClear(ghost, buildingTypeToPlace, locations);
-  }, [ghost, buildingTypeToPlace, locations]);
+    return isPlacementClear(ghost, buildingTypeToPlace, locations, streetLand);
+  }, [ghost, buildingTypeToPlace, locations, streetLand]);
 
   const handleTerrainClick = useCallback(
     async (event: ThreeEvent<MouseEvent>) => {
+      if (isPlacingRoute) {
+        // A drag to pan ends in a click too; only a still one picks a point.
+        if (event.delta > 4) return;
+        event.stopPropagation();
+        await pickRoutePoint(snapToStreets(event.point.x, event.point.z, roads));
+        return;
+      }
       if (!isPlacingBuilding || placingRef.current) return;
       event.stopPropagation();
 
@@ -157,7 +170,7 @@ export function Terrain() {
 
       // Clicking an occupied spot does nothing; the ghost has already shown it
       // as invalid, so silently ignoring is less jarring than an error.
-      if (buildingTypeToPlace && !isPlacementClear([x, 0, z], buildingTypeToPlace, locations)) {
+      if (buildingTypeToPlace && !isPlacementClear([x, 0, z], buildingTypeToPlace, locations, streetLand)) {
         return;
       }
 
@@ -171,7 +184,7 @@ export function Terrain() {
         placingRef.current = false;
       }
     },
-    [isPlacingBuilding, buildingTypeToPlace, addBuilding, locations]
+    [isPlacingBuilding, isPlacingRoute, buildingTypeToPlace, addBuilding, pickRoutePoint, locations, roads, streetLand]
   );
 
   const handlePointerMove = useCallback(

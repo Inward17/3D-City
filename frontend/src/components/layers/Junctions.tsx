@@ -5,10 +5,10 @@ import { useCityStore } from '../../store/cityStore';
 import { Crossing, roundaboutRadii } from '../../utils/roadCrossings';
 import { RoadNetwork } from '../../utils/roadNetwork';
 import { corridorSection, levelAtNearest } from '../../utils/corridor';
-import { roadBearingAt } from '../../utils/signalStops';
+import { junctionArms } from '../../utils/junctionArms';
 import { aspectFor } from '../../utils/signalController';
 import {
-  Arm, createJunctionMarkings, createJunctionKerbs, stopBarDistance,
+  createJunctionMarkings, createJunctionKerbs, stopBarDistance,
   signalGroupRotation, HEAD_TURN
 } from '../../utils/junctionMarkings';
 import { createTerrainDisc, crossingOverlapRadius, subdivide } from '../../utils/roadGeometry';
@@ -16,9 +16,7 @@ import { GROUND_LAYER, groundLayer } from '../../utils/groundLayers';
 import { surface } from '../../render/surface';
 import { Plants } from '../optimized/Plants';
 import { KERB_HEIGHT } from '../../utils/footpath';
-import { ROAD_WIDTH } from '../../utils/scale';
 import { approachSide } from '../../utils/drivingSide';
-import { LANES_PER_DIRECTION } from '../../utils/assignment';
 import { elevationAt } from '../../utils/terrain';
 import { ROAD_SURFACE_Y } from '../../utils/scale';
 
@@ -82,7 +80,7 @@ function islandHeight(crossing: Crossing, island: number): number {
 const ROUNDABOUT_LIFT = 0.06;
 
 function Roundabout({ crossing, network }: { crossing: Crossing; network: RoadNetwork }) {
-  // Shared with routeAroundRoundabouts, so the tarmac and the driving line
+  // Shared with the trip model, so the tarmac and the driving line
   // describe the same circle.
   const { outer, island } = roundaboutRadii(crossing);
   const groundEpoch = useCityStore(s => s.groundEpoch);
@@ -350,7 +348,7 @@ function SignalisedCrossing({
   const approach = approachSide(useCityStore(s => s.driveOn));
 
   /*
-    The four arms, on the axes the roads actually run.
+    The arms, on the axes the roads actually run - see junctionArms.
 
     They used to be placed on fixed local bearings of 0, 90, 180 and 270, which
     have nothing to do with where the roads go — so a head could face down a
@@ -362,29 +360,9 @@ function SignalisedCrossing({
     const roadFor = (roadId: string) =>
       network.roads.find(r => r.road.id === roadId)?.road.type ?? 'secondary';
 
-    const primary = roadBearingAt(
-      network, crossing.primaryId, crossing.point.x, crossing.point.y
-    ) ?? 0;
-    const secondary = roadBearingAt(
-      network, crossing.secondaryId, crossing.point.x, crossing.point.y
-    ) ?? primary + Math.PI / 2;
-
+    const { arms: built, primary, secondary } = junctionArms(crossing, network);
     const primaryType = roadFor(crossing.primaryId);
     const secondaryType = roadFor(crossing.secondaryId);
-
-    const arm = (bearing: number, type: keyof typeof ROAD_WIDTH, phase: 0 | 1) => ({
-      bearing,
-      halfWidth: corridorSection(type).kerb,
-      lanes: LANES_PER_DIRECTION[type] ?? 1,
-      phase
-    });
-
-    const built: Array<Arm & { phase: 0 | 1 }> = [
-      arm(primary, primaryType, 0),
-      arm(primary + Math.PI, primaryType, 0),
-      arm(secondary, secondaryType, 1),
-      arm(secondary + Math.PI, secondaryType, 1)
-    ];
 
     /*
       Both pieces are laid onto the ground rather than left flat: they reach
@@ -523,6 +501,9 @@ function CrossingMarker({ crossing, network, selected, visible }: {
   const base = levelAtNearest(armPathsOf(crossing, network), crossing.point.x, crossing.point.y);
 
   const select = (e: { stopPropagation: () => void }) => {
+    // While something is being placed, the click belongs to the ground.
+    const { isPlacingRoute, isPlacingBuilding } = useCityStore.getState();
+    if (isPlacingRoute || isPlacingBuilding) return;
     e.stopPropagation();
     setSelectedCrossing(selected ? null : crossing.key);
   };

@@ -20,14 +20,11 @@ function Building({ location }: { location: Location }) {
     selectedLocation,
     setSelectedLocation,
     isPlacingBuilding,
-    isPlacingRoute,
-    routeStartId,
-    pickRouteEndpoint
+    isPlacingRoute
   } = useCityStore();
   const [hovered, setHovered] = useState(false);
 
   const isSelected = selectedLocation?.id === location.id;
-  const isRouteStart = routeStartId === location.id;
   // Design overrides applied here; falls back to the type footprint with the
   // usual stable per-id height variation.
   const dims = useMemo(() => getEffectiveDimensions(location), [location]);
@@ -42,18 +39,14 @@ function Building({ location }: { location: Location }) {
     // While placing a building, clicks belong to the ground plane.
     if (isPlacingBuilding) return;
     event.stopPropagation();
-
-    // In route mode a building click is an endpoint pick, not a selection.
-    if (isPlacingRoute) {
-      void pickRouteEndpoint(location.id);
-      return;
-    }
+    // A street cannot start or end in a building, nor on the ground behind it.
+    if (isPlacingRoute) return;
 
     setSelectedLocation(location);
   };
 
-  const emissiveIntensity = isRouteStart ? 0.8 : isSelected ? 0.55 : hovered ? 0.25 : 0;
-  const emissiveColor = isRouteStart ? '#34d399' : isSelected ? '#38bdf8' : '#7dd3fc';
+  const emissiveIntensity = isSelected ? 0.55 : hovered ? 0.25 : 0;
+  const emissiveColor = isSelected ? '#38bdf8' : '#7dd3fc';
 
   return (
     <group position={[location.position[0], groundLevelFor(location), location.position[2]]}>
@@ -119,12 +112,12 @@ function Building({ location }: { location: Location }) {
         </>
       ) : null}
 
-      {/* Selection / route-start ring on the ground */}
-      {(isSelected || isRouteStart) && (
+      {/* Selection ring on the ground */}
+      {isSelected && (
         <mesh position={[0, 0.9, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[dims.width * 0.85, dims.width * 0.98, 48]} />
           <meshBasicMaterial
-            color={isRouteStart ? '#34d399' : '#38bdf8'}
+            color="#38bdf8"
             transparent
             opacity={0.75}
             side={THREE.DoubleSide}

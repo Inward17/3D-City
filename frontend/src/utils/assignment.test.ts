@@ -9,16 +9,8 @@ import { buildRoadNetwork } from './roadNetwork';
 import { crossingKey, CrossingStyle } from './roadCrossings';
 import { gradeOf, MAX_ROAD_GRADE } from './terrain';
 import { FREE_FLOW_SPEED } from './scale';
-import { Location, Road } from '../types/city';
-
-const at = (id: string, x: number, z: number, over: Partial<Location> = {}): Location => ({
-  id, name: id, type: 'Building', position: [x, 0, z],
-  description: '', zone: 'commercial', ...over
-});
-
-const link = (id: string, from: string, to: string, type: Road['type'] = 'secondary'): Road => ({
-  id, from, to, distance: 100, type
-});
+import { frontagesOf } from './streets';
+import { at, link } from './testStreets';
 
 /**
  * Two ways from west to east: a short residential street, or a longer pair of
@@ -122,8 +114,8 @@ describe('buildLinks', () => {
     const { network } = twoRoutes();
     const links = buildLinks(network);
     expect(links).toHaveLength(6);
-    expect(links.map(l => l.id)).toContain(linkId('short', false));
-    expect(links.map(l => l.id)).toContain(linkId('short', true));
+    expect(links.map(l => l.id)).toContain(linkId('short#0', false));
+    expect(links.map(l => l.id)).toContain(linkId('short#0', true));
   });
 
   it('gives a main road more capacity than a residential street', () => {
@@ -452,25 +444,16 @@ describe('the shipped layouts are networks, not stars', () => {
 
   it('contain at least one cycle, so journeys have a choice of route', async () => {
     for (const [name, data] of await templates()) {
-      const connected = new Set<string>();
-      for (const road of data.roads) {
-        connected.add(road.from);
-        connected.add(road.to);
-      }
+      const { links } = buildRoadNetwork(data.locations, data.roads, {});
+      const nodes = new Set(links.flatMap(l => [l.from, l.to]));
       // A tree on n nodes has exactly n - 1 edges; more means a cycle exists.
-      expect(data.roads.length, `${name} is still a tree`)
-        .toBeGreaterThan(connected.size - 1);
+      expect(links.length, `${name} is a tree`).toBeGreaterThan(nodes.size - 1);
     }
   });
 
-  it('leave no building without a road', async () => {
+  it('leave no building off the streets', async () => {
     for (const [name, data] of await templates()) {
-      const connected = new Set<string>();
-      for (const road of data.roads) {
-        connected.add(road.from);
-        connected.add(road.to);
-      }
-      const isolated = data.locations.filter(l => !connected.has(l.id)).map(l => l.name);
+      const isolated = data.locations.filter(l => frontagesOf(l, data.roads).length === 0).map(l => l.name);
       expect(isolated, `${name} has isolated buildings`).toEqual([]);
     }
   });

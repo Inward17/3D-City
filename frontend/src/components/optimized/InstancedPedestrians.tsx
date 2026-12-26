@@ -100,7 +100,7 @@ export function InstancedPedestrians({
   const upVector = useMemo(() => new THREE.Vector3(0, 1, 0), []);
 
   const footways = useMemo<Footway[]>(
-    () => footwaysFor(network.roads, locations, timeOfDay, trafficRate),
+    () => footwaysFor(network, locations, timeOfDay, trafficRate),
   /* eslint-disable-next-line react-hooks/exhaustive-deps --
      groundEpoch is not read here: it is the version of the module-level
      terrain that `elevationAt` samples, which the linter cannot see. Without

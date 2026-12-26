@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { Location, Road, ZoneType, BuildingDesign } from '../types/city';
 import { localRepo } from '../lib/localRepo';
 import { clampDesignToNeighbours, isPlacementClear } from '../utils/buildingCollision';
+import { PlanPoint, streetKeepOuts, streetLength } from '../utils/streets';
+import { streetProblem } from '../utils/drawStreet';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { dayOfYear as currentDayOfYear } from '../utils/solar';
 import { terrainEpoch, groundEpoch, setEarthworks, Earthwork } from '../utils/terrain';
@@ -171,11 +173,18 @@ interface CityStore {
   /** Road class applied to the next route drawn. */
   roadTypeToPlace: Road['type'];
   setRoadTypeToPlace: (type: Road['type']) => void;
-  /** First endpoint picked while drawing a route; null means "pick a start". */
-  routeStartId: string | null;
-  setRouteStartId: (id: string | null) => void;
-  /** Called when a building is clicked in route mode; advances the two-step pick. */
-  pickRouteEndpoint: (locationId: string) => Promise<void>;
+  /** Where the street being drawn starts; null means "pick a start". */
+  routeStart: PlanPoint | null;
+  setRouteStart: (point: PlanPoint | null) => void;
+  /** Why the last street picked could not be built, for the person drawing it. */
+  routeProblem: string | null;
+  /** Streets drawn since route mode was entered, for undoing them. */
+  drawnRoadIds: string[];
+  /** A point picked on the ground in route mode: the start, then each next end. */
+  pickRoutePoint: (point: PlanPoint) => Promise<void>;
+  /** Build a street along this line. Returns it, or why it cannot be built. */
+  addStreet: (path: PlanPoint[], type: Road['type'], name?: string) => Promise<Road | string>;
+  removeRoad: (roadId: string) => Promise<void>;
   fetchProjectData: (
     projectId: string,
     modelType?: 'planning' | 'corporate',
@@ -286,11 +295,13 @@ export const useCityStore = create<CityStore>((set, get) => ({
   // Leaving route mode must clear any half-finished pick, or re-entering it
   // would silently continue from a stale start point.
   setIsPlacingRoute: (isPlacing) =>
-    set({ isPlacingRoute: isPlacing, routeStartId: isPlacing ? null : null }),
+    set({ isPlacingRoute: isPlacing, routeStart: null, routeProblem: null, drawnRoadIds: [] }),
   roadTypeToPlace: 'secondary',
   setRoadTypeToPlace: (type) => set({ roadTypeToPlace: type }),
-  routeStartId: null,
-  setRouteStartId: (id) => set({ routeStartId: id }),
+  routeStart: null,
+  setRouteStart: (point) => set({ routeStart: point, routeProblem: null }),
+  routeProblem: null,
+  drawnRoadIds: [],
   buildingTypeToPlace: null,
   setBuildingTypeToPlace: (type) => set({ buildingTypeToPlace: type }),
   loading: false,
@@ -428,13 +439,13 @@ export const useCityStore = create<CityStore>((set, get) => ({
   },
 
   addBuilding: async (position: [number, number, number], name: string) => {
-    const { buildingTypeToPlace, locations, currentProjectId, activeSectors } = get();
+    const { buildingTypeToPlace, locations, roads, currentProjectId, activeSectors } = get();
     if (!buildingTypeToPlace) return;
 
-    // Refuse to stack a building on an existing footprint. The placement ghost
+    // Refuse to stack a building on an existing footprint or a street. The placement ghost
     // already shows this as invalid, but a click can still arrive (a fast
     // double-click, or a caller that skipped the preview).
-    if (!isPlacementClear(position, buildingTypeToPlace, locations)) return;
+    if (!isPlacementClear(position, buildingTypeToPlace, locations, streetKeepOuts(roads))) return;
 
     // The viewer only renders locations whose zone is in the active sector set,
     // so a zone-less building would be placed and then immediately filtered out
@@ -468,18 +479,12 @@ export const useCityStore = create<CityStore>((set, get) => ({
   },
 
   removeLocation: async (locationId: string) => {
-    const { locations, roads, currentProjectId, selectedLocation } = get();
-
-    // Roads referencing a removed building would dangle and render as nothing,
-    // so drop them alongside it.
+    const { locations, currentProjectId, selectedLocation } = get();
     const nextLocations = locations.filter(l => l.id !== locationId);
-    const nextRoads = roads.filter(r => r.from !== locationId && r.to !== locationId);
 
     set({
       locations: nextLocations,
-      roads: nextRoads,
-      selectedLocation: selectedLocation?.id === locationId ? null : selectedLocation,
-      routeStartId: get().routeStartId === locationId ? null : get().routeStartId
+      selectedLocation: selectedLocation?.id === locationId ? null : selectedLocation
     });
 
     if (!currentProjectId) return;
@@ -492,18 +497,18 @@ export const useCityStore = create<CityStore>((set, get) => ({
   },
 
   updateLocationDesign: (locationId, design) => {
-    const { locations, selectedLocation, currentProjectId } = get();
+    const { locations, roads, selectedLocation, currentProjectId } = get();
 
     const target = locations.find(l => l.id === locationId);
     if (!target) return;
 
     // Backstop against overlap. The editor already caps its sliders, but the
     // store is the source of truth and must not be drivable into a state where
-    // two buildings occupy the same ground.
+    // two buildings, or a building and a street, occupy the same ground.
     const fitted = clampDesignToNeighbours(target, locations, {
       width: design.width,
       depth: design.depth
-    });
+    }, streetKeepOuts(roads));
 
     const nextDesign = {
       ...target.design,
@@ -533,57 +538,42 @@ export const useCityStore = create<CityStore>((set, get) => ({
     })();
   },
 
-  pickRouteEndpoint: async (locationId: string) => {
-    const { routeStartId, locations, roads, roadTypeToPlace, currentProjectId } = get();
+  pickRoutePoint: async (point) => {
+    const { routeStart, roadTypeToPlace, drawnRoadIds } = get();
 
-    // First click just marks the start.
-    if (!routeStartId) {
-      set({ routeStartId: locationId });
+    if (!routeStart) {
+      set({ routeStart: point, routeProblem: null });
+      return;
+    }
+    // Clicking the start again puts it down rather than making a zero-length
+    // street.
+    if (routeStart[0] === point[0] && routeStart[1] === point[1]) {
+      set({ routeStart: null, routeProblem: null });
       return;
     }
 
-    // Clicking the same building again cancels the pick rather than making a
-    // zero-length road.
-    if (routeStartId === locationId) {
-      set({ routeStartId: null });
+    const built = await get().addStreet([routeStart, point], roadTypeToPlace);
+    if (typeof built === 'string') {
+      set({ routeProblem: built });
       return;
     }
+    // Carry on from this end, so a run can be drawn without starting again.
+    set({ routeStart: point, routeProblem: null, drawnRoadIds: [...drawnRoadIds, built.id] });
+  },
 
-    const from = locations.find(l => l.id === routeStartId);
-    const to = locations.find(l => l.id === locationId);
-    if (!from || !to) {
-      set({ routeStartId: null });
-      return;
-    }
+  addStreet: async (path, type, name) => {
+    const { locations, roads, currentProjectId } = get();
+    const problem = streetProblem(path, type, locations, roads);
+    if (problem) return problem;
 
-    // Don't duplicate an existing connection in either direction.
-    const exists = roads.some(
-      r =>
-        (r.from === from.id && r.to === to.id) ||
-        (r.from === to.id && r.to === from.id)
-    );
-    if (exists) {
-      set({ routeStartId: null });
-      return;
-    }
-
-    const dx = to.position[0] - from.position[0];
-    const dz = to.position[2] - from.position[2];
-    const distance = Math.round(Math.sqrt(dx * dx + dz * dz));
-
+    // The first number not in use, so removing a street frees its name.
+    let n = 1;
+    while (roads.some(r => r.name === `New Street ${n}`)) n++;
     const draft: Omit<Road, 'id'> = {
-      from: from.id,
-      to: to.id,
-      distance,
-      type: roadTypeToPlace
+      name: name || `New Street ${n}`, path, type, distance: Math.round(streetLength(path))
     };
 
-    // Chain from this endpoint so a run of roads can be drawn without
-    // re-selecting the start each time.
-    set({ routeStartId: locationId });
-
     let created: Road = { ...draft, id: `local-road-${Date.now()}` };
-
     if (currentProjectId) {
       try {
         created = await localRepo.addRoad(currentProjectId, draft);
@@ -591,8 +581,26 @@ export const useCityStore = create<CityStore>((set, get) => ({
         console.error('Failed to persist road, keeping it locally:', error);
       }
     }
-
     set({ roads: [...get().roads, created] });
+    return created;
+  },
+
+  removeRoad: async (roadId) => {
+    const { roads, currentProjectId, drawnRoadIds } = get();
+    set({
+      roads: roads.filter(r => r.id !== roadId),
+      drawnRoadIds: drawnRoadIds.filter(id => id !== roadId),
+      // Its junctions go with it, and the next street may not start from it.
+      selectedCrossing: null,
+      routeStart: null,
+      routeProblem: null
+    });
+    if (!currentProjectId) return;
+    try {
+      await localRepo.deleteRoad(currentProjectId, roadId);
+    } catch (error) {
+      console.error('Failed to delete road from storage:', error);
+    }
   }
 }));
 

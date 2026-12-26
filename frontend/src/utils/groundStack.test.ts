@@ -10,8 +10,7 @@ import { elevationAt, setHeightfield } from './terrain';
 import { corridorSection, levelAtNearest, KERB_HEIGHT } from './corridor';
 import { createJunctionMarkings, createJunctionKerbs } from './junctionMarkings';
 import { ROAD_MARKING_Y, ROAD_SURFACE_Y } from './scale';
-import { LANES_PER_DIRECTION } from './assignment';
-import { roadBearingAt } from './signalStops';
+import { junctionArms } from './junctionArms';
 import { GROUND_LAYER } from './groundLayers';
 import { cityPlanningData } from '../data/cityPlanningData';
 
@@ -171,12 +170,7 @@ function sceneGround(net: RoadNetwork) {
       rasterise(cells, 'junctionKerb', mesh++, drape(createTerrainDisc(c.point.x, c.point.y, island - 0.6, island, base), 0.08), at);
       continue;
     }
-    const pb = roadBearingAt(net, c.primaryId, c.point.x, c.point.y) ?? 0;
-    const sb = roadBearingAt(net, c.secondaryId, c.point.x, c.point.y) ?? pb + Math.PI / 2;
-    const arm = (bearing: number, id: string) => ({
-      bearing, halfWidth: corridorSection(type(id)).kerb, lanes: LANES_PER_DIRECTION[type(id)] ?? 1
-    });
-    const built = [arm(pb, c.primaryId), arm(pb + Math.PI, c.primaryId), arm(sb, c.secondaryId), arm(sb + Math.PI, c.secondaryId)];
+    const { arms: built, primary: pb, secondary: sb } = junctionArms(c, net);
     const at = new THREE.Vector3(c.point.x, base, c.point.y);
     rasterise(cells, 'junctionSurface', mesh++, drape(createTerrainDisc(c.point.x, c.point.y, 0, Math.max(half, crossingOverlapRadius(
       corridorSection(type(c.primaryId)).kerb, corridorSection(type(c.secondaryId)).kerb, sb - pb
@@ -264,19 +258,15 @@ describe.each(['signals', 'roundabout', 'bridge'] as CrossingStyle[])('the groun
   const total = (counts: Record<string, number>) => Object.values(counts).reduce((n, v) => n + v, 0);
 
   /*
-    Signalised junctions are clean. Left: on this rough ground, a few square
-    metres of approach under one roundabout ring by up to 6 cm; on either
-    ground, the odd square metre where two bridges' banks meet end-on. Down
-    from over a thousand each before roundabout rings, approach strips, bridge
-    spans and banks were handled. A ratchet: lower these, never raise them.
+    None, however the junctions are built. It took cutting the streets away
+    under a junction's own surface, and stopping each bank halfway to a street
+    running beside it.
   */
-  const limit = { signals: 0, roundabout: 20, bridge: 5 }[style as 'signals' | 'roundabout' | 'bridge'];
-
-  it('draws almost no surface on the wrong side of another', () => {
-    expect(total(result.wrong)).toBeLessThanOrEqual(limit);
+  it('draws no surface on the wrong side of another', () => {
+    expect(total(result.wrong)).toBe(0);
   });
 
-  it('leaves almost no two surfaces of a kind coplanar where they show', () => {
-    expect(total(result.coplanar)).toBeLessThanOrEqual(limit);
+  it('leaves no two surfaces of a kind coplanar where they show', () => {
+    expect(total(result.coplanar)).toBe(0);
   });
 });

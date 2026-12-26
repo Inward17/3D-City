@@ -1,3 +1,4 @@
+import { frontagesOf } from '../utils/streets';
 import { useState } from 'react';
 import { useCityStore } from '../store/cityStore';
 import { Building, Trees, Landmark, UtensilsCrossed, Store, School, Guitar as Hospital, Library, Coffee, Hotel, X, Trash2, Route } from 'lucide-react';
@@ -60,9 +61,7 @@ export function LocationInfo() {
 
   if (!selectedLocation) return null;
 
-  const connectedRoads = roads.filter(
-    r => r.from === selectedLocation.id || r.to === selectedLocation.id
-  ).length;
+  const connectedRoads = frontagesOf(selectedLocation, roads).length;
 
   const Icon = typeIcons[selectedLocation.type] || Building;
   const occupancyData = generateOccupancyData(selectedLocation, timeOfDay);
@@ -193,7 +192,7 @@ export function LocationInfo() {
       <div className="flex items-center justify-between border-t border-slate-900/[0.07] px-4 py-2.5 dark:border-white/[0.08]">
         <span className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
           <Route className="h-3.5 w-3.5" />
-          {connectedRoads} {connectedRoads === 1 ? 'road' : 'roads'}
+          {connectedRoads === 0 ? 'Not on a street' : `On ${connectedRoads} ${connectedRoads === 1 ? 'street' : 'streets'}`}
         </span>
 
         {confirmingDelete ? (
@@ -213,7 +212,7 @@ export function LocationInfo() {
               }}
               className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-rose-500"
             >
-              {connectedRoads > 0 ? `Delete + ${connectedRoads} roads` : 'Confirm delete'}
+              Confirm delete
             </button>
           </span>
         ) : (

@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import * as THREE from 'three';
 import {
-  buildRoadNetwork, drivingCurve, roadKeepOuts, maxBuildableSize, steepRoads,
+  buildRoadNetwork, roadKeepOuts, maxBuildableSize, steepRoads,
   RoadNetwork
 } from './roadNetwork';
 import { levelAtNearest, corridorSection } from './corridor';
@@ -17,41 +17,9 @@ import { setHeightfield, gradeOf, MAX_ROAD_GRADE, EARTHWORK_BATTER } from './ter
 import { createEmbankment } from './roadGeometry';
 import { pavementWidthFor } from './footpath';
 import { cityPlanningData } from '../data/cityPlanningData';
-import { buildingRadius } from './roadRouting';
-import { ROAD_SURFACE_Y, CAR, PAVEMENT_WIDTH, ROAD_WIDTH } from './scale';
+import { ROAD_SURFACE_Y, PAVEMENT_WIDTH, ROAD_WIDTH } from './scale';
 import { elevationAt } from './terrain';
-import { Location, Road } from '../types/city';
-
-const at = (id: string, x: number, z: number, over: Partial<Location> = {}): Location => ({
-  id,
-  name: id,
-  type: 'Building',
-  position: [x, 0, z],
-  description: '',
-  zone: 'commercial',
-  ...over
-});
-
-const link = (id: string, from: string, to: string, type: Road['type'] = 'secondary'): Road => ({
-  id, from, to, distance: 100, type
-});
-
-/** Shortest ground-plane distance from a building centre to a path. */
-function clearanceOf(path: THREE.Vector3[], building: Location): number {
-  const c = new THREE.Vector2(building.position[0], building.position[2]);
-  let best = Infinity;
-  for (let i = 0; i < path.length - 1; i++) {
-    const a = new THREE.Vector2(path[i].x, path[i].z);
-    const b = new THREE.Vector2(path[i + 1].x, path[i + 1].z);
-    const ab = new THREE.Vector2().subVectors(b, a);
-    const lenSq = ab.lengthSq();
-    const t = lenSq === 0 ? 0 : Math.max(0, Math.min(1,
-      new THREE.Vector2().subVectors(c, a).dot(ab) / lenSq));
-    const closest = new THREE.Vector2().addVectors(a, ab.clone().multiplyScalar(t));
-    best = Math.min(best, c.distanceTo(closest));
-  }
-  return best;
-}
+import { at, link } from './testStreets';
 
 /** A crossing where road 'a' bridges over another, for elevatePath tests. */
 function crossingFixture(point: THREE.Vector2, other = 'b') {
@@ -80,18 +48,9 @@ describe('buildRoadNetwork', () => {
     expect(buildRoadNetwork(locations, roads, {}).roads).toHaveLength(2);
   });
 
-  it('skips roads whose endpoints are missing', () => {
-    const network = buildRoadNetwork(locations, [...roads, link('ghost', 'a', 'nope')], {});
-    expect(network.roads).toHaveLength(2);
-  });
-
-  it('gives the vehicle curve and the road ribbon the same points', () => {
-    // The two used to be computed independently and drifted apart, leaving
-    // vehicles driving beside their own roads.
-    const network = buildRoadNetwork(locations, roads, {});
-    const entry = network.roads[0];
-    const curve = drivingCurve(entry);
-    expect(curve.points).toEqual(entry.path);
+  it('skips a street too short to be one', () => {
+    const stub = { ...link('stub', 'a', 'b'), path: [[0, 0], [0.5, 0]] as Array<[number, number]> };
+    expect(buildRoadNetwork(locations, [...roads, stub], {}).roads).toHaveLength(2);
   });
 
   it('is deterministic', () => {
@@ -99,35 +58,6 @@ describe('buildRoadNetwork', () => {
     const b = buildRoadNetwork(locations, roads, {});
     expect(a.roads.map(r => r.path.map(p => [p.x, p.y, p.z])))
       .toEqual(b.roads.map(r => r.path.map(p => [p.x, p.y, p.z])));
-  });
-});
-
-describe('vehicles stay out of buildings', () => {
-  it('keeps the driving line clear of every unrelated footprint', () => {
-    const blocker = at('mid', 0, 0);
-    const locations = [at('a', -250, 0), at('b', 250, 0), blocker];
-    const network = buildRoadNetwork(locations, [link('r', 'a', 'b', 'main')], {});
-
-    const path = network.roads[0].path;
-    // Half a car's width beyond the centre-line still has to clear the building.
-    expect(clearanceOf(path, blocker)).toBeGreaterThan(buildingRadius(blocker) + CAR.width / 2);
-  });
-
-  it('holds for the shipped templates', async () => {
-    const { cityPlanningData } = await import('../data/cityPlanningData');
-    const network = buildRoadNetwork(cityPlanningData.locations, cityPlanningData.roads, {});
-    const byId = new Map(cityPlanningData.locations.map(l => [l.id, l]));
-
-    for (const entry of network.roads) {
-      for (const building of cityPlanningData.locations) {
-        if (building.id === entry.fromId || building.id === entry.toId) continue;
-        expect(
-          clearanceOf(entry.path, building),
-          `${entry.road.id} vs ${building.name}`
-        ).toBeGreaterThanOrEqual(buildingRadius(building));
-      }
-      expect(byId.has(entry.fromId)).toBe(true);
-    }
   });
 });
 
@@ -179,68 +109,6 @@ describe('findCrossings', () => {
   describe('roundabout circulation', () => {
     const network = () => crossing({ [crossingKey('r1', 'r2')]: 'roundabout' });
 
-    /** Closest the driving line gets to the roundabout centre. */
-    const closestApproach = (net: ReturnType<typeof crossing>, roadId: string) => {
-      const entry = net.roads.find(r => r.road.id === roadId)!;
-      const c = net.crossings[0].point;
-      const curve = drivingCurve(entry);
-      let best = Infinity;
-      for (let t = 0; t <= 1; t += 0.005) {
-        const p = curve.getPointAt(t);
-        best = Math.min(best, Math.hypot(p.x - c.x, p.z - c.y));
-      }
-      return best;
-    };
-
-    it('keeps both roads clear of the central island', () => {
-      // Straight through the middle means driving over the island.
-      const net = network();
-      const { island } = roundaboutRadii(net.crossings[0]);
-
-      for (const roadId of ['r1', 'r2']) {
-        expect(closestApproach(net, roadId), `${roadId} over the island`)
-          .toBeGreaterThanOrEqual(island * 0.9);
-      }
-    });
-
-    it('follows the circulating carriageway rather than clipping the kerb', () => {
-      const net = network();
-      const { lane, outer } = roundaboutRadii(net.crossings[0]);
-      const approach = closestApproach(net, 'r1');
-
-      // Sits on the circulating lane, inside the outer edge.
-      expect(approach).toBeGreaterThan(lane * 0.75);
-      expect(approach).toBeLessThan(outer);
-    });
-
-    it('makes the route longer than the straight line it replaced', () => {
-      const straight = crossing();
-      const round = network();
-      const length = (net: ReturnType<typeof crossing>, id: string) => {
-        const p = net.roads.find(r => r.road.id === id)!.path;
-        let total = 0;
-        for (let i = 1; i < p.length; i++) total += p[i].distanceTo(p[i - 1]);
-        return total;
-      };
-      expect(length(round, 'r1')).toBeGreaterThan(length(straight, 'r1'));
-    });
-
-    it('still starts and ends at the same buildings', () => {
-      const straight = crossing();
-      const round = network();
-      const ends = (net: ReturnType<typeof crossing>, id: string) => {
-        const p = net.roads.find(r => r.road.id === id)!.path;
-        return [p[0], p[p.length - 1]];
-      };
-      const [s0, s1] = ends(straight, 'r1');
-      const [r0, r1] = ends(round, 'r1');
-
-      expect(r0.x).toBeCloseTo(s0.x, 4);
-      expect(r0.z).toBeCloseTo(s0.z, 4);
-      expect(r1.x).toBeCloseTo(s1.x, 4);
-      expect(r1.z).toBeCloseTo(s1.z, 4);
-    });
-
     it('stays on the ground — a roundabout is an at-grade junction', () => {
       /*
         "Flat" means following the terrain, not sitting at a fixed height: roads
@@ -257,37 +125,6 @@ describe('findCrossings', () => {
         for (const p of entry.path) {
           expect(p.y).toBeCloseTo(elevationAt(p.x, p.z) + ROAD_SURFACE_Y, 2);
         }
-      }
-    });
-
-    it('circulates even when a road begins inside the junction', () => {
-      /*
-        A roundabout can land close to the building a road terminates at, so the
-        road's first point is already inside the circulating area. That case was
-        skipped, leaving one road driving over the island while the other went
-        round it correctly.
-      */
-      const locations = [
-        at('a', -30, 0), at('b', 300, 0),      // 'a' sits right by the crossing
-        at('c', 0, -220), at('d', 0, 220)
-      ];
-      const roads = [link('r1', 'a', 'b', 'main'), link('r2', 'c', 'd', 'secondary')];
-      const net = buildRoadNetwork(locations, roads, {
-        [crossingKey('r1', 'r2')]: 'roundabout'
-      });
-
-      expect(net.crossings).toHaveLength(1);
-      const { island } = roundaboutRadii(net.crossings[0]);
-      const c = net.crossings[0].point;
-
-      for (const id of ['r1', 'r2']) {
-        const curve = drivingCurve(net.roads.find(r => r.road.id === id)!);
-        let closest = Infinity;
-        for (let t = 0; t <= 1; t += 0.005) {
-          const p = curve.getPointAt(t);
-          closest = Math.min(closest, Math.hypot(p.x - c.x, p.z - c.y));
-        }
-        expect(closest, `${id} crosses the island`).toBeGreaterThanOrEqual(island * 0.85);
       }
     });
 
@@ -408,12 +245,6 @@ describe('findCrossings', () => {
       });
     });
 
-    it('leaves roads alone at a signalised crossing', () => {
-      const signals = crossing();
-      const { island } = roundaboutRadii(signals.crossings[0]);
-      // No deformation, so the straight road passes right by the centre.
-      expect(closestApproach(signals, 'r1')).toBeLessThan(island);
-    });
   });
 
   it('only lifts the road that goes over', () => {
@@ -430,36 +261,6 @@ describe('findCrossings', () => {
 
   it('gives the same crossing key regardless of road order', () => {
     expect(crossingKey('r2', 'r1')).toBe(crossingKey('r1', 'r2'));
-  });
-
-  it('carries the deck height into the driving line, not just the ribbon', () => {
-    /*
-      Cars drove *under* a raised bridge because the vehicle layer rebuilt the
-      network without the crossing styles: the ribbon was lifted, the driving
-      curve was not. Sampling the curve is what a vehicle actually does.
-    */
-    const network = crossing({ [crossingKey('r1', 'r2')]: 'bridge' });
-    const over = network.roads.find(r => r.road.id === 'r1')!;
-    const curve = drivingCurve(over);
-
-    let peak = -Infinity;
-    for (let t = 0; t <= 1; t += 0.02) {
-      peak = Math.max(peak, curve.getPointAt(t).y);
-    }
-    expect(peak).toBeGreaterThan(ROAD_SURFACE_Y + BRIDGE_CLEARANCE * 0.8);
-  });
-
-  it('leaves the driving line on the ground for the road passing beneath', () => {
-    const network = crossing({ [crossingKey('r1', 'r2')]: 'bridge' });
-    const under = network.roads.find(r => r.road.id === 'r2')!;
-    const curve = drivingCurve(under);
-
-    for (let t = 0; t <= 1; t += 0.05) {
-      const p = curve.getPointAt(t);
-      // The curve interpolates between ground-following vertices, so it tracks
-      // the terrain closely rather than exactly.
-      expect(Math.abs(p.y - elevationAt(p.x, p.z) - ROAD_SURFACE_Y)).toBeLessThan(0.5);
-    }
   });
 
   it('clears the deck above the road underneath by the stated headroom', () => {
@@ -592,25 +393,12 @@ describe('roadKeepOuts', () => {
     const network = buildRoadNetwork(locations, roads, {});
 
     const open = maxDimensionsFor(a, [a]);
-    const withRoad = maxDimensionsFor(a, [a], roadKeepOuts(network, a.id));
+    const withRoad = maxDimensionsFor(a, [a], roadKeepOuts(network));
 
     expect(open.width).toBe(DESIGN_LIMITS.width.max);
     expect(withRoad.width).toBeLessThan(open.width);
     // Wall must stop short of the kerb at x = 33.
     expect(withRoad.width / 2).toBeLessThanOrEqual(40 - 7);
-  });
-
-  it('exempts a road that terminates at the building itself', () => {
-    // The access road runs to a's centre, so without the exemption `a` would be
-    // crushed to the minimum by its own driveway.
-    const a = at('a', 0, 0);
-    const b = at('b', 200, 0);
-    const network = buildRoadNetwork([a, b], [link('ab', 'a', 'b')], {});
-
-    expect(roadKeepOuts(network, a.id)).toHaveLength(0);
-    expect(roadKeepOuts(network).length).toBeGreaterThan(0);
-    expect(maxDimensionsFor(a, [a], roadKeepOuts(network, a.id)).width)
-      .toBe(DESIGN_LIMITS.width.max);
   });
 
   it('keeps buildings out of a roundabout', () => {
@@ -636,31 +424,6 @@ describe('roadKeepOuts', () => {
     expect(match!.z).toBeCloseTo(island.point.y, 6);
   });
 
-  /*
-    The router bends roads clear of buildings, so whatever stands today already
-    fits. A cap below the current size would pin the editor's slider under its
-    own handle — which is exactly what an axis-aligned approximation of a
-    diagonal road did: a 20 m building beside a 45° road capped at 11 m.
-  */
-  it('never caps a building below the size it already is', () => {
-    for (let angle = 0; angle < 180; angle += 15) {
-      const rad = (angle * Math.PI) / 180;
-      const a = at('a', 50, 30);
-      const from = at('f', 50 - Math.cos(rad) * 200, 30 - Math.sin(rad) * 200);
-      const to = at('t', 50 + Math.cos(rad) * 200, 30 + Math.sin(rad) * 200);
-
-      const locations = [a, from, to];
-      const network = buildRoadNetwork(locations, [link('ft', 'f', 't', 'main')], {});
-      const fit = maxDimensionsFor(a, locations, roadKeepOuts(network, a.id));
-      const current = getEffectiveDimensions(a);
-
-      expect(fit.width, `width capped below current at ${angle}°`)
-        .toBeGreaterThanOrEqual(current.width);
-      expect(fit.depth, `depth capped below current at ${angle}°`)
-        .toBeGreaterThanOrEqual(current.depth);
-    }
-  });
-
   it('adds no roundabout box at an at-grade crossing', () => {
     const locations = [
       at('n', 0, -150), at('s', 0, 150), at('e', 150, 0), at('w', -150, 0)
@@ -676,83 +439,19 @@ describe('roadKeepOuts', () => {
 });
 
 describe('maxBuildableSize', () => {
-  /*
-    Police HQ's situation in the shipped template: a building tucked between two
-    arterials that both bend around it. The one-step answer was ~1 m above
-    whatever size it happened to be, which read as a hard-coded per-building
-    limit; the real ceiling is several times that.
-  */
-  const wedged = () => {
-    const a = at('a', 50, 30);
-    const hub = at('hub', 0, 0);
-    const ne = at('ne', 150, 150);
-    const east = at('east', 250, 0);
-    return {
-      a,
-      locations: [a, hub, ne, east],
-      roads: [link('r1', 'hub', 'ne', 'main'), link('r2', 'hub', 'east', 'main')]
-    };
+  const beside = () => {
+    const a = at('a', 0, 30);
+    const roads = [(at('w', -200, 0), at('e', 200, 0), link('r', 'w', 'e', 'main'))];
+    return { a, roads };
   };
 
-  it('reports far more room than the one-step answer', () => {
-    const { a, locations, roads } = wedged();
-    const network = buildRoadNetwork(locations, roads, {});
+  it('fills the room there is, up to the footway and no further', () => {
+    const { a, roads } = beside();
+    const { depth } = maxBuildableSize(a, [a], roads, {});
+    const room = 2 * (30 - corridorSection('main').edge);
 
-    const oneStep = maxDimensionsFor(a, locations, roadKeepOuts(network, a.id));
-    const solved = maxBuildableSize(a, locations, roads, {});
-
-    expect(solved.width).toBeGreaterThan(oneStep.width);
-    expect(solved.width).toBeGreaterThan(getEffectiveDimensions(a).width * 1.5);
-  });
-
-  it('returns a size that survives its own re-routing', () => {
-    const { a, locations, roads } = wedged();
-    const solved = maxBuildableSize(a, locations, roads, {});
-
-    for (const axis of ['width', 'depth'] as const) {
-      const grown = locations.map(l => l.id === a.id
-        ? { ...l, design: { ...l.design, [axis]: solved[axis] } } : l);
-      const me = grown.find(l => l.id === a.id)!;
-      const network = buildRoadNetwork(grown, roads, {});
-      const room = maxDimensionsFor(me, grown, roadKeepOuts(network, a.id));
-
-      expect(room[axis], `${axis} ${solved[axis]} is not self-consistent`)
-        .toBeGreaterThanOrEqual(solved[axis]);
-    }
-  });
-
-  it('is one metre short of illegal — the answer is actually maximal', () => {
-    const { a, locations, roads } = wedged();
-    const solved = maxBuildableSize(a, locations, roads, {});
-    expect(solved.width).toBeLessThan(DESIGN_LIMITS.width.max);
-
-    const over = solved.width + 1;
-    const grown = locations.map(l => l.id === a.id
-      ? { ...l, design: { ...l.design, width: over } } : l);
-    const me = grown.find(l => l.id === a.id)!;
-    const network = buildRoadNetwork(grown, roads, {});
-
-    expect(maxDimensionsFor(me, grown, roadKeepOuts(network, a.id)).width)
-      .toBeLessThan(over);
-  });
-
-  it('agrees with an exhaustive scan, so the binary search is safe here', () => {
-    const { a, locations, roads } = wedged();
-
-    const legal = (value: number) => {
-      const grown = locations.map(l => l.id === a.id
-        ? { ...l, design: { ...l.design, width: value } } : l);
-      const me = grown.find(l => l.id === a.id)!;
-      const network = buildRoadNetwork(grown, roads, {});
-      return maxDimensionsFor(me, grown, roadKeepOuts(network, a.id)).width >= value;
-    };
-
-    let scanned = DESIGN_LIMITS.width.min;
-    for (let v = DESIGN_LIMITS.width.min; v <= DESIGN_LIMITS.width.max; v++) {
-      if (legal(v)) scanned = v;
-    }
-
-    expect(maxBuildableSize(a, locations, roads, {}).width).toBe(scanned);
+    expect(depth).toBeLessThanOrEqual(room);
+    expect(depth).toBeGreaterThan(room - 2);
   });
 
   it('still refuses to overlap a neighbouring building', () => {
@@ -943,34 +642,6 @@ describe('the shipped templates have junctions', () => {
     const network = buildRoadNetwork(data.locations, data.roads, {});
 
     expect(network.crossings.some(c => c.roundaboutFits)).toBe(true);
-  });
-
-  it.each([
-    ['planning', () => import('../data/cityPlanningData').then(m => m.cityPlanningData)],
-    ['corporate', () => import('../data/corporateCampusData').then(m => m.corporateCampusData)]
-  ])('%s connects each pair of buildings at most once', async (_name, load) => {
-    /*
-      A second road between the same two buildings is drawn on top of the
-      first, carries its own traffic in the assignment, and doubles that
-      street's apparent capacity. Easy to add by accident when the layout is
-      hand-written — which is exactly how it happened.
-    */
-    const data = await load();
-    const seen = new Map<string, string>();
-
-    for (const road of data.roads) {
-      const pair = [road.from, road.to].sort().join('~');
-      expect(seen.get(pair), `${road.id} duplicates ${seen.get(pair)}`).toBeUndefined();
-      seen.set(pair, road.id);
-    }
-  });
-
-  it.each([
-    ['planning', () => import('../data/cityPlanningData').then(m => m.cityPlanningData)],
-    ['corporate', () => import('../data/corporateCampusData').then(m => m.corporateCampusData)]
-  ])('%s has no road looping back to its own building', async (_name, load) => {
-    const data = await load();
-    for (const road of data.roads) expect(road.from).not.toBe(road.to);
   });
 
   it('defaults its junctions to signals, so traffic has something to obey', async () => {

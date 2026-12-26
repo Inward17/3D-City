@@ -104,10 +104,20 @@ export interface Location {
   };
 }
 
+/**
+ * A street: a line on the ground in its own right.
+ *
+ * It used to be a pair of building ids, with the line worked out between them.
+ * Cities are laid out the other way round - streets first, buildings on the
+ * land left between them - so a street now owns its line, runs past buildings
+ * rather than into them, and crosses as many other streets as it meets.
+ */
 export interface Road {
   id: string;
-  from: string;
-  to: string;
+  name?: string;
+  /** Centre-line in plan, as [x, z] points. */
+  path: Array<[number, number]>;
+  /** Length in metres; see streetLength. */
   distance: number;
   type: 'main' | 'secondary' | 'residential';
   traffic?: TrafficFlow;

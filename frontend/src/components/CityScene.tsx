@@ -89,7 +89,7 @@ function SceneContent({ locations, roads }: CitySceneProps) {
       <RoadsLayer locations={locations} roads={roads} />
 
       {/* Rubber-band line while drawing a new route */}
-      <RoutePreview locations={locations} />
+      <RoutePreview />
 
       {/* Optimized instanced elements - single draw calls */}
       <InstancedStreetAssets locations={locations} roads={roads} />

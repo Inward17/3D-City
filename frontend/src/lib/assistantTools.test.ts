@@ -31,7 +31,7 @@ function loadTemplate() {
     currentProjectId: null,
     selectedLocation: null,
     buildingTypeToPlace: null,
-    routeStartId: null,
+    routeStart: null,
     roadTypeToPlace: 'secondary',
     timeOfDay: 12,
     weather: 'clear',
@@ -64,8 +64,8 @@ describe('reading the plan', () => {
     expect(overview.buildings.length).toBe(cityPlanningData.locations.length);
     expect(overview.roads.length).toBe(cityPlanningData.roads.length);
     expect(overview.buildings[0]).toMatchObject({ id: expect.any(String), x: expect.any(Number), z: expect.any(Number) });
-    // Roads name their ends, so the answer can talk about places, not ids.
-    expect(overview.roads[0].fromName).not.toBe(overview.roads[0].from);
+    // Streets carry their names, so the answer can talk about places, not ids.
+    expect(overview.roads[0]).toMatchObject({ name: '1st Avenue', path: expect.any(Array) });
   });
 
   it('only shows what is drawn, not sectors that are switched off', async () => {
@@ -81,6 +81,7 @@ describe('reading the plan', () => {
     // The template is lightly loaded at noon - a few vehicles an hour per road -
     // so assert the shape, not a volume the plan does not have.
     expect(report.busiest.length).toBeGreaterThan(0);
+    expect(report.busiest[0]).toMatchObject({ road: expect.stringMatching(/Avenue|Street/), direction: expect.stringMatching(/bound$/) });
     expect(report.busiest[0].vehiclesPerHour).toBeGreaterThanOrEqual(0);
     expect(report.totalVehicleHours).toBeGreaterThanOrEqual(0);
   });
@@ -126,41 +127,30 @@ describe('add_building', () => {
 });
 
 describe('add_road', () => {
-  const [a, b] = cityPlanningData.locations;
+  const beyond = { from_x: 280, from_z: 0, to_x: 600, to_z: 0, road_class: 'main' };
 
-  it('connects two buildings with the class asked for', async () => {
-    // Clear any existing link first, so the test owns the connection.
-    useCityStore.setState({
-      roads: useCityStore.getState().roads.filter(r =>
-        !((r.from === a.id && r.to === b.id) || (r.from === b.id && r.to === a.id)))
-    });
-
-    const outcome = await runTool('add_road', { from_building_id: a.id, to_building_id: b.id, road_class: 'main' }, yes);
+  it('builds a street with the class and name asked for', async () => {
+    const outcome = await runTool('add_road', { ...beyond, name: 'East Way' }, yes);
     expect(outcome.isError).toBeFalsy();
-
-    const added = useCityStore.getState().roads.find(r => r.from === a.id && r.to === b.id);
-    expect(added?.type).toBe('main');
+    expect(useCityStore.getState().roads.find(r => r.name === 'East Way')).toMatchObject({
+      type: 'main', path: [[280, 0], [600, 0]]
+    });
   });
 
-  it('leaves the route tool as it found it', async () => {
-    useCityStore.setState({ roadTypeToPlace: 'residential' });
-    await runTool('add_road', { from_building_id: a.id, to_building_id: b.id, road_class: 'main' }, yes);
-    expect(useCityStore.getState().routeStartId).toBeNull();
-    expect(useCityStore.getState().roadTypeToPlace).toBe('residential');
+  it('joins a street it ends beside', async () => {
+    // 4th Avenue runs down x = 240.
+    await runTool('add_road', { ...beyond, from_x: 245, from_z: 3, to_z: 3 }, yes);
+    expect(useCityStore.getState().roads.at(-1)!.path[0]).toEqual([240, 3]);
   });
 
-  it('refuses to duplicate a connection', async () => {
-    const existing = cityPlanningData.roads[0];
-    const outcome = await runTool('add_road', {
-      from_building_id: existing.to, to_building_id: existing.from, road_class: 'secondary'
-    }, yes);
-    expect(outcome.isError).toBe(true);
-    expect(outcome.content).toMatch(/already connected/);
-  });
+  it('refuses to run through a building or along a street, and says why', async () => {
+    const through = await runTool('add_road', { from_x: -60, from_z: -30, to_x: 60, to_z: -30, road_class: 'secondary' }, yes);
+    expect(through.isError).toBe(true);
+    expect(through.content).toContain('City Hall');
 
-  it('refuses an id that is not on the plan', async () => {
-    const outcome = await runTool('add_road', { from_building_id: 'nope', to_building_id: b.id, road_class: 'main' }, yes);
-    expect(outcome.isError).toBe(true);
+    const along = await runTool('add_road', { from_x: -240, from_z: -210, to_x: 240, to_z: -210, road_class: 'secondary' }, yes);
+    expect(along.isError).toBe(true);
+    expect(along.content).toContain('1st Street');
   });
 });
 
@@ -179,13 +169,13 @@ describe('remove_building', () => {
     expect(useCityStore.getState().locations.some(l => l.id === target.id)).toBe(true);
   });
 
-  it('removes the building and the roads serving it when approved', async () => {
+  it('removes the building, and only the building, when approved', async () => {
     const outcome = await runTool('remove_building', { building_id: target.id }, yes);
     const state = useCityStore.getState();
 
     expect(parse(outcome.content).removed).toBe(true);
     expect(state.locations.some(l => l.id === target.id)).toBe(false);
-    expect(state.roads.some(r => r.from === target.id || r.to === target.id)).toBe(false);
+    expect(state.roads).toHaveLength(cityPlanningData.roads.length);
   });
 });
 

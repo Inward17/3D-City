@@ -1,11 +1,12 @@
 import { useMemo } from 'react';
 import { GitFork, X, ArrowUpFromLine, AlertTriangle } from 'lucide-react';
+import { streetName } from '../utils/streets';
 import { useCityStore } from '../store/cityStore';
 import { buildRoadNetwork } from '../utils/roadNetwork';
 import {
   CROSSING_STYLES, CrossingStyle, ROUNDABOUT_BUILDING_GAP
 } from '../utils/roadCrossings';
-import { compareCrossingStyles } from '../utils/assignment';
+import { busiestThrough, compareCrossingStyles } from '../utils/assignment';
 import { useAssignment } from '../hooks/useAssignment';
 
 /**
@@ -43,13 +44,7 @@ export function IntersectionInfo() {
   }, [crossing, assignment, roads]);
 
   const busiest = useMemo(() => {
-    if (!crossing) return null;
-    return assignment.links
-      .filter(l => l.roadId === crossing.primaryId || l.roadId === crossing.secondaryId)
-      .reduce<(typeof assignment.links)[number] | null>(
-        (worst, l) => (!worst || l.volume > worst.volume ? l : worst),
-        null
-      );
+    return crossing && busiestThrough(crossing, assignment);
   }, [crossing, assignment]);
 
   if (!crossing) return null;
@@ -61,13 +56,7 @@ export function IntersectionInfo() {
     ? Math.min(...available.map(o => o.delay))
     : 0;
 
-  const nameOf = (roadId: string) => {
-    const road = roads.find(r => r.id === roadId);
-    if (!road) return 'road';
-    const from = locations.find(l => l.id === road.from)?.name ?? '?';
-    const to = locations.find(l => l.id === road.to)?.name ?? '?';
-    return `${from} → ${to}`;
-  };
+  const nameOf = (roadId: string) => streetName(roads.find(r => r.id === roadId));
 
   return (
     <div className="panel custom-scrollbar min-h-0 w-[340px] max-w-full overflow-y-auto">

@@ -15,9 +15,15 @@
 import { Location, Road } from '../types/city';
 import { cityPlanningData } from '../data/cityPlanningData';
 import { corporateCampusData } from '../data/corporateCampusData';
+import { buildingOn, streetKeepOuts, validStreet } from '../utils/streets';
 import type { CrossingStyle } from '../utils/roadCrossings';
 
-const STORAGE_KEY = 'city3d.demo.v1';
+/**
+ * v2: roads became streets with lines of their own. A v1 city's roads ran
+ * between buildings and have no line to draw, so its projects are not read; the
+ * old entry is left where it is.
+ */
+export const STORAGE_KEY = 'city3d.demo.v2';
 
 /**
  * Owner recorded on locally created projects.
@@ -106,7 +112,7 @@ const ROAD_TYPES = new Set<string>(['main', 'secondary', 'residential']);
  * Why a stored project can no longer be opened, or null if it can.
  *
  * Projects saved by older builds can carry data the current one cannot draw:
- * roads to buildings that no longer exist, positions that are not three
+ * roads with no line of their own, positions that are not three
  * numbers, types the renderer has no geometry for. Such a project crashes or
  * renders garbage, so it is removed rather than offered.
  */
@@ -122,7 +128,6 @@ export function incompatibility(project: StoredProject, db: Pick<DemoDatabase, '
   const roads = db.roads[project.id] ?? [];
   if (!Array.isArray(locations) || !Array.isArray(roads)) return 'malformed city data';
 
-  const ids = new Set<string>();
   for (const l of locations) {
     if (typeof l?.id !== 'string') return 'a building without an id';
     if (!LOCATION_TYPES.has(l.type)) return `building ${l.id} has unknown type ${String(l.type)}`;
@@ -130,12 +135,11 @@ export function incompatibility(project: StoredProject, db: Pick<DemoDatabase, '
       l.position.some(v => typeof v !== 'number' || !Number.isFinite(v))) {
       return `building ${l.id} has an invalid position`;
     }
-    ids.add(l.id);
   }
   for (const r of roads) {
     if (typeof r?.id !== 'string') return 'a road without an id';
     if (!ROAD_TYPES.has(r.type)) return `road ${r.id} has unknown type ${String(r.type)}`;
-    if (!ids.has(r.from) || !ids.has(r.to)) return `road ${r.id} leads to a missing building`;
+    if (!validStreet(r)) return `road ${r.id} has no line of its own`;
   }
   return null;
 }
@@ -166,39 +170,23 @@ function purgeIncompatible(db: DemoDatabase): Array<{ name: string; reason: stri
 const newId = () =>
   (crypto.randomUUID?.() ?? `id-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
+const templateFor = (modelType: StoredProject['model_type']) =>
+  modelType === 'planning' ? cityPlanningData : corporateCampusData;
+
 /**
- * Seeds a project's locations/roads from the matching template, filtered to the
- * sectors the user picked.
+ * A new project's city: every street of the template, and the buildings of the
+ * sectors the user picked. The streets come first and whole - a sector switched
+ * on later fills in its own blocks.
  */
-function seedFromTemplate(project: StoredProject) {
-  const template =
-    project.model_type === 'planning' ? cityPlanningData : corporateCampusData;
+function seedFromTemplate(project: StoredProject): { locations: Location[]; roads: Road[] } {
+  const template = templateFor(project.model_type);
   const sectors = project.sectors ?? [];
-
-  const locations = template.locations
-    .filter(loc => sectors.includes(loc.zone || ''))
-    .map(loc => ({ ...loc, id: newId(), templateId: loc.id }));
-
-  const idByTemplateId = new Map(
-    locations.map(loc => [(loc as { templateId: string }).templateId, loc.id])
-  );
-
-  const roads = template.roads
-    .filter(road => idByTemplateId.has(road.from) && idByTemplateId.has(road.to))
-    .map(road => ({
-      ...road,
-      id: newId(),
-      from: idByTemplateId.get(road.from)!,
-      to: idByTemplateId.get(road.to)!
-    }));
-
-  // Drop the temporary templateId before storing.
-  const cleanedLocations: Location[] = locations.map(({ ...loc }) => {
-    delete (loc as { templateId?: string }).templateId;
-    return loc as Location;
-  });
-
-  return { locations: cleanedLocations, roads };
+  return {
+    locations: template.locations
+      .filter(loc => sectors.includes(loc.zone || ''))
+      .map(loc => ({ ...loc, id: newId() })),
+    roads: template.roads.map(road => ({ ...road, id: newId() }))
+  };
 }
 
 export const localRepo = {
@@ -275,7 +263,7 @@ export const localRepo = {
   ): Promise<{ locations: Location[]; roads: Road[] }> {
     const db = read();
     const existing = db.locations[projectId] ?? [];
-    const template = modelType === 'planning' ? cityPlanningData : corporateCampusData;
+    const template = templateFor(modelType);
 
     const alreadySeeded = db.seededSectors[projectId] ?? [];
     const sectorsToSeed = sectors.filter(s => !alreadySeeded.includes(s));
@@ -301,43 +289,14 @@ export const localRepo = {
       return { locations: existing, roads: db.roads[projectId] ?? [] };
     }
 
-    // Map template id -> new stored id so template roads can be seeded too.
-    const idByTemplateId = new Map<string, string>();
-    const created: Location[] = missing.map(loc => {
-      const id = newId();
-      idByTemplateId.set(loc.id, id);
-      return { ...loc, id };
-    });
-
-    // Include already-stored buildings in the map so a road between a new
-    // building and a previously seeded one still resolves.
-    existing.forEach(l => {
-      const match = template.locations.find(
-        t => signature(t.name, t.position) === signature(l.name, l.position)
-      );
-      if (match) idByTemplateId.set(match.id, l.id);
-    });
-
-    const nextLocations = [...existing, ...created];
-    const existingRoads = db.roads[projectId] ?? [];
-    const roadKey = (a: string, b: string) => [a, b].sort().join('~');
-    const haveRoad = new Set(existingRoads.map(r => roadKey(r.from, r.to)));
-
-    const newRoads: Road[] = template.roads
-      .filter(r => idByTemplateId.has(r.from) && idByTemplateId.has(r.to))
-      .map(r => ({
-        ...r,
-        id: newId(),
-        from: idByTemplateId.get(r.from)!,
-        to: idByTemplateId.get(r.to)!
-      }))
-      .filter(r => !haveRoad.has(roadKey(r.from, r.to)));
-
+    // Whatever was built on the plot since keeps it.
+    const taken = streetKeepOuts(db.roads[projectId] ?? []);
+    const clear = missing.filter(loc => !buildingOn(taken, [loc]));
+    const nextLocations = [...existing, ...clear.map(loc => ({ ...loc, id: newId() }))];
     db.locations[projectId] = nextLocations;
-    db.roads[projectId] = [...existingRoads, ...newRoads];
     write(db);
 
-    return { locations: nextLocations, roads: db.roads[projectId] };
+    return { locations: nextLocations, roads: db.roads[projectId] ?? [] };
   },
 
   async addLocation(projectId: string, location: Omit<Location, 'id'>): Promise<Location> {
@@ -354,6 +313,12 @@ export const localRepo = {
     db.roads[projectId] = [...(db.roads[projectId] ?? []), created];
     write(db);
     return created;
+  },
+
+  async deleteRoad(projectId: string, roadId: string): Promise<void> {
+    const db = read();
+    db.roads[projectId] = (db.roads[projectId] ?? []).filter(r => r.id !== roadId);
+    write(db);
   },
 
   async getCrossingStyles(projectId: string): Promise<Record<string, CrossingStyle>> {
@@ -395,10 +360,6 @@ export const localRepo = {
     const db = read();
     db.locations[projectId] = (db.locations[projectId] ?? []).filter(
       l => l.id !== locationId
-    );
-    // Roads referencing the removed location would dangle.
-    db.roads[projectId] = (db.roads[projectId] ?? []).filter(
-      r => r.from !== locationId && r.to !== locationId
     );
     write(db);
   }

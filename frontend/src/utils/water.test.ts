@@ -97,7 +97,7 @@ describe('water on the ground', () => {
 
 describe('a road across the river', () => {
   const banks = [at('a', -420, 120), at('b', -900, -60)];
-  const road = [{ id: 'r', from: 'a', to: 'b', distance: 1, type: 'main' as const }];
+  const road = [{ id: 'r', path: [[-420, 120], [-900, -60]] as Array<[number, number]>, distance: 1, type: 'main' as const }];
 
   it('stays clear of the water and stands on a bridge over it', () => {
     setWater(river);

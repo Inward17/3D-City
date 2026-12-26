@@ -94,16 +94,16 @@ describe('createRoadRibbon on sloping ground', () => {
   });
 
   it('still spans the full width', () => {
-    // Five columns per point — kerb, quarter, crown, quarter, kerb — so the
-    // full width is the first to the fifth.
+    // Eleven columns per point at this width, under two metres apart, so the
+    // full width is the first to the last and the crown is the sixth.
     const ribbon = createRoadRibbon(path, 19, null)!;
     const position = ribbon.getAttribute('position');
 
     let widest = 0;
-    for (let i = 0; i < position.count; i += 5) {
+    for (let i = 0; i < position.count; i += 11) {
       widest = Math.max(widest, Math.hypot(
-        position.getX(i) - position.getX(i + 4),
-        position.getZ(i) - position.getZ(i + 4)
+        position.getX(i) - position.getX(i + 10),
+        position.getZ(i) - position.getZ(i + 10)
       ));
     }
     expect(widest).toBeCloseTo(19, 1);
@@ -118,11 +118,11 @@ describe('createRoadRibbon on sloping ground', () => {
     const ribbon = createRoadRibbon(path, 19, null)!;
     const position = ribbon.getAttribute('position');
 
-    for (let i = 0; i < position.count; i += 5) {
-      const middleX = (position.getX(i) + position.getX(i + 4)) / 2;
-      const middleZ = (position.getZ(i) + position.getZ(i + 4)) / 2;
-      expect(position.getX(i + 2)).toBeCloseTo(middleX, 5);
-      expect(position.getZ(i + 2)).toBeCloseTo(middleZ, 5);
+    for (let i = 0; i < position.count; i += 11) {
+      const middleX = (position.getX(i) + position.getX(i + 10)) / 2;
+      const middleZ = (position.getZ(i) + position.getZ(i + 10)) / 2;
+      expect(position.getX(i + 5)).toBeCloseTo(middleX, 5);
+      expect(position.getZ(i + 5)).toBeCloseTo(middleZ, 5);
     }
   });
 
@@ -149,8 +149,8 @@ describe('createRoadRibbon on a bridge deck', () => {
     const ribbon = createRoadRibbon(deckPath, 19, null)!;
     const position = ribbon.getAttribute('position');
 
-    for (let i = 0; i < position.count; i += 5) {
-      for (let column = 1; column < 5; column++) {
+    for (let i = 0; i < position.count; i += 11) {
+      for (let column = 1; column < 11; column++) {
         expect(position.getY(i)).toBeCloseTo(position.getY(i + column), 6);
       }
     }
@@ -490,6 +490,16 @@ describe('createSideRibbon closes the kerb', () => {
     }
   });
 
+  it('faces up on both sides of the street', () => {
+    // Built the same way round on each, one side faced down and was culled.
+    for (const side of [1, -1]) {
+      const normal = createSideRibbon(path, section.kerb * side, section.edge * side, section.kerbHeight)!
+        .getAttribute('normal');
+      // The outer edge belongs to the paving alone, not the kerb's face.
+      for (let i = 2; i < normal.count; i += 3) expect(normal.getY(i), `side ${side}`).toBeGreaterThan(0.5);
+    }
+  });
+
   it('starts the face exactly where the carriageway ends', () => {
     // If the kerb foot and the road edge disagree, the slot is merely moved.
     const road = createRoadRibbon(path, section.carriagewayWidth, null)!;
@@ -498,8 +508,8 @@ describe('createSideRibbon closes the kerb', () => {
     const sp = ribbon.getAttribute('position');
 
     for (let i = 0; i < sp.count / 3; i++) {
-      // Road column 4 is the +offset side, matching a positive `inner`.
-      expect(sp.getY(i * 3)).toBeCloseTo(rp.getY(i * 5 + 4), 6);
+      // A 9 m road has seven columns; the last is the +offset side, matching a positive `inner`.
+      expect(sp.getY(i * 3)).toBeCloseTo(rp.getY(i * 7 + 6), 6);
     }
   });
 

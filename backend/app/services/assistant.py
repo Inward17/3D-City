@@ -29,9 +29,10 @@ What the tool models:
 - Buildings have a type (Building, Hospital, School, Library, Museum, Hotel, \
 Restaurant, Cafe, Shop, Park), a sector, a position and a design. Their \
 capacity comes from floor area.
-- Roads connect two buildings. Classes: main (14 m carriageway), secondary \
+- Streets are laid out first and buildings stand beside them; each building is \
+served by the nearest street within 40 m. Classes: main (14 m carriageway), secondary \
 (9 m), residential (6 m), each with footways either side.
-- Where two roads cross mid-span there is a crossing, built as signals, a \
+- Where two streets meet there is a crossing, built as signals, a \
 roundabout, a bridge or an underpass.
 - Traffic is a peak-hour assignment: trips generated from building occupancy \
 and routed to user equilibrium. Saturation is volume over capacity for one \
@@ -92,8 +93,8 @@ TOOLS: list[dict] = [
         "get_city_overview",
         "The plan as it stands: site location and driving side, active sectors, "
         "scene conditions, every visible building (id, name, type, sector, "
-        "position, floors, capacity) and every road (id, endpoints, class, "
-        "length). Call this before referring to anything by id.",
+        "position, floors, capacity) and every road (id, name, class, length, "
+        "centre-line points). Call this before referring to anything by id.",
     ),
     _tool(
         "get_traffic_report",
@@ -103,7 +104,7 @@ TOOLS: list[dict] = [
     ),
     _tool(
         "get_crossings",
-        "Every place two roads cross mid-span: its key, the two roads, the "
+        "Every place two roads meet: its key, the two roads, the "
         "current style, and the modelled delay for each style that fits there. "
         "Use it before recommending or changing a crossing.",
     ),
@@ -115,7 +116,7 @@ TOOLS: list[dict] = [
     _tool(
         "add_building",
         "Place a new building. It joins the first active sector. Fails if the "
-        "spot overlaps an existing building, and the error names which one.",
+        "spot is on a street or overlaps another building.",
         {
             "type": {"type": "string", "enum": BUILDING_TYPES},
             "name": {"type": "string", "description": "A short, specific name."},
@@ -125,17 +126,22 @@ TOOLS: list[dict] = [
     ),
     _tool(
         "add_road",
-        "Connect two buildings with a new road. Fails if they are already "
-        "connected.",
+        "Build a straight street between two points. An end within 12 m of a "
+        "street joins it; otherwise it lands on a 10 m grid. Fails, saying why, "
+        "if a building is in the way, it runs along an existing street, or it "
+        "makes two junctions too close together.",
         {
-            "from_building_id": {"type": "string"},
-            "to_building_id": {"type": "string"},
+            "from_x": {"type": "number", "description": "Metres east."},
+            "from_z": {"type": "number", "description": "Metres south."},
+            "to_x": {"type": "number", "description": "Metres east."},
+            "to_z": {"type": "number", "description": "Metres south."},
+            "name": {"type": "string", "description": "What the street is called."},
             "road_class": {"type": "string", "enum": ROAD_CLASSES},
         },
     ),
     _tool(
         "remove_building",
-        "Remove a building and the roads that serve it. The person is asked to "
+        "Remove a building. Its streets stay. The person is asked to "
         "confirm first; the result says whether they did.",
         {"building_id": {"type": "string"}},
     ),

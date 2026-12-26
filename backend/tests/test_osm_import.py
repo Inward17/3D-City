@@ -175,10 +175,13 @@ class TestRoads:
             ]
         )
 
-    def test_a_street_becomes_a_road_between_the_nearest_buildings(self):
+    def test_a_street_keeps_the_line_it_was_mapped_on(self):
         city = convert(self._two_buildings_and_a_street(), *PUNE, extent_m=1200)
         assert len(city.roads) == 1
-        assert city.roads[0]["from"] != city.roads[0]["to"]
+        (x0, z0), (x1, z1) = city.roads[0]["path"]
+        assert (x0, z0, x1) == (0, 0, 0)
+        # Further north, so further along -z.
+        assert z1 == pytest.approx(-math.radians(0.001) * 6_371_000.0, abs=0.1)
 
     def test_the_osm_class_decides_the_road_type(self):
         for highway, expected in [
@@ -197,20 +200,19 @@ class TestRoads:
             city = convert(self._two_buildings_and_a_street(highway), *PUNE, extent_m=1200)
             assert city.roads == []
 
-    def test_a_street_is_not_duplicated_between_the_same_pair(self):
-        elements = self._two_buildings_and_a_street()
-        elements.append(way(201, [40, 41], {"highway": "primary"}))
-
-        assert len(convert(elements, *PUNE, extent_m=1200).roads) == 1
-
-    def test_a_street_looping_back_to_one_building_is_dropped(self):
-        # The viewer's roads connect two buildings; a self-link is not a road.
-        a_nodes, a_ids = square(1, PUNE[0], PUNE[1])
-        elements = a_nodes + [
-            way(100, a_ids, {"building": "yes"}),
-            way(200, [1, 2], {"highway": "residential"}),
+    def test_a_street_needs_no_building_at_either_end(self):
+        elements = [
+            node(40, PUNE[0], PUNE[1]), node(41, PUNE[0] + 0.001, PUNE[1]),
+            way(200, [40, 41], {"highway": "residential", "name": "Law College Road"}),
         ]
+        roads = convert(elements, *PUNE, extent_m=1200).roads
+        assert [r["name"] for r in roads] == ["Law College Road"]
 
+    def test_a_street_wholly_off_the_site_is_dropped(self):
+        elements = [
+            node(40, PUNE[0] + 0.1, PUNE[1]), node(41, PUNE[0] + 0.101, PUNE[1]),
+            way(200, [40, 41], {"highway": "residential"}),
+        ]
         assert convert(elements, *PUNE, extent_m=1200).roads == []
 
     def test_road_length_follows_the_way_rather_than_its_endpoints(self):

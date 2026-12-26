@@ -13,6 +13,7 @@ import {sampleAlongPath} from '../../utils/roadGeometry';
 import { levelAt, corridorSection } from '../../utils/corridor';
 import { distanceToNearestBuilding } from '../../utils/buildingCollision';
 import { RoadNetwork } from '../../utils/roadNetwork';
+import { roundaboutRadii } from '../../utils/roadCrossings';
 import { useRoadNetwork } from '../../hooks/useRoadNetwork';
 
 interface InstancedStreetAssetsProps {
@@ -76,12 +77,9 @@ function jitter(i: number, salt: number): number {
 /**
  * Place furniture along the roads, on the pavement.
  *
- * Positions come from the *routed* centre-line, not from the straight line
- * between the two buildings a road connects. Roads bend around buildings, so
- * on anything but a dead-straight link the old spacing strung lamps and
- * benches out across open ground on the chord while the carriageway curved
- * away from them. Taking the path also means the perpendicular turns with the
- * road, so the kerb offset stays a kerb offset around a bend.
+ * Taken from the street's own line, so the kerb offset turns with it round a
+ * bend, and kept out of its junctions: there the footway turns the corner, and
+ * a lamp every thirty metres would stand on the other street's tarmac.
  */
 function generateAssetPositions(
   network: RoadNetwork,
@@ -92,6 +90,13 @@ function generateAssetPositions(
   const positions: THREE.Vector3[] = [];
   const rotations: number[] = [];
 
+  const junctions = network.crossings.map(c => ({
+    x: c.point.x,
+    z: c.point.y,
+    // The ring's outer edge, or the corners' reach past the carriageways.
+    clear: c.style === 'roundabout' ? roundaboutRadii(c).outer + 3 : c.junctionWidth
+  }));
+
   for (const entry of network.roads) {
     // Measured from this road's own kerb, not from a one-size-fits-all figure.
     const offset =
@@ -99,7 +104,7 @@ function generateAssetPositions(
       corridorSection(entry.road.type).footwayWidth * kerbFactor;
 
     for (const { point, tangent } of sampleAlongPath(entry.path, spacing)) {
-      // Left-hand normal in plan; the two sides are the two pavements.
+      // Right-hand normal in plan; the two sides are the two pavements.
       const perpendicular = new THREE.Vector2(-tangent.y, tangent.x);
 
       for (const side of [1, -1]) {
@@ -113,6 +118,7 @@ function generateAssetPositions(
           inside the larger buildings.
         */
         if (distanceToNearestBuilding(x, z, locations) < corridorSection(entry.road.type).footwayWidth) continue;
+        if (junctions.some(j => Math.hypot(j.x - x, j.z - z) < j.clear)) continue;
         // Trees grow beside the footway, and over a river there is no beside.
         if (kerbFactor > 1 && waterDepthAt(x, z) > 0) continue;
 

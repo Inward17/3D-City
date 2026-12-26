@@ -9,7 +9,7 @@ import { corridorSection } from '../../utils/corridor';
 import { elevationAt } from '../../utils/terrain';
 import { useRoadNetwork } from '../../hooks/useRoadNetwork';
 import { useAssignment } from '../../hooks/useAssignment';
-import { congestionColour, worstSaturationByRoad } from '../../utils/assignment';
+import { congestionColour, worstSaturationByLink } from '../../utils/assignment';
 import { structureSpans, pointAlong } from '../../utils/roadCrossings';
 import { GROUND_LAYER, groundLayer } from '../../utils/groundLayers';
 import { surface as pbr } from '../../render/surface';
@@ -34,15 +34,19 @@ function surfaceColours() {
   };
 }
 
+/** Part of a street, in metres along it, and how full it is. */
+interface Stretch { from: number; to: number; saturation: number }
+
 /** Data colours are read off, so the overlay gets no texture. */
 const PLAIN = {};
 
 function RoadMesh({
-  road, path, saturation, bridges, gaps
+  road, path, congestion, bridges, gaps
 }: {
   road: Road;
   path: Vector3[];
-  saturation: number | null;
+  /** Volume over capacity for each stretch, or null with the overlay off. */
+  congestion: Stretch[] | null;
   /**
    * Crossings this road is carried over.
    *
@@ -73,16 +77,23 @@ function RoadMesh({
   */
   const groundEpoch = useCityStore(s => s.groundEpoch);
 
-  const { surface, markings, footways, banks } = useMemo(() => {
+  const { surfaces, markings, footways, banks } = useMemo(() => {
     if (path.length < 2) {
-      return { surface: null, markings: null, footways: [], banks: [] };
+      return { surfaces: [], markings: null, footways: [], banks: [] };
     }
 
     const section = corridorSection(road.type);
     // `null` height means "use each point's own y", so a road that has been
     // lifted over a crossing carries its deck profile into the geometry.
     return {
-      surface: createRoadRibbon(path, section.carriagewayWidth, null, gaps.carriageway, gaps.raised),
+      // One ribbon, or one per stretch with the overlay on: each is the whole
+      // street with everything but its own stretch left out.
+      surfaces: (congestion ?? [{ from: 0, to: Infinity, saturation: 0 }]).flatMap(({ from, to, saturation }) => {
+        const geometry = createRoadRibbon(
+          path, section.carriagewayWidth, null, [...gaps.carriageway, [-1, from], [to, Infinity]], gaps.raised
+        );
+        return geometry ? [{ geometry, saturation }] : [];
+      }),
       markings: road.type === 'residential'
         ? null
         : createCentreLine(path, ROAD_MARKING_Y - ROAD_SURFACE_Y, undefined, undefined, undefined, gaps.sides),
@@ -126,17 +137,17 @@ function RoadMesh({
      groundEpoch is not read here: it is the version of the module-level
      terrain that `elevationAt` samples, which the linter cannot see. Without
      it this memo never notices the ground being excavated underneath it. */
-  }, [path, road.type, bridges, gaps, groundEpoch]);
+  }, [path, road.type, bridges, gaps, congestion, groundEpoch]);
 
   // Generated geometry isn't garbage collected with the component.
   useEffect(() => () => {
-    surface?.dispose();
+    for (const { geometry } of surfaces) geometry.dispose();
     markings?.dispose();
     for (const footway of footways) footway.dispose();
     for (const bank of banks) bank.dispose();
-  }, [surface, markings, footways, banks]);
+  }, [surfaces, markings, footways, banks]);
 
-  if (!surface) return null;
+  if (surfaces.length === 0) return null;
 
   const c = surfaceColours();
 
@@ -146,7 +157,7 @@ function RoadMesh({
     surface is deliberately flattened to matte here so the banding reads as
     data rather than as wet asphalt.
   */
-  const tarmac = saturation === null ? c.tarmac : congestionColour(saturation);
+  const overlay = congestion !== null;
 
   return (
     <group>
@@ -162,16 +173,17 @@ function RoadMesh({
         </mesh>
       ))}
 
-      <mesh geometry={surface} receiveShadow castShadow>
-        <meshStandardMaterial
-          {...groundLayer(GROUND_LAYER.road)}
-          {...(saturation === null ? pbr(`road-${road.type}`) : PLAIN)}
-          key={saturation === null ? 'tarmac' : 'overlay'}
-          color={tarmac}
-          roughness={saturation === null ? c.roughness : 0.9}
-          metalness={saturation === null ? c.metalness : 0}
-        />
-      </mesh>
+      {surfaces.map(({ geometry, saturation }, i) => (
+        <mesh key={`${overlay}-${i}`} geometry={geometry} receiveShadow castShadow>
+          <meshStandardMaterial
+            {...groundLayer(GROUND_LAYER.road)}
+            {...(overlay ? PLAIN : pbr(`road-${road.type}`))}
+            color={overlay ? congestionColour(saturation) : c.tarmac}
+            roughness={overlay ? 0.9 : c.roughness}
+            metalness={overlay ? 0 : c.metalness}
+          />
+        </mesh>
+      ))}
 
       {markings && (
         <mesh geometry={markings} receiveShadow>
@@ -343,8 +355,8 @@ function BridgeStructure({ entry }: { entry: NetworkRoad }) {
 export function RoadsLayer({ locations, roads }: RoadsLayerProps) {
 
   /*
-    Route every road around the buildings, then look for places two roads cross
-    mid-span and lift one of them onto a bridge. Both passes have to happen here
+    Lay every street on the ground, then look for places two of them cross and
+    lift one onto a bridge where asked. Both passes have to happen here
     rather than inside each road, because a crossing is a property of the pair.
   */
   const network = useRoadNetwork(locations, roads);
@@ -352,14 +364,20 @@ export function RoadsLayer({ locations, roads }: RoadsLayerProps) {
 
   const gapsByRoad = useMemo(() => roadGaps(network), [network]);
 
-  // Volume/capacity per road, for the congestion overlay. Both directions
-  // collapse to the worse of the two: a road is a problem if either way is.
+  // Volume/capacity per stretch, for the congestion overlay. Both directions
+  // collapse to the worse of the two: it is a problem if either way is.
   const showCongestion = useCityStore(s => s.showCongestion);
   const assignment = useAssignment(locations, roads);
-  const saturation = useMemo(
-    () => (showCongestion ? worstSaturationByRoad(assignment) : null),
-    [showCongestion, assignment]
-  );
+  const congestion = useMemo(() => {
+    if (!showCongestion) return null;
+    const worst = worstSaturationByLink(assignment);
+    const byRoad = new Map<string, Stretch[]>();
+    for (const link of network.links) {
+      const stretch = { from: link.start, to: link.end, saturation: worst.get(link.id) ?? 0 };
+      byRoad.set(link.roadId, [...(byRoad.get(link.roadId) ?? []), stretch]);
+    }
+    return byRoad;
+  }, [showCongestion, assignment, network]);
 
   return (
     <>
@@ -368,7 +386,7 @@ export function RoadsLayer({ locations, roads }: RoadsLayerProps) {
           key={`road-${entry.road.id}`}
           road={entry.road}
           path={entry.path}
-          saturation={saturation ? saturation.get(entry.road.id) ?? 0 : null}
+          congestion={congestion?.get(entry.road.id) ?? null}
           bridges={entry.bridges}
           gaps={gapsByRoad.get(entry.road.id) ?? NO_GAPS}
         />

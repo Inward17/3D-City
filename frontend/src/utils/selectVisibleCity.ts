@@ -9,8 +9,8 @@ import { Location, Road } from '../types/city';
  *  - A location with no zone is user-placed and is always shown. Filtering on
  *    `activeSectors.includes(zone || '')` used to drop every freshly placed
  *    building, which is why placement looked like it did nothing.
- *  - A road is only drawn when both of its endpoints are visible, otherwise it
- *    renders as a line to nowhere.
+ *  - Every street is drawn. Streets are laid out before the buildings, so
+ *    switching a sector off empties its blocks and leaves the city's layout.
  */
 export function selectVisibleCity(
   locations: Location[],
@@ -21,10 +21,5 @@ export function selectVisibleCity(
     location => !location.zone || activeSectors.includes(location.zone)
   );
 
-  const visibleIds = new Set(visibleLocations.map(loc => loc.id));
-  const visibleRoads = roads.filter(
-    road => visibleIds.has(road.from) && visibleIds.has(road.to)
-  );
-
-  return { locations: visibleLocations, roads: visibleRoads };
+  return { locations: visibleLocations, roads };
 }

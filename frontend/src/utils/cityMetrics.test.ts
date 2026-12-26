@@ -13,8 +13,7 @@ const loc = (over: Partial<Location> = {}): Location => ({
 
 const road = (from: string, to: string, over: Partial<Road> = {}): Road => ({
   id: `${from}-${to}`,
-  from,
-  to,
+  path: [[-50, 0], [50, 0]],
   distance: 100,
   type: 'secondary',
   ...over
@@ -175,11 +174,5 @@ describe('computeCityMetrics', () => {
     expect(m.totals.connectedShare).toBe(0);
     expect(m.totals.averageConnectivity).toBe(0);
     expect(m.sectorData).toEqual([]);
-  });
-
-  it('ignores roads pointing at buildings that no longer exist', () => {
-    const m = computeCityMetrics(locations, [road('a', 'ghost')], sectors, 12);
-    // 'a' still gains a connection; the dangling end is simply not counted.
-    expect(m.totals.isolatedBuildings).toBe(2);
   });
 });

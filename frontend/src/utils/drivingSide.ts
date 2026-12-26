@@ -112,11 +112,12 @@ export function driveSideRegion(latitude: number, longitude: number): string | n
 /**
  * Lateral sign for a vehicle, relative to its own direction of travel.
  *
- * Applied to the left-hand normal of the tangent, so +1 puts a vehicle on the
- * left of the way it is going.
+ * Applied to the normal (-z, x) of the tangent. North is -z here, so that is
+ * the *right* of the way it is going: heading east it points south. It was
+ * taken for the left, and every country drove on the wrong side.
  */
 export function drivingSide(side: DriveOn): 1 | -1 {
-  return side === 'left' ? 1 : -1;
+  return side === 'left' ? -1 : 1;
 }
 
 /**
@@ -127,5 +128,5 @@ export function drivingSide(side: DriveOn): 1 | -1 {
  * side is the far side of the arm's own axis.
  */
 export function approachSide(side: DriveOn): 1 | -1 {
-  return side === 'left' ? -1 : 1;
+  return side === 'left' ? 1 : -1;
 }

@@ -1,3 +1,4 @@
+import { validStreet } from '../utils/streets';
 import { Location, Road } from '../types/city';
 import { DEFAULT_API_BASE } from './terrainApi';
 import { CrossingStyle } from '../utils/roadCrossings';
@@ -113,5 +114,5 @@ export const importFromOsm = (
 export function isStoredCity(value: unknown): value is StoredCity {
   if (typeof value !== 'object' || value === null) return false;
   const city = value as Partial<StoredCity>;
-  return Array.isArray(city.locations) && Array.isArray(city.roads);
+  return Array.isArray(city.locations) && Array.isArray(city.roads) && city.roads.every(validStreet);
 }

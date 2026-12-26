@@ -3,8 +3,11 @@ import { Road, Location } from '../types/city';
 import { pavementWidthFor } from './scale';
 
 export { pavementWidthFor };
-import { NetworkRoad } from './roadNetwork';
+import { RoadNetwork } from './roadNetwork';
+import { BRIDGE_RAMP, bridgeSpans, roundaboutRadii, slicePath } from './roadCrossings';
+import { streetLength } from './streets';
 import { buildingCapacity, occupancyFactor } from './cityMetrics';
+import { elevationAt } from './terrain';
 import { levelAt, corridorSection, KERB_HEIGHT } from './corridor';
 
 export { KERB_HEIGHT };
@@ -59,7 +62,7 @@ export function footpathCentreline(
       continue;
     }
 
-    // Left-hand normal in the ground plane.
+    // Right-hand normal in the ground plane.
     const x = path[i].x + (-dz / length) * offset;
     const z = path[i].z + (dx / length) * offset;
 
@@ -104,65 +107,75 @@ export interface Footway {
 /**
  * The footways of a network, with a population for each.
  *
- * Numbers come from the buildings a footway runs between and the hour of the
+ * Numbers come from the buildings that front the street and the hour of the
  * day, through the same occupancy curves the vehicle demand uses. So a street
  * of offices is busy on foot at nine and empty at midnight, and the pavements
  * fill and empty for the same reason the roads do rather than on a timer of
  * their own.
  */
 export function footwaysFor(
-  network: NetworkRoad[],
+  network: RoadNetwork,
   locations: Location[],
   hour: number,
   density: number
 ): Footway[] {
-  const byId = new Map(locations.map(l => [l.id, l]));
   const footways: Footway[] = [];
+  const rings = network.crossings
+    .filter(c => c.style === 'roundabout')
+    .map(c => ({ x: c.point.x, z: c.point.y, radius: roundaboutRadii(c).outer + 1.5 }));
 
-  for (const entry of network) {
-    // A bridge deck has no footway in this model: the ramps are structures,
-    // and putting pedestrians on them implies a crossing that is not drawn.
-    if (entry.bridges.length > 0) continue;
-
-    const from = byId.get(entry.fromId);
-    const to = byId.get(entry.toId);
-    if (!from || !to) continue;
+  for (const entry of network.roads) {
+    // People on the street are a share of the people in the buildings along
+    // it, at this hour, divided between its two footways.
+    const activity = locations.reduce((sum, building) =>
+      network.access.get(building.id)?.roadId !== entry.road.id ? sum
+        : sum + buildingCapacity(building) * occupancyFactor(building.type, Math.floor(hour), building.zone), 0);
 
     /*
-      People on the street are a share of the people in the buildings at each
-      end, at this hour. Divided between the two footways, and between this
-      street and every other one those buildings are on.
+      Nobody walks on a bridge or its ramps in this model: that implies a
+      footbridge that is not drawn. The street either side still has people.
     */
-    const activity = [from, to].reduce((sum, building) => {
-      const capacity = buildingCapacity(building);
-      return sum + capacity * occupancyFactor(
-        building.type, Math.floor(hour), building.zone
-      );
-    }, 0);
-
-    let length = 0;
-    for (let i = 1; i < entry.path.length; i++) {
-      length += entry.path[i].distanceTo(entry.path[i - 1]);
+    const total = streetLength(entry.road.path);
+    const stretches: Array<[number, number]> = [];
+    let from = 0;
+    for (const span of bridgeSpans(entry.path, entry.bridges)) {
+      stretches.push([from, span.from - BRIDGE_RAMP]);
+      from = span.to + BRIDGE_RAMP;
     }
-    if (length <= 0) continue;
+    stretches.push([from, total]);
 
     const width = corridorSection(entry.road.type).footwayWidth;
 
-    for (const side of [1, -1] as const) {
-      footways.push({
-        line: footpathCentreline(entry.path, entry.road.type, side),
-        length,
-        width,
-        /*
-          Bounded per side so one enormous building cannot pack a pavement
-          solid, and so a long street is not given the same crowd as a short
-          one — people spread along a footway, they do not stack at its end.
-        */
-        walkers: Math.max(0, Math.min(
-          Math.round(length / 12),
-          Math.round((activity * density) / 220)
-        ))
-      });
+    for (const [start, end] of stretches) {
+      const length = end - start;
+      if (length < 10) continue;
+      const path = slicePath(entry.path, start, end);
+
+      for (const side of [1, -1] as const) {
+        const line = footpathCentreline(path, entry.road.type, side);
+        // Round the outside of a roundabout, not across its ring.
+        for (const p of line) for (const ring of rings) {
+          const d = Math.hypot(p.x - ring.x, p.z - ring.z);
+          if (d === 0 || d >= ring.radius) continue;
+          p.x = ring.x + ((p.x - ring.x) * ring.radius) / d;
+          p.z = ring.z + ((p.z - ring.z) * ring.radius) / d;
+          p.y = elevationAt(p.x, p.z) + KERB_HEIGHT;
+        }
+        footways.push({
+          line,
+          length,
+          width,
+          /*
+            Bounded per side so one enormous building cannot pack a pavement
+            solid, and shared out by length, so a street cut by a bridge does
+            not gain people for having two halves.
+          */
+          walkers: Math.max(0, Math.min(
+            Math.round(length / 12),
+            Math.round((activity * density * length) / total / 220)
+          ))
+        });
+      }
     }
   }
 

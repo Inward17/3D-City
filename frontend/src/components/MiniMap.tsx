@@ -36,20 +36,20 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
 
   /** Square bounds keep the aspect ratio honest instead of stretching the city. */
   const bounds = useMemo(() => {
-    if (locations.length === 0) {
+    if (locations.length === 0 && roads.length === 0) {
       return { minX: -300, maxX: 300, minZ: -300, maxZ: 300 };
     }
-    const xs = locations.map(l => l.position[0]);
-    const zs = locations.map(l => l.position[2]);
+    const xs = [...locations.map(l => l.position[0]), ...roads.flatMap(r => r.path.map(p => p[0]))];
+    const zs = [...locations.map(l => l.position[2]), ...roads.flatMap(r => r.path.map(p => p[1]))];
     const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
     const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
     const half = Math.max(
       60,
       (Math.max(...xs) - Math.min(...xs)) / 2,
       (Math.max(...zs) - Math.min(...zs)) / 2
-    ) * 1.15;
+    ) * 1.05;
     return { minX: cx - half, maxX: cx + half, minZ: cz - half, maxZ: cz + half };
-  }, [locations]);
+  }, [locations, roads]);
 
   const worldToCanvas = useCallback(
     (x: number, z: number): [number, number] => {
@@ -95,15 +95,12 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
     ctx.strokeStyle = isDarkMode ? 'rgba(148,163,184,0.5)' : 'rgba(71,85,105,0.45)';
     ctx.lineCap = 'round';
     roads.forEach(road => {
-      const from = locations.find(l => l.id === road.from);
-      const to = locations.find(l => l.id === road.to);
-      if (!from || !to) return;
       ctx.lineWidth = road.type === 'main' ? 2.5 : road.type === 'secondary' ? 1.8 : 1.1;
-      const [fx, fz] = worldToCanvas(from.position[0], from.position[2]);
-      const [tx, tz] = worldToCanvas(to.position[0], to.position[2]);
       ctx.beginPath();
-      ctx.moveTo(fx, fz);
-      ctx.lineTo(tx, tz);
+      road.path.forEach(([x, z], i) => {
+        const at = worldToCanvas(x, z);
+        if (i === 0) ctx.moveTo(...at); else ctx.lineTo(...at);
+      });
       ctx.stroke();
     });
 
