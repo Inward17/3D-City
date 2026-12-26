@@ -11,14 +11,17 @@ export function UILayer({ locations }: UILayerProps) {
 
   return (
     <>
-      {/* Dynamic tooltips for locations */}
-      {locations.map((location) => (
+      {/*
+        The selected building's label, and no other. Every building used to keep
+        an invisible one, each casting a ray through the whole city whenever the
+        camera moved: a still view ran at 97 frames a second, a moving one at 15.
+      */}
+      {locations.filter(location => location.id === selectedLocation?.id).map((location) => (
         <group key={`tooltip-${location.id}`} position={location.position as [number, number, number]}>
           <Html
             position={[0, 4, 0]}
             center
             distanceFactor={10}
-            occlude
             style={{
               pointerEvents: 'none',
               opacity: selectedLocation?.id === location.id ? 1 : 0,

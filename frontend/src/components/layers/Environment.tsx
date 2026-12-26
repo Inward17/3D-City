@@ -1,88 +1,96 @@
-import { useMemo, useEffect } from 'react';
-import { useThree } from '@react-three/fiber';
+import { useMemo, useEffect, useRef } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import { Stars } from '@react-three/drei';
-import { skyPalette } from './skyPalette';
+import '../../render/atmosphere';
+import { surfaceUniforms } from '../../render/surface';
+import { Sky, SkyLook } from './Sky';
+import { SkyPalette, skyPalette } from './skyPalette';
 import { useCityStore } from '../../store/cityStore';
-import { sunPosition } from '../../utils/solar';
+import { useSun } from '../../hooks/useSun';
 import * as THREE from 'three';
 
-/**
- * Sun elevation for a given hour. 6 = sunrise, 12 = noon, 18 = sunset.
- * Returns a unit-ish vector scaled out to sky distance.
- */
 /** How far out the light is placed; only the direction carries meaning. */
-const SUN_DISTANCE = 400;
-
-/** Comfortably inside the camera's 6000 m far plane, outside the ground mesh. */
-const DOME_RADIUS = 4500;
+const SUN_DISTANCE = 900;
 
 /**
- * The sky: a vertical gradient on the inside of a dome.
+ * The key light, with its shadow map spent where the camera is looking.
  *
- * Replaces drei's `<Sky>`, which renders the Preetham atmospheric model. That
- * model is calibrated for a sun low enough to scatter, and this app's default
- * site is Pune — where the noon sun stands 89° above the horizon. Evaluated at
- * that elevation it returns #f7fafb at the zenith: a white sky. It is not a
- * matter of tuning, either; three's own example parameters give #fbfdfd there,
- * and dropping the exposure to 0.25 still only reaches #eaeff2. The model is
- * simply outside its useful range with the sun overhead, which is precisely
- * where this app spends most of its time.
+ * One map used to cover a fixed 900 m square, which is half a metre a texel
+ * however close the view: at street level a lamp post's shadow was a blur and
+ * a railing had none. The covered square now follows what the camera looks at
+ * and shrinks as it moves in, so a close view gets shadows to match.
  *
- * A gradient cannot claim to be physically derived, but it is predictable at
- * every sun angle, and it extends to rain, snow and night — all of which
- * previously fell back to a flat background colour.
+ * It moves in whole texels, and its size in steps. Sliding smoothly would
+ * resample every shadow edge each frame and set the whole city shimmering.
  */
-function SkyDome({ zenith, horizon }: { zenith: string; horizon: string }) {
-  const geometry = useMemo(() => {
-    const sphere = new THREE.SphereGeometry(DOME_RADIUS, 32, 16);
-    const position = sphere.attributes.position;
-    const colours = new Float32Array(position.count * 3);
+function KeyLight({ direction, intensity, color, size }: {
+  direction: THREE.Vector3; intensity: number; color: string; size: number;
+}) {
+  const light = useRef<THREE.DirectionalLight>(null);
+  const target = useMemo(() => new THREE.Object3D(), []);
+  const scratch = useMemo(() => ({
+    focus: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3()
+  }), []);
 
-    const top = new THREE.Color(zenith);
-    const bottom = new THREE.Color(horizon);
-    const mixed = new THREE.Color();
+  useFrame(({ camera }) => {
+    if (!light.current) return;
+    const { focus, right, up } = scratch;
+    const controls = useCityStore.getState().cameraState.controls;
+    focus.copy(controls?.target ?? focus.set(0, 0, 0));
+    const distance = camera.position.distanceTo(focus);
 
-    for (let i = 0; i < position.count; i++) {
-      /*
-        Blend by height up the dome, eased so the gradient concentrates near
-        the horizon the way the real sky's does, instead of spreading evenly
-        and leaving the band visible halfway up.
-      */
-      const up = Math.max(0, position.getY(i) / DOME_RADIUS);
-      mixed.copy(bottom).lerp(top, Math.pow(up, 0.55));
+    const step = 1.3;
+    const wanted = Math.min(760, Math.max(70, distance * 1.05));
+    const half = step ** Math.ceil(Math.log(wanted) / Math.log(step));
+    const texel = (half * 2) / size;
 
-      colours[i * 3] = mixed.r;
-      colours[i * 3 + 1] = mixed.g;
-      colours[i * 3 + 2] = mixed.b;
+    // Axes of the shadow map, as three's lookAt will lay them out.
+    right.crossVectors(THREE.Object3D.DEFAULT_UP, direction);
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+    right.normalize();
+    up.crossVectors(direction, right);
+    const snap = (axis: THREE.Vector3) => {
+      const along = focus.dot(axis);
+      focus.addScaledVector(axis, Math.round(along / texel) * texel - along);
+    };
+    snap(right);
+    snap(up);
+
+    target.position.copy(focus);
+    target.updateMatrixWorld();
+    light.current.position.copy(focus).addScaledVector(direction, SUN_DISTANCE);
+
+    const camera2 = light.current.shadow.camera;
+    if (camera2.right !== half) {
+      camera2.left = camera2.bottom = -half;
+      camera2.right = camera2.top = half;
+      camera2.updateProjectionMatrix();
+      light.current.shadow.normalBias = texel * 1.6;
     }
-
-    sphere.setAttribute('color', new THREE.BufferAttribute(colours, 3));
-    return sphere;
-  }, [zenith, horizon]);
-
-  useEffect(() => () => geometry.dispose(), [geometry]);
+  });
 
   return (
-    <mesh geometry={geometry} frustumCulled={false}>
-      <meshBasicMaterial
-        vertexColors
-        side={THREE.BackSide}
-        fog={false}
-        depthWrite={false}
-        /*
-          Untone-mapped, so the horizon is exactly the colour the fog is —
-          which is also set without tone mapping, as a clear colour. Matching
-          them is what removes the visible band where the ground's fogged edge
-          met the sky.
-        */
-        toneMapped={false}
+    <>
+      <primitive object={target} />
+      <directionalLight
+        // A light's shadow map cannot be resized once made.
+        key={size}
+        ref={light}
+        target={target}
+        intensity={intensity}
+        color={color}
+        castShadow
+        shadow-mapSize={[size, size]}
+        shadow-camera-near={1}
+        shadow-camera-far={SUN_DISTANCE * 2}
+        shadow-bias={-0.0003}
       />
-    </mesh>
+    </>
   );
 }
 
 export function EnvironmentLayer() {
-  const { timeOfDay, weather, latitude, dayOfYear } = useCityStore();
+  const { weather, graphics, showGeoMap } = useCityStore();
   const { scene } = useThree();
 
   /*
@@ -91,117 +99,110 @@ export function EnvironmentLayer() {
     sunset now move with the season and the latitude, so the shadows a building
     casts are the ones it will actually cast.
   */
-  const sun = useMemo(
-    () => sunPosition(latitude, dayOfYear, timeOfDay),
-    [latitude, dayOfYear, timeOfDay]
-  );
-
+  const { sun, darkness } = useSun();
   const isNight = !sun.isUp;
-  // Low sun: warm light and long shadows, whatever the clock says.
-  const isGolden = sun.isUp && sun.elevation < 12;
 
-  const sunPositionVector = useMemo<[number, number, number]>(
-    () => [
-      sun.direction[0] * SUN_DISTANCE,
+  const direction = useMemo(
+    () => new THREE.Vector3(
+      sun.direction[0],
       // Keep the light above the horizon after dark so the moonlight stand-in
       // still shapes the buildings instead of lighting them from underneath.
-      Math.max(sun.direction[1], 0.25) * SUN_DISTANCE,
-      sun.direction[2] * SUN_DISTANCE
-    ],
+      Math.max(sun.direction[1], sun.isUp ? 0.03 : 0.35),
+      sun.direction[2]
+    ).normalize(),
     [sun]
   );
 
-  /*
-    Night used to bottom out around 0.28 ambient with a 0.1 sun and a near-black
-    fog colour, which crushed the whole city into an unreadable silhouette.
-    The floor is now high enough to keep facades and streets legible while
-    still reading clearly as night.
-  */
-  const ambientIntensity = useMemo(() => {
-    let base = isNight ? 0.62 : 0.55;
-    if (weather === 'rain') base *= 0.8;
-    if (weather === 'snow') base *= 1.05;
-    return base;
-  }, [isNight, weather]);
-
   const sunIntensity = useMemo(() => {
-    // At night this stands in for moonlight: enough to shape the buildings.
-    let base = isNight ? 0.45 : isGolden ? 1.5 : 2.2;
-    if (weather === 'rain') base *= 0.5;
-    if (weather === 'snow') base *= 0.7;
+    // Through more and more air as it sinks; then, once it is properly dark,
+    // moonlight: enough to shape the buildings.
+    let base = sun.isUp ? 3.4 * (0.35 + 0.65 * Math.min(1, sun.elevation / 14)) : 0.55 * darkness;
+    if (weather === 'rain') base *= isNight ? 0.6 : 0.16;
+    if (weather === 'snow') base *= isNight ? 0.9 : 0.34;
     return base;
-  }, [isNight, isGolden, weather]);
+  }, [sun, darkness, isNight, weather]);
 
-  const sunColor = isNight ? '#aebde8' : isGolden ? '#ffb375' : '#fff6e8';
+  /*
+    Warmth comes on with the sun's height rather than at a threshold. Lower sun
+    shines through more air, which takes the blue out first.
+  */
+  const sunColor = useMemo(() => {
+    if (isNight) return '#aebde8';
+    const low = 1 - Math.min(1, Math.max(0, sun.elevation / 28));
+    return `#${new THREE.Color('#fff3e2').lerp(new THREE.Color('#ff9a4d'), low ** 1.5).getHexString()}`;
+  }, [isNight, sun.elevation]);
 
-  const config = useMemo(
-    () => skyPalette(weather, isNight, isGolden),
-    [weather, isNight, isGolden]
-  );
+  // Day fades to gold and gold to night, instead of switching at a threshold.
+  const config = useMemo(() => {
+    const gold = Math.min(1, Math.max(0, (20 - sun.elevation) / 14));
+    const mix = (a: SkyPalette, b: SkyPalette, t: number): SkyPalette => {
+      const blend = (x: string, y: string) => `#${new THREE.Color(x).lerp(new THREE.Color(y), t).getHexString()}`;
+      return {
+        horizon: blend(a.horizon, b.horizon), zenith: blend(a.zenith, b.zenith),
+        near: a.near + (b.near - a.near) * t, far: a.far + (b.far - a.far) * t
+      };
+    };
+    const lit = mix(skyPalette(weather, false, false), skyPalette(weather, false, true), gold);
+    return mix(lit, skyPalette('clear', true, false), darkness);
+  }, [weather, sun.elevation, darkness]);
+
+  const look = useMemo<SkyLook>(() => ({
+    zenith: config.zenith,
+    horizon: config.horizon,
+    direction: direction.toArray() as [number, number, number],
+    light: new THREE.Color(sunColor).multiplyScalar(sunIntensity),
+    night: isNight,
+    cloud: weather === 'clear' ? (isNight ? 0.25 : 0.42) : 1
+  }), [config, direction, sunColor, sunIntensity, isNight, weather]);
+
+  // Weather soaks in and dries out over a few seconds rather than switching.
+  const showContours = useCityStore(s => s.showContours);
+  useFrame((_, delta) => {
+    const ease = Math.min(1, delta * 1.2);
+    surfaceUniforms.uTime.value += Math.min(delta, 0.1);
+    surfaceUniforms.uWet.value += ((weather === 'rain' ? 1 : 0) - surfaceUniforms.uWet.value) * ease;
+    surfaceUniforms.uSnow.value += ((weather === 'snow' ? 1 : 0) - surfaceUniforms.uSnow.value) * ease;
+    surfaceUniforms.uContours.value = showContours ? 1 : 0;
+  });
 
   useEffect(() => {
     scene.fog = new THREE.Fog(config.horizon, config.near, config.far);
     // Backs the dome, so anything it does not cover still matches the horizon
     // rather than showing the page through a transparent canvas.
-    scene.background = new THREE.Color(config.horizon);
+    // Over the map there is nothing to back: the map is the ground and sky.
+    scene.background = showGeoMap ? null : new THREE.Color(config.horizon);
 
     return () => {
       scene.fog = null;
     };
-  }, [scene, config]);
+  }, [scene, config, showGeoMap]);
 
   return (
     <>
-      <ambientLight intensity={ambientIntensity} color={isNight ? '#5b6b8f' : '#ffffff'} />
-
-      {/* Key light / sun. Shadow frustum sized to the city rather than the old
-          ±100 box, which clipped shadows off most of the map. */}
-      <directionalLight
-        position={sunPositionVector}
+      {/* First, because the haze reads the sun from the first directional light. */}
+      <KeyLight
+        direction={direction}
         intensity={sunIntensity}
         color={sunColor}
-        castShadow
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-near={1}
-        shadow-camera-far={1400}
-        shadow-camera-left={-450}
-        shadow-camera-right={450}
-        shadow-camera-top={450}
-        shadow-camera-bottom={-450}
-        shadow-bias={-0.0005}
-        shadow-normalBias={0.6}
+        size={graphics === 'high' ? 4096 : 2048}
       />
 
-      {/* Sky bounce: cool from above, warm ground reflection below. */}
+      {/*
+        A little light from nowhere. The sky does the ambient lighting now; this
+        only keeps the city legible after dark, which matters more here than
+        how dark a night really is.
+      */}
+      <ambientLight intensity={0.12 + darkness * 1.25} color={isNight ? '#6b7ba3' : '#dfe9f5'} />
       <hemisphereLight
         color={isNight ? '#4a5f8f' : '#bfe0ff'}
         groundColor={isNight ? '#2a3550' : '#6b7d5a'}
-        intensity={isNight ? 0.75 : 0.7}
+        intensity={0.22 + darkness * 1.1}
       />
 
-      {/* Subtle fill from the opposite side so shadowed faces aren't dead black. */}
-      <directionalLight
-        position={[-sunPositionVector[0], 180, -sunPositionVector[2]]}
-        intensity={isNight ? 0.32 : 0.35}
-        color={isNight ? '#7d92c4' : '#cfe4ff'}
-      />
+      <Sky look={look} visible={!showGeoMap} />
 
-      <SkyDome zenith={config.zenith} horizon={config.horizon} />
-
-      {isNight && weather === 'clear' && (
+      {darkness > 0.6 && weather === 'clear' && (
         <Stars radius={800} depth={120} count={2500} factor={5} saturation={0} fade speed={0.4} />
-      )}
-
-      {/* Street-level sodium glow at night, spread across the map rather than
-          concentrated on the centre block. */}
-      {isNight && (
-        <>
-          <pointLight position={[0, 70, 0]} intensity={2.6} color="#ffca6b" distance={700} decay={1.4} />
-          <pointLight position={[230, 55, 230]} intensity={1.7} color="#ffb45c" distance={560} decay={1.4} />
-          <pointLight position={[-230, 55, -230]} intensity={1.7} color="#ffb45c" distance={560} decay={1.4} />
-          <pointLight position={[230, 55, -230]} intensity={1.4} color="#ffbe72" distance={520} decay={1.4} />
-          <pointLight position={[-230, 55, 230]} intensity={1.4} color="#ffbe72" distance={520} decay={1.4} />
-        </>
       )}
     </>
   );

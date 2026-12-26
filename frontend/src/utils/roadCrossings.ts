@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Location, Road } from '../types/city';
 import { ROAD_WIDTH, ROAD_SURFACE_Y } from './scale';
-import { elevationAt, EARTHWORK_BATTER } from './terrain';
+import { elevationAt, waterDepthAt, EARTHWORK_BATTER } from './terrain';
 import { corridorSection } from './corridor';
 import { distanceToNearestBuilding } from './buildingCollision';
 
@@ -492,6 +492,42 @@ export function bridgeSpans(
   }
 
   return spans;
+}
+
+/** Clear of the bank at each end before the ground carries the road again. */
+const ABUTMENT = 8;
+
+/**
+ * Every stretch of a road that stands on structure: over other roads, and over
+ * water. A river is bridged wherever the road's centre-line is wet, whichever
+ * way it was drawn - nobody has to ask for one.
+ */
+export function structureSpans(path: THREE.Vector3[], crossings: Crossing[]): BridgeSpan[] {
+  const spans = bridgeSpans(path, crossings).map(span => ({ ...span }));
+  let travelled = 0;
+  for (let i = 0; i + 1 < path.length; i++) {
+    const length = planarLength(path[i], path[i + 1]);
+    for (let d = 0; d < length; d += 2) {
+      const t = d / length;
+      const x = path[i].x + (path[i + 1].x - path[i].x) * t;
+      const z = path[i].z + (path[i + 1].z - path[i].z) * t;
+      if (waterDepthAt(x, z) > 0) {
+        spans.push({ from: travelled + d - ABUTMENT, to: travelled + d + ABUTMENT, crossings: [] });
+      }
+    }
+    travelled += length;
+  }
+  const merged: BridgeSpan[] = [];
+  for (const span of spans.sort((a, b) => a.from - b.from)) {
+    span.from = Math.max(0, span.from);
+    span.to = Math.min(travelled, span.to);
+    const last = merged[merged.length - 1];
+    if (last && span.from <= last.to) {
+      last.to = Math.max(last.to, span.to);
+      last.crossings = [...last.crossings, ...span.crossings];
+    } else merged.push(span);
+  }
+  return merged;
 }
 
 /** How far a point along the path lies outside every span. Zero if on one. */

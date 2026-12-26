@@ -55,6 +55,25 @@ const BUILDING_TYPE_COLORS: Partial<Record<Location['type'], string>> = {
   Park: '#4ade80'
 };
 
+export type GraphicsQuality = 'high' | 'low';
+export type WaterStatus = 'generated' | 'loading' | 'mapped' | 'none' | 'unreachable';
+
+const GRAPHICS_KEY = 'graphicsQuality';
+export function hasChosenGraphics(): boolean {
+  try {
+    return localStorage.getItem(GRAPHICS_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+function storedGraphics(): GraphicsQuality {
+  try {
+    return localStorage.getItem(GRAPHICS_KEY) === 'low' ? 'low' : 'high';
+  } catch {
+    return 'high';
+  }
+}
+
 interface CityStore {
   selectedLocation: Location | null;
   setSelectedLocation: (location: Location | null) => void;
@@ -68,6 +87,19 @@ interface CityStore {
   setWeather: (weather: 'clear' | 'rain' | 'snow') => void;
   /** Colour the roads by how much of their capacity is used. */
   showCongestion: boolean;
+  /** Draw a contour line on the ground every five metres. */
+  showContours: boolean;
+  setShowContours: (show: boolean) => void;
+  /**
+   * How much the renderer spends on looks. 'low' drops the effects a weak GPU
+   * struggles with; the city, and every number about it, is the same.
+   */
+  graphics: GraphicsQuality;
+  setGraphics: (graphics: GraphicsQuality) => void;
+  /** Where the water on the ground came from. */
+  water: WaterStatus;
+  /** Announce that the ground module has changed underneath its users. */
+  setWaterStatus: (water: WaterStatus) => void;
   /**
    * The Intersections list is open, so the pickable crossing markers are shown.
    *
@@ -233,6 +265,16 @@ export const useCityStore = create<CityStore>((set, get) => ({
     // Only publish a real change. Re-announcing the same ground would rebuild
     // every mesh that keys on it, once per render, forever.
     if (next !== get().groundEpoch) set({ groundEpoch: next });
+  },
+  water: 'none',
+  setWaterStatus: (water) =>
+    set({ water, terrainEpoch: terrainEpoch(), groundEpoch: groundEpoch() }),
+  showContours: false,
+  setShowContours: (show) => set({ showContours: show }),
+  graphics: storedGraphics(),
+  setGraphics: (graphics) => {
+    try { localStorage.setItem(GRAPHICS_KEY, graphics); } catch { /* private window */ }
+    set({ graphics });
   },
   trafficRate: 1,
   setTrafficRate: (rate) => set({ trafficRate: Math.max(0, Math.min(3, rate)) }),
@@ -553,3 +595,9 @@ export const useCityStore = create<CityStore>((set, get) => ({
     set({ roads: [...get().roads, created] });
   }
 }));
+
+// A handle for scripts that drive the running app, such as screenshot runs.
+// Importing this module again from the console can yield a second copy of it.
+if (import.meta.env.DEV) {
+  (window as unknown as { cityStore?: typeof useCityStore }).cityStore = useCityStore;
+}

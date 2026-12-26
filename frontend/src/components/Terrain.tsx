@@ -5,9 +5,10 @@ import { Vec3 } from '../types/city';
 import { getBuildingDimensions } from '../utils/buildingDimensions';
 import { isPlacementClear, MIN_BUILDING_GAP } from '../utils/buildingCollision';
 import * as THREE from 'three';
+import { surface } from '../render/surface';
 import {
   GROUND_EXTENT, GROUND_SEGMENTS,
-  elevationAt, groundLevelFor, raycastTerrain, hillshadeAt, slopeAt, terrainStats
+  elevationAt, groundLevelFor, raycastTerrain, hillshadeAt, terrainStats, waterDepthAt
 } from '../utils/terrain';
 
 // The mesh's extent and spacing are owned by terrain.ts, which defines the
@@ -43,8 +44,12 @@ function groundGeometry(epoch: number): THREE.BufferGeometry {
   const position = geometry.attributes.position;
   const colours = new Float32Array(position.count * 3);
 
-  const valley = new THREE.Color('#4d7350');
-  const upland = new THREE.Color('#8a8f63');
+  /*
+    Tints on the surface shader's grass, dry grass and rock, which are the
+    ground's actual colours. Mid-grey leaves them as they are.
+  */
+  const valley = new THREE.Color().setRGB(0.42, 0.52, 0.42);
+  const upland = new THREE.Color().setRGB(0.62, 0.56, 0.44);
   const shade = new THREE.Color();
 
   const { minHeight, maxHeight } = terrainStats();
@@ -72,25 +77,10 @@ function groundGeometry(epoch: number): THREE.BufferGeometry {
     */
     const t = Math.min(1, Math.max(0, (height - minHeight) / heightSpan));
     shade.copy(valley).lerp(upland, t);
-    shade.multiplyScalar(0.6 + 0.75 * hillshadeAt(x, z));
-
-    /*
-      Contour bands every five metres of elevation, the way a planning map
-      draws ground. Shading alone still read as a flat colour wash from
-      directly above — the aerial view is this app's main view, and contours
-      are the one encoding of height that is unambiguous from it.
-
-      The band is widened where the ground is flatter (a contour on a plateau
-      is broad, on a scarp it is tight), which is also what stops near-level
-      ground dissolving into aliased speckle.
-    */
-    const interval = 5;
-    const distanceToContour =
-      Math.abs(((height % interval) + interval) % interval - interval / 2);
-    const bandWidth = 0.35 + Math.min(0.4, slopeAt(x, z) * 3);
-    if (interval / 2 - distanceToContour < bandWidth) {
-      shade.multiplyScalar(0.82);
-    }
+    shade.multiplyScalar(0.78 + 0.44 * hillshadeAt(x, z));
+    // River bed and wet margin: silt, darker than the bank above it.
+    const under = waterDepthAt(x, z);
+    if (under > 0) shade.multiplyScalar(0.55);
 
     colours[i * 3] = shade.r;
     colours[i * 3 + 1] = shade.g;
@@ -215,7 +205,7 @@ export function Terrain() {
         {showGeoMap ? (
           <meshBasicMaterial visible={false} />
         ) : (
-          <meshStandardMaterial vertexColors roughness={0.95} metalness={0} />
+          <meshStandardMaterial vertexColors roughness={0.9} metalness={0} {...surface('ground')} />
         )}
       </mesh>
 

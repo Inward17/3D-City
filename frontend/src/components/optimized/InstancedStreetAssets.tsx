@@ -1,9 +1,14 @@
 import { useRef, useMemo, useEffect } from 'react';
 import { useCityStore } from '../../store/cityStore';
+import { useSun } from '../../hooks/useSun';
 import { Location, Road } from '../../types/city';
-import { STREET_LAMP, STREET_TREE, BENCH } from '../../utils/scale';
+import { STREET_LAMP, BENCH } from '../../utils/scale';
 import * as THREE from 'three';
-import { placeOnGround } from '../../utils/terrain';
+import { surface } from '../../render/surface';
+import { placeOnGround, waterDepthAt } from '../../utils/terrain';
+import { Plants } from './Plants';
+import { LampLight } from './LampLight';
+import { Plant } from '../../render/foliage';
 import {sampleAlongPath} from '../../utils/roadGeometry';
 import { levelAt, corridorSection } from '../../utils/corridor';
 import { distanceToNearestBuilding } from '../../utils/buildingCollision';
@@ -53,8 +58,7 @@ const ASSETS: Record<AssetType, {
   trees: {
     spacing: 18,
     kerbFactor: 1.4,
-    primaryY: STREET_TREE.trunkHeight / 2,
-    secondaryY: STREET_TREE.trunkHeight + STREET_TREE.canopyRadius * 0.75
+    primaryY: 0
   },
   benches: {
     spacing: 45,
@@ -109,6 +113,8 @@ function generateAssetPositions(
           inside the larger buildings.
         */
         if (distanceToNearestBuilding(x, z, locations) < corridorSection(entry.road.type).footwayWidth) continue;
+        // Trees grow beside the footway, and over a river there is no beside.
+        if (kerbFactor > 1 && waterDepthAt(x, z) > 0) continue;
 
         positions.push(new THREE.Vector3(x, levelAt(point, x, z), z));
         rotations.push(Math.atan2(tangent.x, tangent.y) + (side > 0 ? 0 : Math.PI));
@@ -130,9 +136,7 @@ function InstancedAsset({
 }) {
   const mainMeshRef = useRef<THREE.InstancedMesh>(null);
   const secondaryMeshRef = useRef<THREE.InstancedMesh>(null);
-  const { timeOfDay, weather } = useCityStore();
-
-  const isNight = timeOfDay < 6 || timeOfDay > 18;
+  const { lampsOn: isNight } = useSun();
   const spec = ASSETS[type];
   const hasSecondary = spec.secondaryY !== undefined;
 
@@ -164,10 +168,7 @@ function InstancedAsset({
       positions.forEach((position, i) => {
         placeOnGround(position, spec.secondaryY!, tempPosition);
         tempQuaternion.setFromAxisAngle(up, rotations[i]);
-        // Canopies vary more than poles; lanterns stay uniform.
-        tempScale.setScalar(
-          type === 'trees' ? 0.85 + jitter(i, 2) * 0.3 : 1
-        );
+        tempScale.setScalar(1);
 
         tempMatrix.compose(tempPosition, tempQuaternion, tempScale);
         secondaryMeshRef.current!.setMatrixAt(i, tempMatrix);
@@ -182,11 +183,7 @@ function InstancedAsset({
 
   const primaryMaterial =
     type === 'streetLamps' ? { color: '#4b5058', metalness: 0.7, roughness: 0.35 }
-      : type === 'trees' ? { color: '#5a4632', metalness: 0.05, roughness: 0.95 }
-        : { color: '#7a5a3a', metalness: 0.05, roughness: 0.85 };
-
-  const canopyColor =
-    weather === 'snow' ? '#9fc3a5' : weather === 'rain' ? '#2f6b3a' : '#3f8f52';
+      : { color: '#7a5a3a', metalness: 0.05, roughness: 0.85 };
 
   return (
     <group name={`street-${type}`}>
@@ -198,12 +195,10 @@ function InstancedAsset({
       >
         {type === 'streetLamps' ? (
           <cylinderGeometry args={[STREET_LAMP.radius * 0.8, STREET_LAMP.radius, STREET_LAMP.height, 8]} />
-        ) : type === 'trees' ? (
-          <cylinderGeometry args={[STREET_TREE.trunkRadius * 0.8, STREET_TREE.trunkRadius, STREET_TREE.trunkHeight, 8]} />
         ) : (
           <boxGeometry args={[BENCH.length, 0.08, BENCH.depth]} />
         )}
-        <meshStandardMaterial {...primaryMaterial} />
+        <meshStandardMaterial {...primaryMaterial} {...surface(type === 'streetLamps' ? 'steel' : 'bark')} />
       </instancedMesh>
 
       {hasSecondary && (
@@ -212,22 +207,13 @@ function InstancedAsset({
           args={[undefined, undefined, Math.max(positions.length, 1)]}
           castShadow
         >
-          {type === 'streetLamps' ? (
-            <sphereGeometry args={[STREET_LAMP.lanternRadius, 10, 8]} />
-          ) : (
-            <sphereGeometry args={[STREET_TREE.canopyRadius, 12, 10]} />
-          )}
-          {type === 'streetLamps' ? (
-            <meshStandardMaterial
-              color={isNight ? '#ffe9b0' : '#e8e8e8'}
-              emissive={isNight ? '#ffcf6e' : '#000000'}
-              emissiveIntensity={isNight ? 3 : 0}
-              toneMapped={!isNight}
-              roughness={0.4}
-            />
-          ) : (
-            <meshStandardMaterial color={canopyColor} roughness={0.9} metalness={0.02} />
-          )}
+          <sphereGeometry args={[STREET_LAMP.lanternRadius, 10, 8]} />
+          <meshStandardMaterial
+            color={isNight ? '#ffe9b0' : '#e8e8e8'}
+            emissive={isNight ? '#ffcf6e' : '#000000'}
+            emissiveIntensity={isNight ? 9 : 0}
+            roughness={0.4}
+          />
         </instancedMesh>
       )}
     </group>
@@ -264,9 +250,18 @@ export function InstancedStreetAssets({ locations, roads }: InstancedStreetAsset
      it this memo never notices the ground being excavated underneath it. */
   }, [network, locations, groundEpoch]);
 
+  const streetTrees = useMemo<Plant[]>(() => assetData.trees.positions.map((p, i) => ({
+    x: p.x, y: p.y - 0.1, z: p.z,
+    scale: 0.72 + jitter(i, 2) * 0.28, turn: jitter(i, 3) * Math.PI * 2, tint: jitter(i, 4)
+  })), [assetData]);
+
+  const { lampsOn } = useSun();
+
   return (
     <group name="instanced-street-assets">
-      {(Object.keys(ASSETS) as AssetType[]).map(type => (
+      {lampsOn && <LampLight positions={assetData.streetLamps.positions} />}
+      <Plants kind="broadleaf" plants={streetTrees} />
+      {(['streetLamps', 'benches'] as const).map(type => (
         <InstancedAsset
           key={type}
           type={type}

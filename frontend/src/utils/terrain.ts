@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { createNoise2D } from 'simplex-noise';
+import seedrandom from 'seedrandom';
+import { carveWater, Waterscape, WaterBody } from './water';
 
 /**
  * Ground.
@@ -111,7 +114,34 @@ export function syntheticElevationAt(x: number, z: number): number {
   const detail = Math.cos((x * 1.3 - z) / (TERRAIN_SCALE * 0.33)) * 0.17;
 
   // Scaled so the three waves together span roughly TERRAIN_RELIEF.
-  return (broad + ridge + detail) * (TERRAIN_RELIEF / 3.18);
+  return (broad + ridge + detail) * (TERRAIN_RELIEF / 3.18) + distantHills(x, z);
+}
+
+/** Generated ground is untouched within this distance of the centre. */
+const HILLS_FROM = 1050;
+const hillNoise = createNoise2D(seedrandom('hills'));
+
+/**
+ * Hills round the edge of generated ground.
+ *
+ * Ridged noise: folding it at zero turns smooth swells into crests and valleys.
+ * Beyond anywhere a city is laid out, so no gradient, earthwork or comparison
+ * is affected; without them the world ended in a flat line.
+ */
+function distantHills(x: number, z: number): number {
+  const out = (Math.hypot(x, z) - HILLS_FROM) / 750;
+  if (out <= 0) return 0;
+  const rise = Math.min(1, out) ** 2 * (3 - 2 * Math.min(1, out));
+  let height = 0;
+  let weight = 0;
+  for (let octave = 0; octave < 3; octave++) {
+    const f = 0.0011 * 2 ** octave;
+    const w = 0.4 ** octave;
+    // Folded over a rounded edge, or every crest would come to a point.
+    height += (1 - Math.sqrt(hillNoise(x * f, z * f) ** 2 + 0.03)) ** 2 * w;
+    weight += w;
+  }
+  return rise * (height / weight) * 120;
 }
 
 /**
@@ -161,23 +191,88 @@ export const GROUND_SAMPLE = 10;
 export const GROUND_SEGMENTS = Math.round(GROUND_EXTENT / GROUND_SAMPLE);
 
 // Float64: these are the ground's definition, not render data, so keep them exact.
-let nodes: Float64Array | null = null;
+interface GroundNodes {
+  /** Finished ground: what is drawn, river beds included. */
+  ground: Float64Array;
+  /** What roads are laid out on. The same array unless there is water. */
+  formation: Float64Array;
+  water: Waterscape | null;
+}
+let nodes: GroundNodes | null = null;
 let nodesEpoch = -1;
+let waterBody: WaterBody | null = null;
 
-/** Source heights at every ground-mesh vertex, rebuilt when the ground changes. */
-function groundNodes(): Float64Array {
+/**
+ * Put water on the ground, or take it off with null.
+ *
+ * Part of the ground rather than something laid over it, so the bed, the
+ * shoreline, where a building may stand and where a road needs a bridge all
+ * follow from the one surface.
+ */
+export function setWater(body: WaterBody | null): void {
+  if (waterBody === body) return;
+  waterBody = body;
+  epoch += 1;
+}
+
+/** Heights at every ground-mesh vertex, rebuilt when the ground changes. */
+function groundNodes(): GroundNodes {
   if (nodes && nodesEpoch === epoch) return nodes;
   const n = GROUND_SEGMENTS + 1;
   const half = GROUND_EXTENT / 2;
-  const next = new Float64Array(n * n);
+  const source = new Float64Array(n * n);
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
-      next[j * n + i] = sourceElevationAt(-half + i * GROUND_SAMPLE, -half + j * GROUND_SAMPLE);
+      source[j * n + i] = sourceElevationAt(-half + i * GROUND_SAMPLE, -half + j * GROUND_SAMPLE);
     }
   }
-  nodes = next;
+  const water = waterBody && waterBody.shapes.length > 0
+    ? carveWater(source, waterBody, { n, half, step: GROUND_SAMPLE })
+    : null;
+  nodes = { ground: water?.ground ?? source, formation: water?.formation ?? source, water };
   nodesEpoch = epoch;
-  return next;
+  return nodes;
+}
+
+/** The water on the current ground, node by node, or null if there is none. */
+export function waterscape(): Waterscape | null {
+  return groundNodes().water;
+}
+
+/** Depth of water at a point, in metres. Zero on dry land. */
+export function waterDepthAt(x: number, z: number): number {
+  const water = groundNodes().water;
+  const half = GROUND_EXTENT / 2;
+  if (!water || Math.abs(x) >= half || Math.abs(z) >= half) return 0;
+  // Land beyond the shore's reach has a level too, but no water at it.
+  if (onMesh(water.shore, x, z) < -GROUND_SAMPLE) return 0;
+  return Math.max(0, onMesh(water.level, x, z) - onMesh(water.ground, x, z));
+}
+
+/** Interpolate node values over the triangles PlaneGeometry draws. */
+function onMesh(h: ArrayLike<number>, x: number, z: number): number {
+  const n = GROUND_SEGMENTS + 1;
+  const gx = (x + GROUND_EXTENT / 2) / GROUND_SAMPLE;
+  const gz = (z + GROUND_EXTENT / 2) / GROUND_SAMPLE;
+  const i = Math.floor(gx);
+  const j = Math.floor(gz);
+  const fx = gx - i;
+  const fz = gz - j;
+
+  const h00 = h[j * n + i];
+  const h10 = h[j * n + i + 1];
+  const h01 = h[(j + 1) * n + i];
+  const h11 = h[(j + 1) * n + i + 1];
+
+  // PlaneGeometry splits each cell along the diagonal from (x0, z1) to (x1, z0).
+  return fx + fz <= 1
+    ? h00 + fx * (h10 - h00) + fz * (h01 - h00)
+    : h11 + (1 - fx) * (h01 - h11) + (1 - fz) * (h10 - h11);
+}
+
+function offMesh(x: number, z: number): boolean {
+  const half = GROUND_EXTENT / 2;
+  return x < -half || z < -half || x >= half || z >= half;
 }
 
 /**
@@ -201,29 +296,8 @@ function groundNodes(): Float64Array {
  * every time the network was rebuilt.
  */
 export function naturalElevationAt(x: number, z: number): number {
-  const half = GROUND_EXTENT / 2;
-  const gx = (x + half) / GROUND_SAMPLE;
-  const gz = (z + half) / GROUND_SAMPLE;
-  if (gx < 0 || gz < 0 || gx >= GROUND_SEGMENTS || gz >= GROUND_SEGMENTS) {
-    return sourceElevationAt(x, z);
-  }
-
-  const n = GROUND_SEGMENTS + 1;
-  const h = groundNodes();
-  const i = Math.floor(gx);
-  const j = Math.floor(gz);
-  const fx = gx - i;
-  const fz = gz - j;
-
-  const h00 = h[j * n + i];
-  const h10 = h[j * n + i + 1];
-  const h01 = h[(j + 1) * n + i];
-  const h11 = h[(j + 1) * n + i + 1];
-
-  // PlaneGeometry splits each cell along the diagonal from (x0, z1) to (x1, z0).
-  return fx + fz <= 1
-    ? h00 + fx * (h10 - h00) + fz * (h01 - h00)
-    : h11 + (1 - fx) * (h01 - h11) + (1 - fz) * (h10 - h11);
+  if (offMesh(x, z)) return sourceElevationAt(x, z);
+  return onMesh(groundNodes().formation, x, z);
 }
 
 /**
@@ -285,11 +359,14 @@ export function groundEpoch(): number {
 /**
  * Ground height at a point, in metres.
  *
- * The natural surface. Everything standing on the ground — the mesh itself,
- * every tree, lamp and bench, and the picking ray — goes through here.
+ * The drawn surface. Everything standing on the ground — the mesh itself,
+ * every tree, lamp and bench, and the picking ray — goes through here. It
+ * parts from the natural surface only at water: the bed is below it, while a
+ * road crossing the river is laid out on the formation above.
  */
 export function elevationAt(x: number, z: number): number {
-  return naturalElevationAt(x, z);
+  if (offMesh(x, z)) return sourceElevationAt(x, z);
+  return onMesh(groundNodes().ground, x, z);
 }
 
 /** Downhill gradient vector at a point, as (dy/dx, dy/dz). */

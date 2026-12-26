@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  sunPosition, declination, dayLength, sunTimes, shadowRatio, dayOfYear,
+  sunPosition, declination, dayLength, sunTimes, shadowRatio, dayOfYear, darknessAt,
   AXIAL_TILT, MAX_SHADOW_RATIO, KEY_DAYS
 } from './solar';
 
@@ -206,5 +206,14 @@ describe('KEY_DAYS', () => {
 
     expect(noon(byLabel.Midsummer)).toBeGreaterThan(noon(byLabel.Equinox));
     expect(noon(byLabel.Equinox)).toBeGreaterThan(noon(byLabel.Midwinter));
+  });
+});
+
+describe('darknessAt', () => {
+  it('runs from day through twilight to night', () => {
+    expect(darknessAt(30)).toBe(0);
+    expect(darknessAt(-12)).toBe(1);
+    expect(darknessAt(-2)).toBeGreaterThan(0.2);
+    expect(darknessAt(-2)).toBeLessThan(0.8);
   });
 });

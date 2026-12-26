@@ -1,12 +1,16 @@
-import { useRef, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { useCityStore } from '../../store/cityStore';
 import { Location, Road } from '../../types/city';
 import * as THREE from 'three';
 import { createCarGeometry, createBusGeometry, createTruckGeometry } from '../../utils/vehicleGeometries';
 import { headingFromVector } from '../../utils/vehicleHeading';
+import {
+  beamGeometry, beamMaterial, sprayGeometry, sprayMaterial, vehicleMaterial, vehicleUniforms
+} from '../../render/vehicleMaterial';
+import { useSun } from '../../hooks/useSun';
 import { computeTrafficDemand, MAX_VEHICLES } from '../../utils/trafficDemand';
-import { CAR, BUS, TRUCK } from '../../utils/scale';
+import { CAR, BUS, TRUCK, ROAD_WIDTH } from '../../utils/scale';
 import {
   DEFAULT_DRIVER, DriverModel, FollowerState, advanceQueue
 } from '../../utils/carFollowing';
@@ -34,9 +38,12 @@ interface VehicleConfig {
     modelled as 2.55 m long instead of 12 m, so the traffic behind it parked
     inside it. An unnamed tuple is how that mistake is possible at all.
   */
-  size: { length: number; height: number; width: number };
+  size: { length: number; height: number; width: number; wheelDiameter: number };
   colors: string[];
   count: number;
+  /** Height of the headlamps, and of the rear axle behind the middle. */
+  lamps: number;
+  rearAxle: number;
   /** Range of multipliers applied to the road's free-flow speed. */
   speedFactor: number[];
 }
@@ -56,19 +63,29 @@ interface VehicleConfig {
 const VEHICLE_CONFIGS: Record<string, VehicleConfig> = {
   cars: {
     size: CAR,
-    colors: ['#b8332f', '#2f4f7a', '#c9ccd1', '#31363b', '#7a8a99', '#3d6b4a'],
+    // Mostly white, silver and grey, as the cars on an Indian street are.
+    colors: [
+      '#e9e9e6', '#b4b8bb', '#e9e9e6', '#4a4f54', '#8f1d1a', '#e9e9e6', '#9a9ea1', '#1d2f4d',
+      '#dcdcd6', '#22262a', '#6e4a2c', '#b4b8bb', '#2c5a77', '#e9e9e6', '#7d8186'
+    ],
+    lamps: 0.65,
+    rearAxle: -1.36,
     count: 60,
     speedFactor: [0.85, 1.05]
   },
   buses: {
     size: BUS,
-    colors: ['#2f6cb5', '#c8761f', '#5a8f3c'],
+    colors: ['#a3251f', '#1f5f9e', '#c8761f', '#3f7a3a'],
+    lamps: 0.82,
+    rearAxle: -2.9,
     count: 15,
     speedFactor: [0.6, 0.72]
   },
   trucks: {
     size: TRUCK,
-    colors: ['#7a5230', '#57457f', '#4a6b35'],
+    colors: ['#b5541c', '#2c4f86', '#d8d6cd', '#7d211c', '#c79a2a'],
+    lamps: 0.68,
+    rearAxle: -2.6,
     count: 25,
     speedFactor: [0.65, 0.8]
   }
@@ -89,9 +106,31 @@ interface VehicleData {
   state: FollowerState;
   color: string;
   active: boolean;
+  /** How far out from the centre-line it is, easing between lanes. */
+  offset?: number;
+  /** Angle its wheels have turned through. */
+  roll: number;
+  /** Speed last frame, and how hard it is braking, 0-1. */
+  lastSpeed: number;
+  braking: number;
 }
 
-// Individual vehicle type component
+/**
+ * Where across the carriageway a vehicle drives, from the centre-line.
+ *
+ * A main road has two lanes each way and the traffic used to straddle the line
+ * between them. Heavy vehicles keep to the lane by the kerb; cars take either.
+ */
+function laneOffset(halfWidth: number, heavy: boolean, index: number): number {
+  const twoLanes = halfWidth > ROAD_WIDTH.secondary / 2;
+  if (!twoLanes) return halfWidth / 2;
+  return halfWidth * (heavy || index % 2 === 0 ? 0.75 : 0.25);
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+const ACROSS = new THREE.Vector3(0, 0, 1);
+
+/** Every vehicle of one kind: its body, its headlight beams and its spray. */
 function InstancedVehicleType({
   type,
   config,
@@ -106,25 +145,55 @@ function InstancedVehicleType({
   /** Which side of its own direction of travel a vehicle keeps to. */
   side: 1 | -1;
 }) {
-  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const body = useRef<THREE.InstancedMesh>(null);
+  const beams = useRef<THREE.InstancedMesh>(null);
+  const spray = useRef<THREE.InstancedMesh>(null);
+  const { lampsOn } = useSun();
+  const raining = useCityStore(s => s.weather === 'rain');
+  const showBeams = lampsOn || raining;
 
   // Time of day is no longer applied to speed here: it now drives how many
   // vehicles exist (via computeTrafficDemand), and multiplying speed as well
   // double-counted the effect — rush hour made the few remaining cars sprint.
 
-  const upVector = useMemo(() => new THREE.Vector3(0, 1, 0), []);
-  const tempMatrix = useMemo(() => new THREE.Matrix4(), []);
-  const tempPosition = useMemo(() => new THREE.Vector3(), []);
-  const tempQuaternion = useMemo(() => new THREE.Quaternion(), []);
-  const tempScale = useMemo(() => new THREE.Vector3(1, 1, 1), []);
+  const scratch = useMemo(() => ({
+    matrix: new THREE.Matrix4(), position: new THREE.Vector3(), scale: new THREE.Vector3(1, 1, 1),
+    yaw: new THREE.Quaternion(), pitch: new THREE.Quaternion()
+  }), []);
 
-  const geometry = useMemo(() => {
-    if (type === 'cars') return createCarGeometry();
-    if (type === 'buses') return createBusGeometry();
-    if (type === 'trucks') return createTruckGeometry();
-    const size = VEHICLE_CONFIGS[type]?.size ?? CAR;
-    return new THREE.BoxGeometry(size.length, size.height, size.width);
-  }, [type]);
+  const parts = useMemo(() => {
+    const drive = new THREE.InstancedBufferAttribute(new Float32Array(MAX_VEHICLES * 4), 4);
+    drive.setUsage(THREE.DynamicDrawUsage);
+    const shape = type === 'buses' ? createBusGeometry() : type === 'trucks' ? createTruckGeometry() : createCarGeometry();
+    const { length, width } = config.size;
+    const beam = beamGeometry(length, width, config.lamps);
+    const mist = sprayGeometry([-1, 1].map(s => ({ x: config.rearAxle, z: s * (width / 2 - 0.2) })));
+    // The one attribute, on every mesh that needs it: written once a frame.
+    shape.setAttribute('aDrive', drive);
+    mist.setAttribute('aDrive', drive);
+    return {
+      drive, shape, beam, mist,
+      paint: vehicleMaterial(), light: beamMaterial(), water: sprayMaterial()
+    };
+  }, [type, config]);
+
+  useEffect(() => () => {
+    for (const p of [parts.shape, parts.beam, parts.mist, parts.paint, parts.light, parts.water]) p.dispose();
+  }, [parts]);
+
+  // Paint never changes, so it is set once rather than every frame.
+  useLayoutEffect(() => {
+    const colours = config.colors.map(c => new THREE.Color(c));
+    for (let i = 0; i < MAX_VEHICLES; i++) body.current?.setColorAt(i, colours[(i * 7) % colours.length]);
+    if (body.current?.instanceColor) body.current.instanceColor.needsUpdate = true;
+  }, [config]);
+
+  // Beams and spray ride on the bodies' own matrices.
+  useLayoutEffect(() => {
+    for (const mesh of [beams.current, spray.current]) {
+      if (mesh && body.current) mesh.instanceMatrix = body.current.instanceMatrix;
+    }
+  }, [showBeams, raining, parts]);
 
   /*
     Drawing only. The whole fleet is stepped once, by the parent, before any of
@@ -133,79 +202,88 @@ function InstancedVehicleType({
     queues and could not see one another at all: a bus and a car on the same
     street drove straight through each other.
   */
-  useFrame(() => {
-    if (!meshRef.current || trafficPaths.length === 0) return;
+  useFrame((_, delta) => {
+    const mesh = body.current;
+    if (!mesh || trafficPaths.length === 0) return;
+    const dt = Math.min(delta, 0.1);
+    const { matrix, position, scale, yaw, pitch } = scratch;
+    let shown = 0;
 
-    let activeCount = 0;
-
+    // `active` fills the pool from the front, so an instance keeps its place,
+    // and with it its colour.
     vehicleData.forEach((vehicle, i) => {
-      if (!vehicle.active || !trafficPaths[vehicle.pathIndex]) return;
       const path = trafficPaths[vehicle.pathIndex];
+      if (!vehicle.active || !path) return;
+      const { state } = vehicle;
 
-      const progress = path.length > 0
-        ? Math.min(1, Math.max(0, vehicle.state.position / path.length))
-        : 1;
+      const progress = path.length > 0 ? Math.min(1, Math.max(0, state.position / path.length)) : 1;
+      // The curve carries the road's height, bridges included, and the vehicle
+      // is modelled from the ground up, so its own y is all that is needed.
+      position.copy(path.curve.getPointAt(progress));
+      const tangent = path.curve.getTangentAt(progress);
 
-      // Geometry is modelled from the ground up, so the origin sits on the road
-      // surface. The curve already carries the surface height — including the
-      // ramp over any bridge — so the point's own y is used rather than a flat
-      // constant, which would drive vehicles through the deck.
-      tempPosition.copy(path.curve.getPointAt(progress));
+      const leg = legAt(path, state.position);
+      if (leg) {
+        const wanted = laneOffset(leg.halfWidth, type !== 'cars', i);
+        // Drift across over a second or so; turning into a narrower street used
+        // to jump the vehicle sideways between one frame and the next.
+        vehicle.offset = vehicle.offset === undefined
+          ? wanted
+          : vehicle.offset + (wanted - vehicle.offset) * Math.min(1, dt * 1.6);
+      }
+      const shift = (vehicle.offset ?? 0) * side;
+      position.x += -tangent.z * shift;
+      position.z += tangent.x * shift;
 
       /*
         Heading. See headingFromVector for why this is atan2(-dz, dx) and not
         atan2(dx, dz) — the latter aligns +Z with travel and left every vehicle
-        broadside to its direction of motion.
+        broadside to its direction of motion. Then nose up or down with the
+        road: they used to stay level on a hill, with one axle in the air.
       */
-      const tangent = path.curve.getTangentAt(progress);
+      yaw.setFromAxisAngle(UP, headingFromVector(tangent));
+      yaw.multiply(pitch.setFromAxisAngle(ACROSS, Math.asin(Math.max(-1, Math.min(1, tangent.y)))));
 
-      /*
-        Over into its own lane.
+      // Not every car is the same model.
+      const build = (i * 0.618) % 1;
+      if (type === 'cars') scale.set(0.93 + build * 0.12, 0.97 + ((build * 5) % 1) * 0.13, 1);
+      mesh.setMatrixAt(shown, matrix.compose(position, yaw, scale));
 
-        The curve is the road's centreline, and both directions run along it —
-        so without this every vehicle drove down the middle and oncoming
-        traffic passed through itself head-on. Half a carriageway to the side
-        puts each direction on its own half, which is also what makes a queue
-        on one approach read as a queue rather than as a column in the road.
-      */
-      const lane = legAt(path, vehicle.state.position);
-      if (lane) {
-        const shift = (lane.halfWidth / 2) * side;
-        tempPosition.x += -tangent.z * shift;
-        tempPosition.z += tangent.x * shift;
+      vehicle.roll = (vehicle.roll + (state.speed * dt * 2) / config.size.wheelDiameter) % (Math.PI * 2);
+      if (dt > 0) {
+        const slowing = (vehicle.lastSpeed - state.speed) / dt;
+        // On when slowing on purpose or held at a light; eased, or it flickers.
+        const pressed = slowing > 0.6 || state.speed < 0.4 ? 1 : 0;
+        vehicle.braking += (pressed - vehicle.braking) * Math.min(1, dt * 9);
       }
-      tempQuaternion.setFromAxisAngle(upVector, headingFromVector(tangent));
-
-      tempMatrix.compose(tempPosition, tempQuaternion, tempScale);
-      meshRef.current!.setMatrixAt(activeCount, tempMatrix);
-
-      const colorIndex = i % config.colors.length;
-      meshRef.current!.setColorAt(activeCount, new THREE.Color(config.colors[colorIndex]));
-
-      activeCount++;
+      vehicle.lastSpeed = state.speed;
+      parts.drive.setXYZW(shown, vehicle.roll, vehicle.braking, build, state.speed);
+      shown++;
     });
 
-    if (meshRef.current) {
-      meshRef.current.instanceMatrix.needsUpdate = true;
-      if (meshRef.current.instanceColor) meshRef.current.instanceColor.needsUpdate = true;
-      meshRef.current.count = activeCount;
-    }
+    mesh.instanceMatrix.needsUpdate = true;
+    parts.drive.needsUpdate = true;
+    for (const each of [mesh, beams.current, spray.current]) if (each) each.count = shown;
   });
 
   return (
-    <instancedMesh
-      ref={meshRef}
-      // Allocated for the whole pool; `count` is set each frame to the number
-      // of active vehicles, so the rate control costs no reallocation.
-      args={[geometry, undefined, MAX_VEHICLES]}
-      castShadow
-    >
-      <meshStandardMaterial
-        metalness={0.6}
-        roughness={0.4}
-        vertexColors={true}
+    <group>
+      {/*
+        Allocated for the whole pool; `count` is set each frame to the number of
+        active vehicles, so the rate control costs no reallocation. Never culled:
+        the bounds three.js works out are of wherever they were first drawn.
+      */}
+      <instancedMesh
+        ref={body} args={[parts.shape, parts.paint, MAX_VEHICLES]}
+        castShadow receiveShadow frustumCulled={false} dispose={null}
       />
-    </instancedMesh>
+      {showBeams && (
+        <instancedMesh ref={beams} args={[parts.beam, parts.light, MAX_VEHICLES]} frustumCulled={false} renderOrder={3} dispose={null} />
+      )}
+      {raining && (
+        <instancedMesh ref={spray} args={[parts.mist, parts.water, MAX_VEHICLES]} frustumCulled={false} renderOrder={4} dispose={null} />
+      )}
+    </group>
   );
 }
 
@@ -326,6 +404,12 @@ function stepFleet(
 
 export function InstancedVehicles({ locations, roads }: InstancedVehiclesProps) {
   const { timeOfDay, trafficRate } = useCityStore();
+  const { lampsOn } = useSun();
+  const raining = useCityStore(s => s.weather === 'rain');
+  // Dipped beams in rain as well as after dark, though they show less.
+  useEffect(() => {
+    vehicleUniforms.uLamps.value = lampsOn ? 1 : raining ? 0.35 : 0;
+  }, [lampsOn, raining]);
 
   // Same network the road ribbons are drawn from, including bridge elevation.
   const network = useRoadNetwork(locations, roads);
@@ -391,6 +475,9 @@ export function InstancedVehicles({ locations, roads }: InstancedVehiclesProps) 
           speedFactor,
           color: config.colors[i % config.colors.length],
           active: false,
+          roll: 0,
+          lastSpeed: 0,
+          braking: 0,
           state: {
             // Spread along the route, and already up to speed: starting every
             // vehicle from rest would open with the whole city accelerating

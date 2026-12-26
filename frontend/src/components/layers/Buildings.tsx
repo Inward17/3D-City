@@ -5,9 +5,10 @@ import { useCityStore } from '../../store/cityStore';
 import { groundLevelFor } from '../../utils/terrain';
 import { createTerrainDisc, parkOuterRadius, PARK_PATH_WIDTH } from '../../utils/roadGeometry';
 import { Location } from '../../types/city';
-import { InstancedWindows } from '../optimized/InstancedWindows';
-import { InstancedTrees } from '../optimized/InstancedTrees';
-import { getEffectiveDimensions, hashUnit } from '../../utils/buildingDimensions';
+import { InstancedFacades } from '../optimized/InstancedFacades';
+import { surface } from '../../render/surface';
+import { wallColour } from '../../utils/facade';
+import { getEffectiveDimensions } from '../../utils/buildingDimensions';
 import * as THREE from 'three';
 
 interface BuildingsLayerProps {
@@ -30,21 +31,12 @@ function Building({ location }: { location: Location }) {
   // Design overrides applied here; falls back to the type footprint with the
   // usual stable per-id height variation.
   const dims = useMemo(() => getEffectiveDimensions(location), [location]);
-  const variation = useMemo(() => hashUnit(location.id), [location.id]);
   const height = dims.height;
   const roof = location.design?.roof ?? 'flat';
 
-  const baseColor = useMemo(() => {
-    const c = new THREE.Color(location.design?.color || location.color || '#7c8ba1');
-    // Nudge lightness by the same stable hash.
-    const hsl = { h: 0, s: 0, l: 0 };
-    c.getHSL(hsl);
-    c.setHSL(hsl.h, hsl.s * 0.85, Math.min(0.72, hsl.l * (0.85 + variation * 0.3)));
-    return c;
-    // The design colour must be a dependency: without it, picking a new facade
-    // in the design editor updated the stored data but never recomputed the
-    // material, so the building kept its old colour until a reload.
-  }, [location.design?.color, location.color, variation]);
+  // Keyed on the whole location: the design editor replaces it on every edit,
+  // and a narrower key once left walls the old colour until a reload.
+  const baseColor = useMemo(() => wallColour(location), [location]);
 
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
     // While placing a building, clicks belong to the ground plane.
@@ -69,7 +61,7 @@ function Building({ location }: { location: Location }) {
           it float straight out of the grass. */}
       <mesh position={[0, 0.4, 0]} receiveShadow castShadow>
         <boxGeometry args={[dims.width + 2.5, 0.8, dims.depth + 2.5]} />
-        <meshStandardMaterial color="#3f4753" roughness={0.9} metalness={0.05} />
+        <meshStandardMaterial color="#8f8c86" roughness={0.9} {...surface('concrete')} />
       </mesh>
 
       {/* Main mass */}
@@ -92,8 +84,8 @@ function Building({ location }: { location: Location }) {
         <boxGeometry args={[dims.width, height, dims.depth]} />
         <meshStandardMaterial
           color={baseColor}
-          roughness={0.62}
-          metalness={0.18}
+          roughness={0.85}
+          {...surface('plaster')}
           emissive={emissiveColor}
           emissiveIntensity={emissiveIntensity}
         />
@@ -111,42 +103,21 @@ function Building({ location }: { location: Location }) {
           <coneGeometry
             args={[Math.max(dims.width, dims.depth) * 0.72, dims.width * 0.45, 4]}
           />
-          <meshStandardMaterial color="#7a4b3a" roughness={0.9} metalness={0.05} />
+          <meshStandardMaterial color="#8a4f3a" roughness={0.9} {...surface('roof')} />
         </mesh>
       ) : roof === 'stepped' ? (
         // Two setbacks, the classic tiered silhouette.
         <>
           <mesh position={[0, height + 0.8 + 1.6, 0]} castShadow receiveShadow>
             <boxGeometry args={[dims.width * 0.78, 3.2, dims.depth * 0.78]} />
-            <meshStandardMaterial color={baseColor} roughness={0.62} metalness={0.18} />
+            <meshStandardMaterial color={baseColor} roughness={0.85} {...surface('plaster')} />
           </mesh>
           <mesh position={[0, height + 0.8 + 4.4, 0]} castShadow>
             <boxGeometry args={[dims.width * 0.5, 3, dims.depth * 0.5]} />
-            <meshStandardMaterial color={baseColor} roughness={0.62} metalness={0.18} />
+            <meshStandardMaterial color={baseColor} roughness={0.85} {...surface('plaster')} />
           </mesh>
         </>
-      ) : (
-        <mesh position={[0, height + 0.8 + 0.35, 0]} castShadow>
-          <boxGeometry args={[dims.width * 0.92, 0.7, dims.depth * 0.92]} />
-          <meshStandardMaterial color="#2f3742" roughness={0.85} metalness={0.15} />
-        </mesh>
-      )}
-
-      {/* Rooftop unit — a small asymmetric detail reads as "building" far more
-          than a bare box does. Skipped on pitched roofs, where it would float. */}
-      {roof !== 'pitched' && (
-        <mesh
-          position={[
-            dims.width * (variation - 0.5) * 0.35,
-            height + (roof === 'stepped' ? 7.4 : 2.2),
-            dims.depth * (variation - 0.5) * 0.35
-          ]}
-          castShadow
-        >
-          <boxGeometry args={[dims.width * 0.22, 2.2, dims.depth * 0.22]} />
-          <meshStandardMaterial color="#39424f" roughness={0.9} />
-        </mesh>
-      )}
+      ) : null}
 
       {/* Selection / route-start ring on the ground */}
       {(isSelected || isRouteStart) && (
@@ -233,14 +204,13 @@ export function BuildingsLayer({ locations }: BuildingsLayerProps) {
         <Building key={location.id} location={location} />
       ))}
 
-      {/* Lit windows, driven by time of day */}
-      <InstancedWindows locations={buildings} />
+      {/* Windows, cornices, balconies, rooftop plant */}
+      <InstancedFacades locations={buildings} />
 
       {parks.map(location => (
         <Park key={location.id} location={location} outer={parkOuterRadius(location, parks)} />
       ))}
 
-      <InstancedTrees locations={parks} />
     </>
   );
 }

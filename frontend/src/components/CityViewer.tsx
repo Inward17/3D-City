@@ -20,6 +20,7 @@ import { IntersectionPanel } from './IntersectionPanel';
 import { IntersectionInfo } from './IntersectionInfo';
 import { useProjectStore } from '../store/projectStore';
 import { useTerrainLoader } from '../hooks/useTerrainLoader';
+import { useWater } from '../hooks/useWater';
 import { TerrainPanel } from './TerrainPanel';
 import { ScenarioPanel } from './ScenarioPanel';
 import { useCityStore } from '../store/cityStore';
@@ -95,6 +96,17 @@ export function CityViewer() {
     [project?.center_lat, project?.center_lng]
   );
   const terrain = useTerrainLoader(id ?? null, site);
+  useWater(site);
+
+  // The sun's path and the side traffic drives on follow from where this is.
+  // Both were worked out from a latitude nothing ever set, so every project on
+  // Earth had Pune's sun.
+  useEffect(() => {
+    if (!site) return;
+    const { setLatitude, setLongitude } = useCityStore.getState();
+    setLatitude(site.lat);
+    setLongitude(site.lng);
+  }, [site]);
 
   // Mirror the viewer's sector selection into the store so newly placed
   // buildings can adopt a zone that's actually visible.

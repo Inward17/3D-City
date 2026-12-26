@@ -1,231 +1,297 @@
-import { useRef, useMemo } from 'react';
-import { useFrame } from '@react-three/fiber';
-import { Instance, Instances, PositionMesh } from '@react-three/drei';
+import { useEffect, useMemo } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
+import * as THREE from 'three';
+import seedrandom from 'seedrandom';
 import { useCityStore } from '../store/cityStore';
-import { Location, Road, Vec3 } from '../types/city';
+import { Location } from '../types/city';
+import { getEffectiveDimensions } from '../utils/buildingDimensions';
+import { groundLevelFor } from '../utils/terrain';
+import { useSun } from '../hooks/useSun';
+import { surfaceUniforms } from '../render/surface';
+import { noiseTexture } from '../render/noiseTexture';
+import { surface } from '../render/surface';
 
-interface ParticleProps {
-  initialPosition: Vec3;
-}
+/**
+ * Particles, moved entirely on the graphics card.
+ *
+ * Each has a random seed and the shader works out where it is from the time, so
+ * thousands cost JavaScript nothing. Rain and snow used to be a React component
+ * per drop, each running its own code every frame, and there were 900 of them
+ * spread over the whole city: never enough to look like weather.
+ *
+ * Falling particles fill a box that travels with the camera but are fixed in
+ * the world inside it. Fixed to the camera instead, the rain would slide along
+ * with the view.
+ */
+const uniforms = {
+  uTime: surfaceUniforms.uTime,
+  uNoise: { value: null as THREE.Texture | null },
+  /** Pixels per metre at one metre away. */
+  uPixels: { value: 800 },
+  uSunlight: { value: new THREE.Color() },
+  uSunDirection: { value: new THREE.Vector3(0, 1, 0) },
+  uAmbient: { value: new THREE.Color() }
+};
 
-function RainDrop({ initialPosition }: ParticleProps) {
-  const ref = useRef<PositionMesh>(null);
-  const speed = useRef(-Math.random() * 1.6 - 1.8);
-  const horizontalSpeed = useRef({
-    x: (Math.random() - 0.5) * 0.12,
-    z: (Math.random() - 0.5) * 0.12
-  });
+const TRAVELLING = /* glsl */ `
+  vec3 inBox(vec3 seed, vec3 velocity, vec3 box) {
+    vec3 p = seed * box + velocity * uTime;
+    return cameraPosition + mod(p - cameraPosition, box) - box * 0.5;
+  }
+`;
 
-  useFrame(() => {
-    if (ref.current) {
-      ref.current.position.y += speed.current;
-      ref.current.position.x += horizontalSpeed.current.x;
-      ref.current.position.z += horizontalSpeed.current.z;
-      
-      if (ref.current.position.y < 0) {
-        ref.current.position.set(
-          initialPosition[0] + (Math.random() - 0.5) * 240,
-          initialPosition[1],
-          initialPosition[2] + (Math.random() - 0.5) * 240
-        );
-      }
+const RAIN = {
+  vertexShader: /* glsl */ `
+    attribute vec3 aSeed;
+    attribute float aEnd;
+    uniform float uTime;
+    varying float vAlpha;
+    ${TRAVELLING}
+    void main() {
+      vec3 velocity = vec3(1.6, -26.0 - aSeed.x * 7.0, 0.9);
+      vec3 at = inBox(aSeed, velocity, vec3(110.0, 70.0, 110.0)) - normalize(velocity) * aEnd * 0.85;
+      vec4 eye = viewMatrix * vec4(at, 1.0);
+      vAlpha = (0.10 + 0.22 * aEnd) * smoothstep(0.6, 3.0, -eye.z) * (1.0 - smoothstep(35.0, 56.0, -eye.z));
+      gl_Position = projectionMatrix * eye;
     }
-  });
+  `,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uAmbient;
+    varying float vAlpha;
+    void main() { gl_FragColor = vec4(uAmbient * 1.5, vAlpha); }
+  `
+};
 
-  return <Instance ref={ref} position={initialPosition} />;
-}
-
-function SnowFlake({ initialPosition }: ParticleProps) {
-  const ref = useRef<PositionMesh>(null);
-  const speed = useRef({
-    y: -Math.random() * 0.35 - 0.25,
-    x: (Math.random() - 0.5) * 0.15,
-    z: (Math.random() - 0.5) * 0.15
-  });
-  
-  useFrame(() => {
-    if (ref.current) {
-      ref.current.position.y += speed.current.y;
-      ref.current.position.x += speed.current.x;
-      ref.current.position.z += speed.current.z;
-      
-      if (ref.current.position.y < 0) {
-        ref.current.position.set(
-          initialPosition[0] + (Math.random() - 0.5) * 240,
-          initialPosition[1],
-          initialPosition[2] + (Math.random() - 0.5) * 240
-        );
-      }
+/** Soft round grains: snow, and dust hanging in sunlight. */
+const grains = (kind: 'snow' | 'dust') => ({
+  vertexShader: /* glsl */ `
+    attribute vec3 aSeed;
+    uniform float uTime;
+    uniform float uPixels;
+    uniform vec3 uSunDirection;
+    varying float vAlpha;
+    varying float vGlow;
+    ${TRAVELLING}
+    void main() {
+      ${kind === 'snow' ? /* glsl */ `
+        vec3 box = vec3(95.0, 60.0, 95.0);
+        vec3 at = inBox(aSeed, vec3(1.1, -1.9 - aSeed.y * 1.2, 0.6), box);
+        at.xz += vec2(sin(uTime * 0.9 + aSeed.x * 40.0), cos(uTime * 0.7 + aSeed.z * 40.0)) * 0.7;
+        float size = 0.045 + aSeed.x * 0.05;` : /* glsl */ `
+        vec3 box = vec3(46.0, 22.0, 46.0);
+        vec3 at = inBox(aSeed, vec3(0.35, -0.04, 0.22), box);
+        at += vec3(sin(uTime * 0.5 + aSeed.y * 50.0), sin(uTime * 0.37 + aSeed.x * 50.0) * 0.6, cos(uTime * 0.43 + aSeed.z * 50.0)) * 0.5;
+        float size = 0.012 + aSeed.x * 0.014;`}
+      vec4 eye = viewMatrix * vec4(at, 1.0);
+      float away = -eye.z;
+      vAlpha = smoothstep(0.5, 2.0, away) * (1.0 - smoothstep(box.x * 0.36, box.x * 0.5, away));
+      // Dust shows when it stands between the eye and the sun.
+      vGlow = pow(max(dot(normalize(at - cameraPosition), uSunDirection), 0.0), 5.0);
+      gl_PointSize = max(1.0, size * 2.0 * uPixels / away);
+      gl_Position = projectionMatrix * eye;
     }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uAmbient;
+    uniform vec3 uSunlight;
+    varying float vAlpha;
+    varying float vGlow;
+    void main() {
+      float round = 1.0 - smoothstep(0.15, 0.5, length(gl_PointCoord - 0.5));
+      ${kind === 'snow'
+        ? 'gl_FragColor = vec4(uAmbient * 1.7 + uSunlight * 0.12, vAlpha * round * 0.9);'
+        : 'gl_FragColor = vec4(uSunlight * (0.05 + vGlow * 0.55), vAlpha * round * (0.12 + vGlow * 0.6));'}
+    }
+  `
+});
+
+/** Steam off rooftop vents and kitchen flues, and water thrown by a fountain. */
+const emitted = (kind: 'steam' | 'spray') => ({
+  vertexShader: /* glsl */ `
+    attribute vec3 aSource;
+    attribute vec3 aSeed;
+    uniform float uTime;
+    uniform float uPixels;
+    varying float vAge;
+    varying float vSeed;
+    void main() {
+      vSeed = aSeed.x;
+      ${kind === 'steam' ? /* glsl */ `
+        float age = fract(aSeed.x + uTime * (0.10 + aSeed.y * 0.04));
+        vec3 at = aSource + vec3((aSeed.yz - 0.5) * 0.8, 0.0).xzy;
+        at += vec3(3.4, 0.0, 2.0) * age * age * (0.7 + aSeed.z * 0.6);
+        at.y += age * (6.5 + aSeed.y * 2.5);
+        at.xz += vec2(sin(age * 9.0 + aSeed.x * 30.0), cos(age * 8.0 + aSeed.y * 30.0)) * age * 0.7;
+        float size = 0.7 + age * 3.2;` : /* glsl */ `
+        // A thrown drop: up at launch speed, back down under gravity.
+        float ring = step(0.35, aSeed.z);
+        float speed = mix(8.2, 6.0, ring) * (0.92 + aSeed.x * 0.16);
+        float age = fract(aSeed.x * 7.0 + uTime * 9.81 / (2.0 * speed));
+        float t = age * 2.0 * speed / 9.81;
+        float angle = floor(aSeed.y * 12.0) / 12.0 * 6.2831853 + (aSeed.x - 0.5) * 0.09;
+        vec2 outward = vec2(cos(angle), sin(angle));
+        vec3 at = aSource;
+        at.xz += outward * mix((aSeed.y - 0.5) * 0.5 * t, 3.5 - 2.2 * t, ring);
+        at.y += speed * t - 4.905 * t * t;
+        float size = 0.05 + aSeed.y * 0.06 + age * 0.07;`}
+      vAge = age;
+      vec4 eye = viewMatrix * vec4(at, 1.0);
+      gl_PointSize = clamp(size * uPixels / -eye.z, 1.0, 256.0);
+      gl_Position = projectionMatrix * eye;
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform vec3 uAmbient;
+    uniform vec3 uSunlight;
+    uniform sampler2D uNoise;
+    varying float vAge;
+    varying float vSeed;
+    void main() {
+      float round = 1.0 - smoothstep(0.1, 0.5, length(gl_PointCoord - 0.5));
+      ${kind === 'steam' ? /* glsl */ `
+        float wisp = texture2D(uNoise, gl_PointCoord * 0.22 + vSeed * 5.0).r;
+        float alpha = round * smoothstep(0.25, 0.8, wisp) * smoothstep(0.0, 0.12, vAge) * (1.0 - vAge) * 0.17;
+        gl_FragColor = vec4(uAmbient * 1.5 + uSunlight * 0.16, alpha);` : /* glsl */ `
+        gl_FragColor = vec4(uAmbient * 1.4 + uSunlight * 0.22, round * 0.62);`}
+    }
+  `
+});
+
+const material = (shader: { vertexShader: string; fragmentShader: string }, additive = false) =>
+  new THREE.ShaderMaterial({
+    ...shader, uniforms, transparent: true, depthWrite: false,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending
   });
 
-  return <Instance ref={ref} position={initialPosition} />;
+function seeds(count: number, seed: string, repeat = 1): Float32Array {
+  const rng = seedrandom(seed);
+  const out = new Float32Array(count * repeat * 3);
+  for (let i = 0; i < count; i++) {
+    const own = [rng(), rng(), rng()];
+    for (let r = 0; r < repeat; r++) out.set(own, (i * repeat + r) * 3);
+  }
+  return out;
 }
 
-interface WetRoadsProps {
-  locations: Location[];
-  roads: Road[];
+function useDisposable<T extends { dispose(): void }>(make: () => T, key: unknown): T {
+  /* eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for what `make` reads. */
+  const value = useMemo(make, [key]);
+  useEffect(() => () => value.dispose(), [value]);
+  return value;
 }
 
-function WetRoads({ locations, roads }: WetRoadsProps) {
-  // Generate puddles at intersections and low points
-  const puddles = useMemo(() => {
-    const puddlePositions: Array<{ position: Vec3; size: number }> = [];
+function Rain({ count }: { count: number }) {
+  const geometry = useDisposable(() => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 6), 3));
+    g.setAttribute('aSeed', new THREE.BufferAttribute(seeds(count, 'rain', 2), 3));
+    g.setAttribute('aEnd', new THREE.BufferAttribute(Float32Array.from({ length: count * 2 }, (_, i) => i % 2), 1));
+    return g;
+  }, count);
+  const shader = useDisposable(() => material(RAIN), 'rain');
+  return <lineSegments geometry={geometry} material={shader} frustumCulled={false} renderOrder={5} />;
+}
 
-    // Add puddles at major intersections
-    roads.forEach((road, index) => {
-      if (index % 2 === 0) { // Every other road to avoid too many puddles
-        const from = locations.find(l => l.id === road.from);
-        const to = locations.find(l => l.id === road.to);
-        
-        if (!from || !to) return;
-        
-        // Add puddle at midpoint
-        const x = (from.position[0] + to.position[0]) / 2;
-        const z = (from.position[2] + to.position[2]) / 2;
-        
-        puddlePositions.push({
-          position: [x, 0, z],
-          size: 5 + Math.random() * 9
-        });
-      }
-    });
-    
-    // Add random puddles in open areas
-    for (let i = 0; i < 45; i++) {
-      puddlePositions.push({
-        position: [
-          (Math.random() - 0.5) * 620,
-          0,
-          (Math.random() - 0.5) * 620
-        ],
-        size: 3 + Math.random() * 7
-      });
-    }
-    
-    return puddlePositions;
-  }, [roads, locations]);
+function Grains({ kind, count }: { kind: 'snow' | 'dust'; count: number }) {
+  const geometry = useDisposable(() => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+    g.setAttribute('aSeed', new THREE.BufferAttribute(seeds(count, kind), 3));
+    return g;
+  }, `${kind}${count}`);
+  const shader = useDisposable(() => material(grains(kind), kind === 'dust'), kind);
+  return <points geometry={geometry} material={shader} frustumCulled={false} renderOrder={5} />;
+}
 
+function Emitters({ kind, sources, each }: { kind: 'steam' | 'spray'; sources: THREE.Vector3[]; each: number }) {
+  const geometry = useDisposable(() => {
+    const count = sources.length * each;
+    const g = new THREE.BufferGeometry();
+    const at = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) sources[Math.floor(i / each)].toArray(at, i * 3);
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+    g.setAttribute('aSource', new THREE.BufferAttribute(at, 3));
+    g.setAttribute('aSeed', new THREE.BufferAttribute(seeds(count, kind), 3));
+    return g;
+  }, sources);
+  const shader = useDisposable(() => material(emitted(kind)), kind);
+  if (sources.length === 0) return null;
+  return <points geometry={geometry} material={shader} frustumCulled={false} renderOrder={4} />;
+}
+
+/** The basin the spray falls back into. */
+function Fountain({ at }: { at: THREE.Vector3 }) {
   return (
-    <>
-      {puddles.map((puddle, i) => (
-        <mesh 
-          key={`puddle-${i}`}
-          position={[puddle.position[0], 0.01, puddle.position[2]]} 
-          rotation={[-Math.PI / 2, 0, 0]}
-        >
-          <circleGeometry args={[puddle.size, 16]} />
-          <meshStandardMaterial
-            color="#4a90e2"
-            metalness={0.9}
-            roughness={0.1}
-            opacity={0.8}
-            transparent
-            envMapIntensity={1.5}
-          />
-        </mesh>
-      ))}
-    </>
-  );
-}
-
-function SnowAccumulation({ locations }: { locations: Location[] }) {
-  return (
-    <>
-      {/* Snow on ground */}
-      <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[1400, 1400]} />
-        <meshStandardMaterial 
-          color="white" 
-          transparent 
-          opacity={0.6}
-          roughness={0.9}
-        />
+    <group position={at}>
+      <mesh position={[0, 0.15, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[5, 5.3, 1.1, 40, 1, true]} />
+        <meshStandardMaterial color="#a8a196" roughness={0.85} side={THREE.DoubleSide} {...surface('concrete')} />
       </mesh>
-      
-      {/* Snow on building roofs */}
-      {locations.map((location, i) => (
-        <mesh 
-          key={`snow-roof-${i}`}
-          position={[location.position[0], 42, location.position[2]]}
-          rotation={[-Math.PI / 2, 0, 0]}
-        >
-          <planeGeometry args={[22, 22]} />
-          <meshStandardMaterial 
-            color="white" 
-            transparent 
-            opacity={0.8}
-            roughness={0.9}
-          />
-        </mesh>
-      ))}
-    </>
+      <mesh position={[0, 0.7, 0]} rotation={[-Math.PI / 2, 0, 0]} castShadow receiveShadow>
+        <ringGeometry args={[4.55, 5.2, 40]} />
+        <meshStandardMaterial color="#b7b0a4" roughness={0.8} {...surface('concrete')} />
+      </mesh>
+      <mesh position={[0, 0.45, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <circleGeometry args={[4.6, 40]} />
+        <meshStandardMaterial color="#1f4a50" roughness={0.06} envMapIntensity={1.4} />
+      </mesh>
+      <mesh position={[0, 0.7, 0]} castShadow>
+        <cylinderGeometry args={[0.35, 0.6, 1.6, 14]} />
+        <meshStandardMaterial color="#a8a196" roughness={0.8} {...surface('concrete')} />
+      </mesh>
+    </group>
   );
 }
 
-interface WeatherProps {
-  locations: Location[];
-}
+export function Weather({ locations }: { locations: Location[] }) {
+  const { weather, graphics } = useCityStore();
+  const groundEpoch = useCityStore(s => s.groundEpoch);
+  const { size, camera } = useThree();
+  const { sun } = useSun();
 
-export function Weather({ locations }: WeatherProps) {
-  const { weather, roads } = useCityStore();
+  useEffect(() => {
+    uniforms.uNoise.value = noiseTexture();
+    uniforms.uSunDirection.value.set(...(sun.direction as [number, number, number])).normalize();
+    const low = Math.max(0, 1 - sun.elevation / 28);
+    uniforms.uSunlight.value.set('#fff3e2').lerp(new THREE.Color('#ff9a4d'), low)
+      .multiplyScalar(sun.isUp ? (weather === 'clear' ? 3 : 0.7) : 0.15);
+    uniforms.uAmbient.value.set(sun.isUp ? '#8fa3b5' : '#2c3850').multiplyScalar(weather === 'snow' ? 1.1 : 0.85);
+  }, [sun, weather]);
 
-  // Fog is owned by EnvironmentLayer, which already accounts for weather as
-  // well as time of day. This component used to set its own FogExp2 here and
-  // the two fought every render — the exponential fog won and greyed out the
-  // whole city regardless of the ranges EnvironmentLayer had picked.
+  useFrame(() => {
+    uniforms.uPixels.value = (size.height / 2) * camera.projectionMatrix.elements[5];
+  });
 
-  // Weather particles. Spread is matched to the city footprint (~±250) rather
-  // than the old 80-unit box, which dropped rain on the centre block only.
-  const particles = useMemo(() => {
-    const count = weather === 'rain' ? 900 : weather === 'snow' ? 600 : 0;
-    const spread = 620;
-    const height = 220;
+  const fountains = useMemo(
+    () => locations.filter(l => l.type === 'Park')
+      .map(l => new THREE.Vector3(l.position[0], groundLevelFor(l), l.position[2])),
+    /* eslint-disable-next-line react-hooks/exhaustive-deps --
+       groundEpoch versions the ground groundLevelFor measures. */
+    [locations, groundEpoch]
+  );
+  const spray = useMemo(() => fountains.map(f => f.clone().add(new THREE.Vector3(0, 0.6, 0))), [fountains]);
 
-    return Array.from({ length: count }, (): Vec3 => [
-      (Math.random() - 0.5) * spread,
-      height + Math.random() * 10,
-      (Math.random() - 0.5) * spread
-    ]);
-  }, [weather]);
+  // Kitchens and plant rooms that run all day.
+  const vents = useMemo(
+    () => locations.filter(l => ['Restaurant', 'Cafe', 'Hotel', 'Hospital'].includes(l.type)).map(l => {
+      const { width, depth, height } = getEffectiveDimensions(l);
+      return new THREE.Vector3(
+        l.position[0] + width * 0.22, groundLevelFor(l) + height + 2.2, l.position[2] + depth * 0.18
+      );
+    }),
+    /* eslint-disable-next-line react-hooks/exhaustive-deps -- as above. */
+    [locations, groundEpoch]
+  );
 
-  if (!weather || weather === 'clear') return null;
-
+  const share = graphics === 'high' ? 1 : 0.4;
   return (
-    <>
-      {weather === 'rain' && (
-        <>
-          <Instances limit={900}>
-            <cylinderGeometry args={[0.09, 0.09, 2.4]} />
-            <meshBasicMaterial 
-              color="#a8c8ff" 
-              transparent 
-              opacity={0.6}
-            />
-            {particles.map((position, i) => (
-              <RainDrop key={`rain-${i}`} initialPosition={position} />
-            ))}
-          </Instances>
-          <WetRoads locations={locations} roads={roads} />
-        </>
-      )}
-      
-      {weather === 'snow' && (
-        <>
-          <Instances limit={600}>
-            <sphereGeometry args={[0.5]} />
-            <meshBasicMaterial 
-              color="white" 
-              transparent 
-              opacity={0.8}
-            />
-            {particles.map((position, i) => (
-              <SnowFlake key={`snow-${i}`} initialPosition={position} />
-            ))}
-          </Instances>
-          <SnowAccumulation locations={locations} />
-        </>
-      )}
-    </>
+    <group name="particles">
+      {weather === 'rain' && <Rain count={Math.round(14_000 * share)} />}
+      {weather === 'snow' && <Grains kind="snow" count={Math.round(16_000 * share)} />}
+      {weather === 'clear' && sun.isUp && graphics === 'high' && <Grains kind="dust" count={800} />}
+      <Emitters kind="steam" sources={vents} each={26} />
+      <Emitters kind="spray" sources={spray} each={Math.round(700 * share)} />
+      {fountains.map((at, i) => <Fountain key={i} at={at} />)}
+    </group>
   );
 }

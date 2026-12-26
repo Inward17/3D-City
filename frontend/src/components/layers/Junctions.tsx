@@ -13,12 +13,14 @@ import {
 } from '../../utils/junctionMarkings';
 import { createTerrainDisc, crossingOverlapRadius, subdivide } from '../../utils/roadGeometry';
 import { GROUND_LAYER, groundLayer } from '../../utils/groundLayers';
+import { surface } from '../../render/surface';
+import { Plants } from '../optimized/Plants';
 import { KERB_HEIGHT } from '../../utils/footpath';
 import { ROAD_WIDTH } from '../../utils/scale';
 import { approachSide } from '../../utils/drivingSide';
 import { LANES_PER_DIRECTION } from '../../utils/assignment';
 import { elevationAt } from '../../utils/terrain';
-import { ROAD_SURFACE_Y, PARK_TREE } from '../../utils/scale';
+import { ROAD_SURFACE_Y } from '../../utils/scale';
 
 /**
  * Intersection furniture, drawn at road crossings.
@@ -106,6 +108,20 @@ function Roundabout({ crossing, network }: { crossing: Crossing; network: RoadNe
      groundEpoch versions the module-level terrain these are draped over. */
   }), [crossing.point.x, crossing.point.y, island, outer, base, arms, groundEpoch]);
 
+  // One tree in the middle, where it cannot hide a vehicle already on the ring.
+  const planting = useMemo(() => {
+    const y = islandHeight(crossing, island) - 0.1;
+    const ring = Math.max(1, island * 0.6);
+    return {
+      trees: [{ x: 0, y, z: 0, scale: Math.min(0.85, island / 7), turn: 0, tint: 0.5 }],
+      bushes: Array.from({ length: 7 }, (_, i) => ({
+        x: Math.cos(i * 0.898) * ring, y, z: Math.sin(i * 0.898) * ring, scale: 0.55, turn: i, tint: (i * 0.37) % 1
+      }))
+    };
+  /* eslint-disable-next-line react-hooks/exhaustive-deps --
+     groundEpoch versions the ground islandHeight measures. */
+  }, [crossing, island, groundEpoch]);
+
   useEffect(() => () => {
     carriageway.dispose();
     kerbRing.dispose();
@@ -115,12 +131,12 @@ function Roundabout({ crossing, network }: { crossing: Crossing; network: RoadNe
     <group position={[crossing.point.x, base, crossing.point.y]}>
       {/* Circulating carriageway */}
       <mesh geometry={carriageway} receiveShadow>
-        <meshStandardMaterial color="#2b3038" roughness={0.85} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionSurface)} />
+        <meshStandardMaterial color="#5b5955" roughness={0.85} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionSurface)} {...surface('asphalt')} />
       </mesh>
 
       {/* Kerb around the island */}
       <mesh geometry={kerbRing}>
-        <meshStandardMaterial color="#d6d3d1" roughness={0.8} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionKerb)} />
+        <meshStandardMaterial color="#b9b5ad" roughness={0.85} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionKerb)} {...surface('concrete')} />
       </mesh>
 
       {/*
@@ -130,25 +146,11 @@ function Roundabout({ crossing, network }: { crossing: Crossing; network: RoadNe
       */}
       <mesh position={[0, islandHeight(crossing, island) / 2, 0]} receiveShadow castShadow>
         <cylinderGeometry args={[island - 0.6, island - 0.6, islandHeight(crossing, island), 32]} />
-        <meshStandardMaterial color="#3f8f52" roughness={0.95} />
+        <meshStandardMaterial color="#7f8a78" roughness={0.9} {...surface('ground')} />
       </mesh>
 
-      {[0, 1, 2].map(i => {
-        const angle = (i / 3) * Math.PI * 2;
-        const r = island * 0.4;
-        return (
-          <group key={i} position={[Math.cos(angle) * r, islandHeight(crossing, island), Math.sin(angle) * r]}>
-            <mesh position={[0, PARK_TREE.trunkHeight / 2, 0]} castShadow>
-              <cylinderGeometry args={[PARK_TREE.trunkRadius, PARK_TREE.trunkRadius, PARK_TREE.trunkHeight, 6]} />
-              <meshStandardMaterial color="#5a4632" roughness={0.95} />
-            </mesh>
-            <mesh position={[0, PARK_TREE.trunkHeight + PARK_TREE.canopyRadius * 0.6, 0]} castShadow>
-              <sphereGeometry args={[PARK_TREE.canopyRadius * 0.8, 10, 8]} />
-              <meshStandardMaterial color="#3f8f52" roughness={0.9} />
-            </mesh>
-          </group>
-        );
-      })}
+      <Plants kind="broadleaf" plants={planting.trees} />
+      <Plants kind="bush" plants={planting.bushes} />
     </group>
   );
 }
@@ -211,7 +213,7 @@ function SignalHead({
       {/* Post on the kerb */}
       <mesh position={[0, 2.6, 0]} castShadow>
         <cylinderGeometry args={[0.09, 0.12, 5.2, 8]} />
-        <meshStandardMaterial color="#3f4650" metalness={0.6} roughness={0.4} />
+        <meshStandardMaterial color="#5a6069" metalness={0.6} roughness={0.45} {...surface('steel')} />
       </mesh>
 
       {/*
@@ -225,7 +227,7 @@ function SignalHead({
         castShadow
       >
         <cylinderGeometry args={[0.07, 0.07, reach, 6]} />
-        <meshStandardMaterial color="#3f4650" metalness={0.6} roughness={0.4} />
+        <meshStandardMaterial color="#5a6069" metalness={0.6} roughness={0.45} {...surface('steel')} />
       </mesh>
 
       {/*
@@ -438,7 +440,7 @@ function SignalisedCrossing({
         it came out as the ring of radiating teeth around every junction.
       */}
       <mesh geometry={tarmac} receiveShadow>
-        <meshStandardMaterial color="#2b3038" roughness={0.85} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionSurface)} />
+        <meshStandardMaterial color="#5b5955" roughness={0.85} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionSurface)} {...surface('asphalt')} />
       </mesh>
 
       {/*
@@ -448,7 +450,7 @@ function SignalisedCrossing({
       */}
       {kerbs && (
         <mesh geometry={kerbs} receiveShadow>
-          <meshStandardMaterial color="#c9c5be" roughness={0.9} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionKerb)} />
+          <meshStandardMaterial color="#8f8c86" roughness={0.9} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionKerb)} {...surface('concrete')} />
         </mesh>
       )}
 
@@ -458,11 +460,11 @@ function SignalisedCrossing({
         near it.
       */}
       {markings && (
-        <mesh geometry={markings}>
+        <mesh geometry={markings} receiveShadow>
           <meshStandardMaterial
             color="#e8e4d9"
-            roughness={0.7}
             side={THREE.DoubleSide}
+            {...surface('paint')}
             {...groundLayer(GROUND_LAYER.junctionPaint)}
           />
         </mesh>

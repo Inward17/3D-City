@@ -145,3 +145,12 @@ export const KEY_DAYS = [
   { label: 'Equinox', short: 'Equinox', day: 81, hint: 'Sun due east and west' },
   { label: 'Midsummer', short: 'Summer', day: 172, hint: 'Highest sun, longest day' }
 ] as const;
+
+/**
+ * How far into night it is, from 0 with the sun up to 1 once it is seven
+ * degrees down, about the end of civil twilight.
+ */
+export function darknessAt(elevationDegrees: number): number {
+  const t = Math.min(1, Math.max(0, (2 - elevationDegrees) / 9));
+  return t * t * (3 - 2 * t);
+}

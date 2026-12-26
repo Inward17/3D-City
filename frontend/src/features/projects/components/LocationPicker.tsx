@@ -3,6 +3,7 @@ import Map, { Marker, NavigationControl } from 'react-map-gl/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MapPin } from 'lucide-react';
 import { useIsDarkClass } from '../../../hooks/useIsDarkClass';
+import { BASEMAP } from '../../../lib/basemap';
 
 interface LocationPickerProps {
     lat: number;
@@ -27,7 +28,7 @@ export function LocationPicker({ lat, lng, zoom, onChange }: LocationPickerProps
                 onMove={evt => setViewState(evt.viewState)}
                 onClick={(evt) => onChange(evt.lngLat.lat, evt.lngLat.lng, viewState.zoom)}
                 onZoomEnd={(evt) => onChange(viewState.latitude, viewState.longitude, evt.viewState.zoom)}
-                mapStyle={`https://basemaps.cartocdn.com/gl/${isDark ? 'dark-matter' : 'positron'}-gl-style/style.json`}
+                mapStyle={isDark ? BASEMAP.dark : BASEMAP.streets}
                 cursor="crosshair"
             >
                 <NavigationControl position="bottom-right" />

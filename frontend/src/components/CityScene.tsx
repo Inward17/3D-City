@@ -1,6 +1,7 @@
 import { Canvas } from '@react-three/fiber';
-import { PerspectiveCamera } from '@react-three/drei';
-import { Suspense } from 'react';
+import { PerformanceMonitor, PerspectiveCamera } from '@react-three/drei';
+import { Suspense, useRef } from 'react';
+import { hasChosenGraphics, useCityStore } from '../store/cityStore';
 import { EnvironmentLayer } from './layers/Environment';
 import { BuildingsLayer } from './layers/Buildings';
 import { RoadsLayer } from './layers/Roads';
@@ -13,6 +14,7 @@ import { InstancedPedestrians } from './optimized/InstancedPedestrians';
 import { InstancedStreetAssets } from './optimized/InstancedStreetAssets';
 import { InstancedVehicles } from './optimized/InstancedVehicles';
 import { Terrain } from './Terrain';
+import { Water } from './Water';
 import { Weather } from './Weather';
 import { Location, Road } from '../types/city';
 import * as THREE from 'three';
@@ -32,7 +34,31 @@ interface CitySceneProps {
   paused?: boolean;
 }
 
+/** Loading is always slow; it says nothing about the computer. */
+const SETTLING_MS = 8000;
+
+/**
+ * Drop to low detail if the frame rate stays under 28.
+ *
+ * Only for somebody who has never touched the switch - a choice, either way,
+ * is theirs - and only for this visit, since a slow minute is not a slow
+ * computer.
+ */
+function SlowComputerGuard() {
+  const started = useRef(performance.now());
+  return (
+    <PerformanceMonitor
+      bounds={() => [28, 200]}
+      onDecline={() => {
+        if (performance.now() - started.current < SETTLING_MS || hasChosenGraphics()) return;
+        useCityStore.setState({ graphics: 'low' });
+      }}
+    />
+  );
+}
+
 function SceneContent({ locations, roads }: CitySceneProps) {
+  const showGeoMap = useCityStore(s => s.showGeoMap);
   return (
     <Suspense fallback={null}>
       {/* Camera. Positioned for a city spanning ~±250 units; the old
@@ -54,6 +80,7 @@ function SceneContent({ locations, roads }: CitySceneProps) {
 
       {/* Terrain base */}
       <Terrain />
+      <Water />
 
       {/* Buildings layer - back to original with optimizations */}
       <BuildingsLayer locations={locations} />
@@ -74,8 +101,13 @@ function SceneContent({ locations, roads }: CitySceneProps) {
       {/* UI layer - tooltips and overlays */}
       <UILayer locations={locations} />
 
-      {/* Minimal Post-Processing */}
-      <EnhancedPostProcessing />
+      {/*
+        Not over the map: the composer writes an opaque picture, and the map is
+        a separate element behind this canvas. The renderer's own tone mapping
+        takes over while it is away.
+      */}
+      {!showGeoMap && <EnhancedPostProcessing />}
+      <SlowComputerGuard />
     </Suspense>
   );
 }

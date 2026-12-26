@@ -1,5 +1,6 @@
 import { Location } from '../types/city';
 import { getEffectiveDimensions, getBuildingDimensions, DESIGN_LIMITS } from './buildingDimensions';
+import { waterDepthAt } from './terrain';
 
 /**
  * Footprint collision.
@@ -100,6 +101,11 @@ export function isPlacementClear(
   gap = MIN_BUILDING_GAP
 ): boolean {
   const { width, depth } = getBuildingDimensions(type);
+  // Nor in the river: the corners and the middle all have to be on dry land.
+  const [x, , z] = position;
+  const wet = [[0, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]]
+    .some(([i, j]) => waterDepthAt(x + (i * width) / 2, z + (j * depth) / 2) > 0);
+  if (wet) return false;
   return findCollision(footprintAt(position, width, depth), others, gap) === null;
 }
 

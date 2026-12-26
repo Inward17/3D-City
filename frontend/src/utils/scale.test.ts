@@ -4,7 +4,7 @@ import {
   CAR, BUS, TRUCK, ROAD_WIDTH, STREET_LAMP, BENCH, STREET_TREE, PARK_TREE,
   withinTolerance
 } from './scale';
-import { createCarGeometry, createBusGeometry, createTruckGeometry } from './vehicleGeometries';
+import { PART, createCarGeometry, createBusGeometry, createTruckGeometry } from './vehicleGeometries';
 import { createRoadRibbon, createCentreLine } from './roadGeometry';
 import { getBuildingDimensions, STOREY_HEIGHT } from './buildingDimensions';
 
@@ -73,6 +73,20 @@ describe('vehicle geometry', () => {
     expect(withinTolerance(size.x, ref.length, 0.15)).toBe(true);
     expect(withinTolerance(size.z, ref.width, 0.2)).toBe(true);
     expect(withinTolerance(size.y, ref.height, 0.25)).toBe(true);
+  });
+
+  it.each(cases)('%s shows its lamps, white at the front and red at the back', (_name, build) => {
+    const geometry = build();
+    const x = geometry.getAttribute('position');
+    const part = geometry.getAttribute('aPart');
+    const reach = (wanted: number, sign: 1 | -1) => {
+      let far = -Infinity;
+      for (let i = 0; i < x.count; i++) if (part.getX(i) === wanted) far = Math.max(far, x.getX(i) * sign);
+      return far;
+    };
+    // Rounding the body's edges once pushed it out past its own lamps.
+    expect(reach(PART.headlamp, 1)).toBeGreaterThan(reach(PART.paint, 1));
+    expect(reach(PART.tailLamp, -1)).toBeGreaterThan(reach(PART.paint, -1));
   });
 
   it.each(cases)('%s sits on the ground rather than floating', (_name, build) => {

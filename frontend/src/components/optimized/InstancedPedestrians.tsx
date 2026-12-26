@@ -174,7 +174,9 @@ export function InstancedPedestrians({
       castShadow
       frustumCulled={false}
     >
-      <meshStandardMaterial vertexColors roughness={0.85} metalness={0} />
+      {/* Coat colours are per instance. `vertexColors` asks for a per-vertex
+          attribute this geometry has never had, which reads as black. */}
+      <meshStandardMaterial roughness={0.85} metalness={0} />
     </instancedMesh>
   );
 }

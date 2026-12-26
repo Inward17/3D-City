@@ -10,8 +10,9 @@ import { elevationAt } from '../../utils/terrain';
 import { useRoadNetwork } from '../../hooks/useRoadNetwork';
 import { useAssignment } from '../../hooks/useAssignment';
 import { congestionColour, worstSaturationByRoad } from '../../utils/assignment';
-import { bridgeSpans, pointAlong } from '../../utils/roadCrossings';
+import { structureSpans, pointAlong } from '../../utils/roadCrossings';
 import { GROUND_LAYER, groundLayer } from '../../utils/groundLayers';
+import { surface as pbr } from '../../render/surface';
 import { NetworkRoad, RoadGaps, roadGaps } from '../../utils/roadNetwork';
 import { JunctionsLayer } from './Junctions';
 import { ROAD_SURFACE_Y, ROAD_MARKING_Y } from '../../utils/scale';
@@ -22,14 +23,19 @@ interface RoadsLayerProps {
 }
 
 /** Tarmac and kerb colours for the current weather. */
-function surfaceColours(weather: string) {
+function surfaceColours() {
   return {
-    tarmac: weather === 'snow' ? '#5b6472' : '#2b3038',
-    kerb: weather === 'snow' ? '#c9d3dd' : '#6b7280',
-    roughness: weather === 'rain' ? 0.25 : 0.85,
-    metalness: weather === 'rain' ? 0.5 : 0.05
+    // Dry colours whatever the weather: the surface shader does the wetting
+    // and the snow, by slope, and doing it here as well would do it twice.
+    tarmac: '#5b5955',
+    kerb: '#8f8c86',
+    roughness: 0.85,
+    metalness: 0
   };
 }
+
+/** Data colours are read off, so the overlay gets no texture. */
+const PLAIN = {};
 
 function RoadMesh({
   road, path, saturation, bridges, gaps
@@ -54,7 +60,6 @@ function RoadMesh({
    */
   gaps: RoadGaps;
 }) {
-  const { weather } = useCityStore();
 
   /*
     Which ground this geometry is standing on.
@@ -102,7 +107,7 @@ function RoadMesh({
           path,
           section.edge * side,
           section.batter,
-          [...bridgeSpans(path, bridges).map(span => [span.from, span.to] as [number, number]), ...gaps.banks],
+          [...structureSpans(path, bridges).map(span => [span.from, span.to] as [number, number]), ...gaps.banks],
           gaps.toeLimit
         ))
         .filter((geometry): geometry is BufferGeometry => geometry !== null),
@@ -133,7 +138,7 @@ function RoadMesh({
 
   if (!surface) return null;
 
-  const c = surfaceColours(weather);
+  const c = surfaceColours();
 
   /*
     With the congestion overlay on, the tarmac is banded by how much of the
@@ -147,19 +152,21 @@ function RoadMesh({
     <group>
       {banks.map((geometry, i) => (
         <mesh key={`bank-${i}`} geometry={geometry} receiveShadow>
-          <meshStandardMaterial color="#6f7d5c" roughness={0.95} metalness={0} side={2} {...groundLayer(GROUND_LAYER.bank)} />
+          <meshStandardMaterial color="#7d8478" roughness={0.9} metalness={0} side={2} {...groundLayer(GROUND_LAYER.bank)} {...pbr('ground')} />
         </mesh>
       ))}
 
       {footways.map((geometry, i) => (
         <mesh key={i} geometry={geometry} receiveShadow>
-          <meshStandardMaterial color={c.kerb} roughness={0.95} metalness={0} {...groundLayer(GROUND_LAYER.footway)} />
+          <meshStandardMaterial color={c.kerb} roughness={0.95} metalness={0} {...groundLayer(GROUND_LAYER.footway)} {...pbr(road.type === 'residential' ? 'concrete' : 'footway')} />
         </mesh>
       ))}
 
       <mesh geometry={surface} receiveShadow castShadow>
         <meshStandardMaterial
           {...groundLayer(GROUND_LAYER.road)}
+          {...(saturation === null ? pbr(`road-${road.type}`) : PLAIN)}
+          key={saturation === null ? 'tarmac' : 'overlay'}
           color={tarmac}
           roughness={saturation === null ? c.roughness : 0.9}
           metalness={saturation === null ? c.metalness : 0}
@@ -167,13 +174,11 @@ function RoadMesh({
       </mesh>
 
       {markings && (
-        <mesh geometry={markings}>
+        <mesh geometry={markings} receiveShadow>
           <meshStandardMaterial
             {...groundLayer(GROUND_LAYER.centreLine)}
             color="#e8e4d9"
-            roughness={0.7}
-            emissive="#3a3730"
-            emissiveIntensity={0.2}
+            {...pbr('paint')}
           />
         </mesh>
       )}
@@ -220,7 +225,7 @@ function BridgeStructure({ entry }: { entry: NetworkRoad }) {
       ));
     }
 
-    for (const span of bridgeSpans(entry.path, entry.bridges)) {
+    for (const span of structureSpans(entry.path, entry.bridges)) {
       const deck = [
         pointAlong(entry.path, span.from),
         ...entry.path.filter((_, i) => along[i] > span.from && along[i] < span.to),
@@ -284,7 +289,7 @@ function BridgeStructure({ entry }: { entry: NetworkRoad }) {
     <group>
       {slabs.map((geometry, i) => (
         <mesh key={`slab-${i}`} geometry={geometry} castShadow receiveShadow>
-          <meshStandardMaterial color="#9aa1a9" roughness={0.85} metalness={0.05} side={2} />
+          <meshStandardMaterial color="#a19e97" roughness={0.85} side={2} {...pbr('plaster')} />
         </mesh>
       ))}
 
@@ -292,12 +297,12 @@ function BridgeStructure({ entry }: { entry: NetworkRoad }) {
         <group key={`pier-${i}`} position={pier.position}>
           <mesh castShadow receiveShadow>
             <boxGeometry args={[3.2, pier.height, 3.2]} />
-            <meshStandardMaterial color="#8a8f96" roughness={0.9} metalness={0.05} />
+            <meshStandardMaterial color="#98958e" roughness={0.9} {...pbr('plaster')} />
           </mesh>
           {/* Pier cap spreading under the deck */}
           <mesh position={[0, pier.height / 2 - 0.3, 0]} castShadow>
             <boxGeometry args={[half * 1.6, 0.6, 4.2]} />
-            <meshStandardMaterial color="#7c828a" roughness={0.9} />
+            <meshStandardMaterial color="#8d8a84" roughness={0.9} {...pbr('plaster')} />
           </mesh>
         </group>
       ))}
@@ -325,7 +330,7 @@ function BridgeStructure({ entry }: { entry: NetworkRoad }) {
                 castShadow
               >
                 <boxGeometry args={[0.25, 1.1, len]} />
-                <meshStandardMaterial color="#b9bfc6" roughness={0.8} metalness={0.1} />
+                <meshStandardMaterial color="#b5b2ab" roughness={0.85} {...pbr('plaster')} />
               </mesh>
             );
           })}
@@ -369,7 +374,7 @@ export function RoadsLayer({ locations, roads }: RoadsLayerProps) {
         />
       ))}
 
-      {routed.filter(entry => entry.bridges.length > 0).map(entry => (
+      {routed.map(entry => (
         <BridgeStructure key={`bridge-${entry.road.id}`} entry={entry} />
       ))}
 

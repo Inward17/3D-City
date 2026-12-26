@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
-import { Cloud, Snowflake, Sun, Moon, Sunrise, Map, Car, Gauge, SunMedium } from 'lucide-react';
+import {
+  Cloud, Snowflake, Sun, Moon, Sunrise, Map, Car, Gauge, SunMedium, Mountain, Sparkles, type LucideIcon
+} from 'lucide-react';
 import { useCityStore } from '../store/cityStore';
 import { CONGESTION_BANDS } from '../utils/assignment';
 import { sunPosition, dayLength, shadowRatio, KEY_DAYS } from '../utils/solar';
@@ -25,6 +27,8 @@ export function CityControls() {
     weather, setWeather,
     showGeoMap, setShowGeoMap,
     showCongestion, setShowCongestion,
+    showContours, setShowContours,
+    graphics, setGraphics,
     trafficRate, setTrafficRate,
     latitude, dayOfYear, setDayOfYear,
     locations, roads
@@ -212,61 +216,28 @@ export function CityControls() {
 
       <div className="my-3.5 h-px bg-slate-900/[0.07] dark:bg-white/[0.08]" />
 
-      {/* Geo map toggle */}
-      <div className="flex items-center justify-between">
-        <span className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300">
-          <Map className="h-4 w-4 text-slate-400" />
-          Geo map
-        </span>
-        <button
-          type="button"
-          onClick={() => setShowGeoMap(!showGeoMap)}
-          role="switch"
-          aria-checked={showGeoMap}
-          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full
-                      transition-colors duration-200 focus:outline-none
-                      focus-visible:ring-2 focus-visible:ring-sky-400 ${
-            showGeoMap ? 'bg-sky-500' : 'bg-slate-300 dark:bg-slate-600'
-          }`}
-        >
-          <span className="sr-only">Toggle background map</span>
-          <span
-            className={`pointer-events-none mt-0.5 inline-block h-4 w-4 transform rounded-full
-                        bg-white shadow transition duration-200 ${
-              showGeoMap ? 'translate-x-[18px]' : 'translate-x-0.5'
-            }`}
-          />
-        </button>
-      </div>
+      <Switch icon={Map} label="Geo map" hint="Toggle background map" on={showGeoMap} onChange={setShowGeoMap} />
 
       <div className="my-3.5 h-px bg-slate-900/[0.07] dark:bg-white/[0.08]" />
 
-      {/* Congestion overlay */}
-      <div className="flex items-center justify-between">
-        <span className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300">
-          <Gauge className="h-4 w-4 text-slate-400" />
-          Congestion
-        </span>
-        <button
-          type="button"
-          onClick={() => setShowCongestion(!showCongestion)}
-          role="switch"
-          aria-checked={showCongestion}
-          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full
-                      transition-colors duration-200 focus:outline-none
-                      focus-visible:ring-2 focus-visible:ring-sky-400 ${
-            showCongestion ? 'bg-sky-500' : 'bg-slate-300 dark:bg-slate-600'
-          }`}
-        >
-          <span className="sr-only">Colour roads by how full they are</span>
-          <span
-            className={`pointer-events-none mt-0.5 inline-block h-4 w-4 transform rounded-full
-                        bg-white shadow transition duration-200 ${
-              showCongestion ? 'translate-x-[18px]' : 'translate-x-0.5'
-            }`}
-          />
-        </button>
-      </div>
+      <Switch
+        icon={Mountain} label="Contours" hint="Draw a contour line every five metres of height"
+        on={showContours} onChange={setShowContours}
+      />
+
+      <div className="my-3.5 h-px bg-slate-900/[0.07] dark:bg-white/[0.08]" />
+
+      <Switch
+        icon={Sparkles} label="High detail" hint="Grass, contact shadows and light shafts. Turn off on a slow computer"
+        on={graphics === 'high'} onChange={on => setGraphics(on ? 'high' : 'low')}
+      />
+
+      <div className="my-3.5 h-px bg-slate-900/[0.07] dark:bg-white/[0.08]" />
+
+      <Switch
+        icon={Gauge} label="Congestion" hint="Colour roads by how full they are"
+        on={showCongestion} onChange={setShowCongestion}
+      />
 
       {/* Legend: banded, because the thresholds are the point. */}
       {showCongestion && (
@@ -285,6 +256,37 @@ export function CityControls() {
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+function Switch({ icon: Icon, label, hint, on, onChange }: {
+  icon: LucideIcon; label: string; hint: string; on: boolean; onChange: (on: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300">
+        <Icon className="h-4 w-4 text-slate-400" />
+        {label}
+      </span>
+      <button
+        type="button"
+        onClick={() => onChange(!on)}
+        role="switch"
+        aria-checked={on}
+        title={hint}
+        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full
+                    transition-colors duration-200 focus:outline-none
+                    focus-visible:ring-2 focus-visible:ring-sky-400 ${
+          on ? 'bg-sky-500' : 'bg-slate-300 dark:bg-slate-600'
+        }`}
+      >
+        <span className="sr-only">{hint}</span>
+        <span
+          className={`pointer-events-none mt-0.5 inline-block h-4 w-4 transform rounded-full
+                      bg-white shadow transition duration-200 ${on ? 'translate-x-[18px]' : 'translate-x-0.5'}`}
+        />
+      </button>
     </div>
   );
 }

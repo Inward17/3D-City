@@ -1,12 +1,22 @@
 import { useMemo } from 'react';
 import {
-  Mountain, Loader2, AlertTriangle, Download, RotateCcw, Wrench
+  Mountain, Loader2, AlertTriangle, Download, RotateCcw, Waves, Wrench
 } from 'lucide-react';
-import { TerrainStatus, useCityStore } from '../store/cityStore';
+import { TerrainStatus, WaterStatus, useCityStore } from '../store/cityStore';
+import { WATER_CREDIT } from '../lib/waterTiles';
 import { useRoadNetwork } from '../hooks/useRoadNetwork';
 import { steepRoads } from '../utils/roadNetwork';
 import { gradingEstimate } from '../utils/roadGrading';
 import { MAX_ROAD_GRADE } from '../utils/terrain';
+
+/** Where the rivers and lakes came from, said as plainly as the ground's. */
+const WATER_NOTE: Record<WaterStatus, string> = {
+  generated: 'The river is generated, like the ground.',
+  loading: 'Looking up rivers and lakes…',
+  mapped: `Real rivers and lakes: ${WATER_CREDIT}. Depths are assumed.`,
+  none: 'No rivers or lakes on the map here.',
+  unreachable: 'Rivers and lakes could not be loaded; the map service did not answer.'
+};
 
 /** Cubic metres, abbreviated once the figure stops being worth reading exactly. */
 const volume = (cubicMetres: number) =>
@@ -33,6 +43,7 @@ export function TerrainPanel({
 }) {
   const locations = useCityStore(s => s.locations);
   const roads = useCityStore(s => s.roads);
+  const water = useCityStore(s => s.water);
   const gradedRoads = useCityStore(s => s.gradedRoads);
   const setGradedRoads = useCityStore(s => s.setGradedRoads);
 
@@ -112,6 +123,11 @@ export function TerrainPanel({
           {status.note}
         </p>
       )}
+
+      <p className="mb-2.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+        <Waves className="mt-0.5 h-3 w-3 shrink-0" />
+        <span>{WATER_NOTE[water]}</span>
+      </p>
 
       {status.state === 'synthetic' && (
         <p className="mb-2.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">

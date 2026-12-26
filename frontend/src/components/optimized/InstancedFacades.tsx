@@ -1,0 +1,178 @@
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { useCityStore } from '../../store/cityStore';
+import { useSun } from '../../hooks/useSun';
+import type { Location } from '../../types/city';
+import { facadeOf, FacadePart, FacadeWindow, litShare } from '../../utils/facade';
+import { surface, surfaceUniforms } from '../../render/surface';
+
+const QUARTERS = [0, 1, 2, 3].map(q => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (q * Math.PI) / 2));
+
+/**
+ * A window's frame, one unit wide and high, standing proud of the wall with a
+ * sill and a mullion. The glass sits back inside it, which is what gives a
+ * facade its depth: every pane is in the shade of its own reveal.
+ */
+function frameGeometry(): THREE.BufferGeometry {
+  const bar = (x: number, y: number, z: number, sx: number, sy: number, sz: number) =>
+    new THREE.BoxGeometry(sx, sy, sz).translate(x, y, z);
+  return mergeGeometries([
+    bar(-0.5, 0, 0.09, 0.07, 1.06, 0.18), bar(0.5, 0, 0.09, 0.07, 1.06, 0.18),
+    bar(0, 0.5, 0.09, 1.07, 0.06, 0.18), bar(0, 0, 0.06, 0.035, 1, 0.1),
+    bar(0, -0.53, 0.15, 1.2, 0.06, 0.34)
+  ])!;
+}
+
+const FRAME = frameGeometry();
+const GLASS = new THREE.PlaneGeometry(1, 1).translate(0, 0, 0.03);
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+const TANK = new THREE.CylinderGeometry(0.5, 0.52, 1, 16).toNonIndexed();
+
+/** Glass that reflects the sky, with a lit room behind some of it at night. */
+function patchGlass(shader: THREE.WebGLProgramParametersWithUniforms) {
+  shader.uniforms.uNoise = surfaceUniforms.uNoise;
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute vec4 aRoom;\nvarying vec4 vRoom;\nvarying vec2 vPane;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoom = aRoom;\nvPane = uv;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform sampler2D uNoise;\nvarying vec4 vRoom;\nvarying vec2 vPane;')
+    .replace('#include <normal_fragment_maps>', /* glsl */ `
+      #include <normal_fragment_maps>
+      // No two panes hang quite true, so each mirrors a slightly different sky.
+      normal = normalize(normal + (fract(vRoom.a * vec3(17.3, 31.7, 53.1)) - 0.5) * 0.035);
+    `)
+    .replace('#include <emissivemap_fragment>', /* glsl */ `
+      #include <emissivemap_fragment>
+      {
+        // A blind drawn part way, and a ceiling light above darker furniture.
+        float blind = step(1.0 - fract(vRoom.a * 7.7) * 0.7, vPane.y);
+        float room = mix(0.35, 1.0, smoothstep(0.0, 0.95, vPane.y));
+        room *= 0.7 + 0.6 * texture2D(uNoise, vPane * 0.13 + vRoom.a * 9.0).r;
+        totalEmissiveRadiance += vRoom.rgb * mix(room, 0.62, blind);
+      }
+    `);
+}
+
+const LAMPS = ['#ffcf8a', '#ffdca8', '#ffc070', '#dfe8ff', '#fff0d0'].map(c => new THREE.Color(c));
+
+function Windows({ windows, locations }: { windows: FacadeWindow[][]; locations: Location[] }) {
+  const glass = useRef<THREE.InstancedMesh>(null);
+  const frame = useRef<THREE.InstancedMesh>(null);
+  const timeOfDay = useCityStore(s => s.timeOfDay);
+  const { lampsOn } = useSun();
+  const graphics = useCityStore(s => s.graphics);
+  const count = windows.reduce((n, w) => n + w.length, 0);
+
+  const geometry = useMemo(() => {
+    const g = GLASS.clone();
+    g.setAttribute('aRoom', new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, count) * 4), 4));
+    return g;
+  }, [count]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
+  useLayoutEffect(() => {
+    const matrix = new THREE.Matrix4();
+    const position = new THREE.Vector3();
+    const scale = new THREE.Vector3();
+    for (const mesh of [glass.current, frame.current]) {
+      if (!mesh) continue;
+      windows.flat().forEach((w, i) => {
+        // The frame's depth is in metres whatever the size of the opening.
+        matrix.compose(position.set(w.x, w.y, w.z), QUARTERS[w.turn], scale.set(w.width, w.height, 1));
+        mesh.setMatrixAt(i, matrix);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
+  }, [windows, graphics]);
+
+  /*
+    Which rooms are lit is each pane's own fixed draw against how many should
+    be at this hour, so dragging the clock turns lights on and off one by one
+    instead of reshuffling them all.
+  */
+  useEffect(() => {
+    const room = geometry.getAttribute('aRoom') as THREE.InstancedBufferAttribute;
+    let i = 0;
+    windows.forEach((own, b) => {
+      const share = litShare(locations[b].type, timeOfDay, lampsOn);
+      for (const w of own) {
+        const lamp = LAMPS[Math.floor(w.draw * 97) % LAMPS.length];
+        const strength = w.draw < share ? (lampsOn ? 1.7 + ((w.draw * 31) % 1) * 1.7 : 0.35) : 0;
+        room.setXYZW(i++, lamp.r * strength, lamp.g * strength, lamp.b * strength, w.draw);
+      }
+    });
+    room.needsUpdate = true;
+  }, [geometry, windows, locations, timeOfDay, lampsOn]);
+
+  if (count === 0) return null;
+  return (
+    <>
+      <instancedMesh key={`glass-${count}`} ref={glass} args={[geometry, undefined, count]} dispose={null}>
+        <meshStandardMaterial
+          color="#64747f" metalness={0.72} roughness={0.07} envMapIntensity={1.15}
+          onBeforeCompile={patchGlass} customProgramCacheKey={() => 'glass'}
+        />
+      </instancedMesh>
+      {graphics === 'high' && (
+        <instancedMesh key={`frame-${count}`} ref={frame} args={[FRAME, undefined, count]} castShadow receiveShadow dispose={null}>
+          <meshStandardMaterial color="#d8d5cd" roughness={0.6} metalness={0.1} />
+        </instancedMesh>
+      )}
+    </>
+  );
+}
+
+function Parts({ parts, shape }: { parts: FacadePart[]; shape: FacadePart['shape'] }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  const own = useMemo(() => parts.filter(p => p.shape === shape), [parts, shape]);
+
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const matrix = new THREE.Matrix4();
+    const position = new THREE.Vector3();
+    const turn = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    const axis = new THREE.Vector3(1, 0, 0);
+    const colour = new THREE.Color();
+    own.forEach((p, i) => {
+      turn.setFromAxisAngle(axis, p.tilt ?? 0);
+      mesh.setMatrixAt(i, matrix.compose(position.set(p.x, p.y, p.z), turn, scale.set(p.sx, p.sy, p.sz)));
+      mesh.setColorAt(i, colour.set(p.colour));
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [own]);
+
+  if (own.length === 0) return null;
+  return (
+    <instancedMesh
+      key={`${shape}-${own.length}`} ref={ref} args={[shape === 'box' ? BOX : TANK, undefined, own.length]}
+      castShadow receiveShadow dispose={null}
+    >
+      <meshStandardMaterial roughness={shape === 'box' ? 0.82 : 0.5} {...surface('plaster')} />
+    </instancedMesh>
+  );
+}
+
+/** Every building's detail, city-wide, in four draw calls. */
+export function InstancedFacades({ locations }: { locations: Location[] }) {
+  // Buildings stand on the ground, so new ground moves everything on them.
+  const groundEpoch = useCityStore(s => s.groundEpoch);
+  /* eslint-disable-next-line react-hooks/exhaustive-deps --
+     groundEpoch versions the module-level ground facadeOf measures from. */
+  const facades = useMemo(() => locations.map(facadeOf), [locations, groundEpoch]);
+  const windows = useMemo(() => facades.map(f => f.windows), [facades]);
+  const parts = useMemo(() => facades.flatMap(f => f.parts), [facades]);
+
+  return (
+    <group name="facades">
+      <Windows windows={windows} locations={locations} />
+      <Parts parts={parts} shape="box" />
+      <Parts parts={parts} shape="tank" />
+    </group>
+  );
+}

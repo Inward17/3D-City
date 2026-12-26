@@ -36,6 +36,8 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 **Site and ground**
 - Pick the site on a map. Its latitude and longitude set the sun path, which side of the road traffic keeps to, and which terrain to fetch.
 - Load measured elevation for the site (AWS Terrarium tiles, about 30 m between samples over India). Without it, the city stands on generated ground.
+- Rivers and lakes come with it, from the map: real ones on measured ground, a generated river on generated ground. Roads bridge them, and buildings cannot be placed in them.
+- Turn on the street map to see the plan over the real place, to scale.
 - Import buildings and streets from OpenStreetMap, or start from a city or campus template.
 
 **Streets and junctions**
@@ -53,6 +55,15 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 - Design buildings: floors, footprint, facade and roof. Collision checks keep footprints and road corridors clear, and a solver finds the largest building that fits a plot.
 - Plots are inferred from the layout and checked against a zoning code for floor area.
 - The sun sits where it really is for the site, date and hour, so shadows are the ones a building would cast.
+
+**Looks**
+- Cars, buses and lorries are modelled in code: lacquered paint, glass, turning wheels, brake lights that follow the driver model, headlight beams after dark, spray behind the wheels in rain, and snow on the roof.
+- Roads show their use: polished tyre tracks, oil drips, cracks, patches, manhole covers, worn paint and painted kerbs. Traffic keeps its tracks clear of snow.
+- Physically based materials for tarmac, paving, plaster and ground, generated in the shader, so there are no texture downloads. Rain wets them and leaves puddles; snow settles by slope.
+- Procedural buildings: framed windows, cornices, balconies, rooftop tanks and solar panels, with rooms that light up at dusk.
+- A sky with sun, moon and cloud that also lights the scene, haze that glows towards the sun, light shafts, and lamp beams at night.
+- Trees and grass drawn in bulk and moved by wind on the graphics card.
+- *High detail* turns the costliest effects off; the app does it by itself if the frame rate stays low.
 
 **Scenarios and assistant**
 - Save a scenario, fork it, change one thing, and compare travel time, floor area and earthworks side by side.
@@ -199,6 +210,7 @@ Design notes worth knowing:
 │   │   ├── features/         Landing page, projects list, project forms
 │   │   ├── hooks/            Network, traffic, terrain and assistant hooks
 │   │   ├── lib/              Local storage and server clients
+│   │   ├── render/           Shaders: surfaces, haze, noise, foliage
 │   │   ├── store/            Zustand state
 │   │   └── utils/            The models: roads, junctions, grading, traffic,
 │   │                         signals, solar, zoning, terrain
@@ -233,6 +245,7 @@ Notable suites:
 | Suite | Covers |
 |---|---|
 | `groundStack.test.ts` | Every ground surface against every other: wrong-order and coplanar overlaps, for signals, roundabouts and bridges. Set `REAL_TERRAIN=<heightfield.f32>` to run it on measured ground. |
+| `water.test.ts` | Shorelines, river beds and banks, bridges over water, no building in a river |
 | `roadNetwork.test.ts` | Network build, junction levelling, bridges, roundabouts, gradients |
 | `assignment.test.ts` | Equilibrium convergence, junction delay, weather |
 | `roadGrading.test.ts` | Slope-limited profiles and earthworks |
@@ -245,6 +258,7 @@ Notable suites:
 
 - The numbers are estimates for comparing options. They do not replace a survey, a traffic count or an engineer's sign-off.
 - Free elevation has about 30 m between samples over India: right for the slope across a site, too coarse for a kerb or a drain.
+- The map says where water is, not how deep. River depth, bank height and bridge clearance are assumed, so this is not a flood model.
 - The zoning rules are a generic code, not any city's regulations.
 - Projects live in the browser's storage. Clearing site data clears them too.
 
@@ -275,4 +289,4 @@ Deployed on Cloudflare Pages with root directory `frontend`, build command `npm 
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Elevation from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/).
+Maps and water from [OpenFreeMap](https://openfreemap.org), © [OpenMapTiles](https://openmaptiles.org), data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Elevation from [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/).
