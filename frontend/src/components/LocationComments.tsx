@@ -67,7 +67,7 @@ export function LocationComments({ locationId, locationName, onClose }: Location
     const comment: Comment = {
       id: Date.now().toString(),
       locationId,
-      author: 'Current User', // In a real app, get from auth
+      author: 'You',
       content: newComment.trim(),
       timestamp: new Date(),
       type: newCommentType
@@ -116,7 +116,7 @@ export function LocationComments({ locationId, locationName, onClose }: Location
 
   return (
     <div
-      className="fixed inset-0 bg-black/50 dark:bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+      className="fixed inset-0 bg-black/50 dark:bg-black/70 flex items-center justify-center p-4 z-50"
       // A click on the dimmed backdrop, not one that started inside the dialog.
       onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
     >
@@ -124,7 +124,7 @@ export function LocationComments({ locationId, locationName, onClose }: Location
         role="dialog"
         aria-modal="true"
         aria-labelledby="comments-title"
-        className="bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col border border-slate-200 dark:border-slate-700"
+        className="bg-[var(--sheet)] rounded-xl shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col border border-slate-200 dark:border-slate-700"
       >
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-slate-200 dark:border-slate-700">

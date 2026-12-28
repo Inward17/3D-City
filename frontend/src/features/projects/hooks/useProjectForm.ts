@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useProjectStore } from '../../../store/projectStore';
 import { cityPlanningData } from '../../../data/cityPlanningData';
 import { corporateCampusData } from '../../../data/corporateCampusData';
+import { sectorIds } from '../sectors';
 import { LOCAL_USER_ID } from '../../../lib/localRepo';
 
 export const DEFAULT_MAP_VIEW = {
@@ -33,7 +34,8 @@ export function useProjectForm(mode: 'create' | 'edit', initialData?: ProjectFor
         name: initialData?.name || '',
         description: initialData?.description || '',
         model_type: initialData?.model_type || 'planning',
-        sectors: initialData?.sectors || [],
+        // A new project starts with everything; switching off is easier than guessing.
+        sectors: initialData?.sectors || sectorIds(initialData?.model_type || 'planning'),
         theme: initialData?.theme || 'default',
         center_lat: initialData?.center_lat ?? DEFAULT_MAP_VIEW.center_lat,
         center_lng: initialData?.center_lng ?? DEFAULT_MAP_VIEW.center_lng,
@@ -74,18 +76,11 @@ export function useProjectForm(mode: 'create' | 'edit', initialData?: ProjectFor
         return () => window.removeEventListener('beforeunload', handleBeforeUnload);
     }, [hasUnsavedChanges]);
 
-    const previewData = useMemo(() => {
-        const data = formData.model_type === 'planning' ? cityPlanningData : corporateCampusData;
-        const selectedLocations = data.locations.filter(loc =>
-            formData.sectors.includes(loc.zone || '')
-        );
-
-        return {
-            buildingCount: selectedLocations.length,
-            sectors: formData.sectors.length,
-            primaryZone: formData.sectors[0]
-        };
-    }, [formData.model_type, formData.sectors]);
+    /** Template buildings the chosen sectors bring with them. */
+    const buildingCount = useMemo(() =>
+        (formData.model_type === 'planning' ? cityPlanningData : corporateCampusData).locations
+            .filter(loc => formData.sectors.includes(loc.zone || '')).length,
+    [formData.model_type, formData.sectors]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -109,7 +104,6 @@ export function useProjectForm(mode: 'create' | 'edit', initialData?: ProjectFor
             }
         } catch (err) {
             console.error('Project operation error:', err);
-            console.error('Detailed Error:', JSON.stringify(err, null, 2));
             const errorMessage = err instanceof Error ? err.message :
                 (typeof err === 'object' && err !== null && 'message' in err ? String((err as { message: unknown }).message) : '') || 'Failed to save project.';
             setError(errorMessage);
@@ -135,7 +129,7 @@ export function useProjectForm(mode: 'create' | 'edit', initialData?: ProjectFor
         showExitPrompt,
         setShowExitPrompt,
         hasUnsavedChanges,
-        previewData,
+        buildingCount,
         handleSubmit,
         handleCancel
     };

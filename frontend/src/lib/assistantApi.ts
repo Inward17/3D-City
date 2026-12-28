@@ -1,4 +1,12 @@
-import { DEFAULT_API_BASE } from './terrainApi';
+/**
+ * Where the assistant's server is, or null when this build has none.
+ *
+ * A hosted copy of the site has no server of its own, and must not go looking
+ * for one on the visitor's computer: the browser would ask them to allow it.
+ */
+export const ASSISTANT_API: string | null =
+  (import.meta.env?.VITE_API_BASE as string | undefined) ||
+  (import.meta.env?.DEV ? 'http://localhost:8000/api/v1' : null);
 
 /**
  * The planning assistant's half of the wire.
@@ -61,7 +69,8 @@ async function readError(response: Response): Promise<AssistantError> {
   return new AssistantError(detail, response.status);
 }
 
-export async function getAssistantStatus(apiBase = DEFAULT_API_BASE): Promise<AssistantStatus> {
+export async function getAssistantStatus(apiBase = ASSISTANT_API): Promise<AssistantStatus> {
+  if (!apiBase) return { configured: false, model: '' };
   const response = await fetch(`${apiBase}/assistant/status`);
   if (!response.ok) throw await readError(response);
   return response.json();
@@ -70,7 +79,7 @@ export async function getAssistantStatus(apiBase = DEFAULT_API_BASE): Promise<As
 export async function sendTurn(
   messages: Message[],
   signal?: AbortSignal,
-  apiBase = DEFAULT_API_BASE
+  apiBase = ASSISTANT_API
 ): Promise<Turn> {
   const response = await fetch(`${apiBase}/assistant/messages`, {
     method: 'POST',

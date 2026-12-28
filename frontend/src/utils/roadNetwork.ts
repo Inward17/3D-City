@@ -216,7 +216,7 @@ export function buildRoadNetwork(
 }
 
 /** A street's end as a place, so two streets drawn from one point join there. */
-const endNode = ([x, z]: [number, number]) => `end:${Math.round(x)},${Math.round(z)}`;
+export const endNode = ([x, z]: [number, number]) => `end:${Math.round(x)},${Math.round(z)}`;
 
 /** The node a crossing is, to the traffic model. */
 export const junctionNode = (key: string) => `junction:${key}`;

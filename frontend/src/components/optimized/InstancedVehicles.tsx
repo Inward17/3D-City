@@ -314,7 +314,7 @@ function driverFor(path: DrivablePath, speedFactor: number): DriverModel {
 function stepFleet(
   fleet: VehicleData[],
   trafficPaths: DrivablePath[],
-  stopsByPath: SignalStop[][],
+  stopsOn: (pathIndex: number) => SignalStop[],
   queues: Map<string, FollowerState[]>,
   held: Array<{ vehicle: VehicleData; offset: number }>,
   clock: number,
@@ -339,7 +339,7 @@ function stepFleet(
     if (!vehicle.active || !trafficPaths[vehicle.pathIndex]) continue;
 
     const stop = nextRedStop(
-      stopsByPath[vehicle.pathIndex] ?? [], vehicle.state.position, clock,
+      stopsOn(vehicle.pathIndex), vehicle.state.position, clock,
       // The same call the lamp makes, so a driver is released exactly when the
       // light in front of them stops being red.
       isReleased
@@ -453,14 +453,15 @@ export function InstancedVehicles({ locations, roads }: InstancedVehiclesProps) 
     every vehicle back to a new random position.
   */
   /*
-    Where each route meets a signal, measured once for the whole fleet. Walking
-    a curve looking for junctions is far too expensive to repeat every frame,
-    and doing it per vehicle type would repeat identical work three times.
+    Where a route meets a signal, measured the first time a vehicle takes it.
+    A city has thousands of routes and a few hundred vehicles, so measuring
+    them all up front was seconds of work on every edit, nearly all for routes
+    nobody was driving.
   */
-  const stopsByPath = useMemo(
-    () => trafficPaths.map(path => signalStopsAlong(path, network)),
-    [trafficPaths, network]
-  );
+  const stopsOn = useMemo(() => {
+    const known: SignalStop[][] = [];
+    return (i: number) => (known[i] ??= signalStopsAlong(trafficPaths[i], network));
+  }, [trafficPaths, network]);
 
   const vehiclePool = useMemo(() => {
     const data: Record<string, VehicleData[]> = {};
@@ -529,7 +530,7 @@ export function InstancedVehicles({ locations, roads }: InstancedVehiclesProps) 
     if (trafficPaths.length === 0) return;
 
     stepFleet(
-      fleet, trafficPaths, stopsByPath, queues.current, held.current,
+      fleet, trafficPaths, stopsOn, queues.current, held.current,
       state.clock.elapsedTime,
       // A long stall — a background tab, a slow first frame — would otherwise
       // be integrated as one enormous step and fire every vehicle through its

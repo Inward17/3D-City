@@ -33,7 +33,7 @@ export function ZoningNotice({ location }: { location: Location }) {
 
   return (
     <div className="border-t border-slate-900/[0.06] px-4 py-3 dark:border-white/[0.06]">
-      <h4 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+      <h4 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
         <Scale className="h-3 w-3" />
         Planning
       </h4>
@@ -86,7 +86,7 @@ export function ZoningNotice({ location }: { location: Location }) {
             {compliance.breaches.map(breach => (
               <li
                 key={breach}
-                className="list-disc text-[10px] leading-relaxed text-slate-600 marker:text-red-400 dark:text-slate-400"
+                className="list-disc text-[11px] leading-relaxed text-slate-600 marker:text-red-400 dark:text-slate-400"
               >
                 {breach}
               </li>
@@ -99,7 +99,7 @@ export function ZoningNotice({ location }: { location: Location }) {
           limits is the commonest finding in a plan review, and the app had no
           way to surface it.
         */
-        <p className="mt-2 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+        <p className="mt-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
           Within the code, with {Math.round(headroom).toLocaleString()} m² of
           unused allowance — about {Math.max(0, permittedFloors(parcel, rule,
             Math.max(1, compliance.coverage * area)) - (compliance.floorArea /

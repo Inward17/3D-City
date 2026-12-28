@@ -1,9 +1,11 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useCityStore } from '../store/cityStore';
 import { GROUND_EXTENT, GROUND_SAMPLE, GROUND_SEGMENTS, waterscape } from '../utils/terrain';
 import { surfaceUniforms } from '../render/surface';
 import { noiseTexture } from '../render/noiseTexture';
+import { mirrorUniforms, WaterMirror } from '../render/waterMirror';
 
 /**
  * The surface of the rivers and lakes.
@@ -56,13 +58,15 @@ function waterGeometry(): THREE.BufferGeometry | null {
  * Water as a standard material with moving normals.
  *
  * Starting from the physically based material rather than a shader of its own
- * gives it the sun's glint, the sky's reflection with a proper Fresnel falloff,
+ * gives it the sun's glint, reflection with a proper Fresnel falloff,
  * shadows and haze for nothing. What is added: two sets of waves sliding over
- * each other, turbid shallows darkening into deep water, and foam at the edge.
+ * each other, turbid shallows darkening into deep water, foam at the edge, and
+ * the banks and buildings mirrored in it where the sky alone used to be.
  */
 function patchWater(shader: THREE.WebGLProgramParametersWithUniforms) {
   Object.assign(shader.uniforms, {
-    uNoise: surfaceUniforms.uNoise, uTime: surfaceUniforms.uTime, uWet: surfaceUniforms.uWet
+    uNoise: surfaceUniforms.uNoise, uTime: surfaceUniforms.uTime, uWet: surfaceUniforms.uWet,
+    ...mirrorUniforms
   });
 
   shader.vertexShader = shader.vertexShader
@@ -88,6 +92,10 @@ function patchWater(shader: THREE.WebGLProgramParametersWithUniforms) {
       uniform sampler2D uNoise;
       uniform float uTime;
       uniform float uWet;
+      uniform sampler2D uMirror;
+      uniform mat4 uMirrorMatrix;
+      uniform float uMirrorLevel;
+      uniform float uMirrorOn;
       varying float vDepth;
       varying vec3 vWaterPos;
     `)
@@ -109,6 +117,20 @@ function patchWater(shader: THREE.WebGLProgramParametersWithUniforms) {
     .replace('#include <roughnessmap_fragment>', /* glsl */ `
       #include <roughnessmap_fragment>
       roughnessFactor = mix(roughnessFactor, 0.8, foam);
+    `)
+    .replace('#include <lights_fragment_maps>', /* glsl */ `
+      #include <lights_fragment_maps>
+      {
+        // Waves push the picture about, mostly up and down as on real water.
+        vec4 at = uMirrorMatrix * vec4(vWaterPos.x, uMirrorLevel, vWaterPos.z, 1.0);
+        vec3 tilt = (vec4(normal, 0.0) * viewMatrix).xyz;
+        vec2 uv = at.xy / at.w + tilt.xz * vec2(0.05, 0.12);
+        float there = uMirrorOn * (1.0 - smoothstep(0.4, 2.2, abs(vWaterPos.y - uMirrorLevel))) * (1.0 - foam);
+        vec2 inside = smoothstep(vec2(0.0), vec2(0.03), uv) * smoothstep(vec2(0.0), vec2(0.03), 1.0 - uv);
+        // Clamped: one lamp or the sun itself would sparkle on every wave.
+        vec3 seen = min(texture2D(uMirror, uv).rgb, vec3(6.0));
+        radiance = mix(radiance, seen, there * inside.x * inside.y);
+      }
     `)
     .replace('#include <normal_fragment_maps>', /* glsl */ `
       #include <normal_fragment_maps>
@@ -133,11 +155,33 @@ export function Water() {
   const geometry = useMemo(() => waterGeometry(), [epoch]);
   useEffect(() => () => geometry?.dispose(), [geometry]);
 
+  /** A few hundred points of the surface, to find the water in view. */
+  const samples = useMemo(() => {
+    const all = geometry?.attributes.position;
+    if (!all) return new Float32Array();
+    const step = Math.max(1, Math.floor(all.count / 400));
+    return Float32Array.from(
+      { length: Math.floor(all.count / step) * 3 }, (_, i) => all.array[Math.floor(i / 3) * step * 3 + (i % 3)]
+    );
+  }, [geometry]);
+
+  const mesh = useRef<THREE.Mesh>(null);
+  const reflecting = useCityStore(s => s.graphics === 'high') && geometry !== null && !showGeoMap;
+  const mirror = useRef<WaterMirror | null>(null);
+  useEffect(() => {
+    if (!reflecting) return;
+    mirror.current = new WaterMirror();
+    return () => { mirror.current?.dispose(); mirror.current = null; };
+  }, [reflecting]);
+  useFrame(({ gl, scene, camera }) => {
+    if (mesh.current) mirror.current?.update(gl, scene, camera, mesh.current, samples);
+  });
+
   if (!geometry || showGeoMap) return null;
   surfaceUniforms.uNoise.value ??= noiseTexture();
 
   return (
-    <mesh geometry={geometry} receiveShadow name="water">
+    <mesh ref={mesh} geometry={geometry} receiveShadow name="water">
       <meshStandardMaterial
         transparent
         roughness={0.09}

@@ -1,7 +1,8 @@
+import { Vector3 } from 'three';
 import type { Location, Road } from '../types/city';
 import { corridorSection } from './corridor';
 import { findCrossings } from './roadCrossings';
-import { buildRoadNetwork } from './roadNetwork';
+import { endNode } from './roadNetwork';
 import { buildingOn, nearestOnStreet, PlanPoint, streetKeepOuts, streetLength, streetName } from './streets';
 
 /** How near a street a picked point has to be to land on it. */
@@ -51,7 +52,13 @@ export function streetProblem(
   if (along) return `That runs along ${streetName(along)}.`;
 
   const draft: Road = { id: '\uffffdraft', path, type, distance: 0 };
-  const crossings = findCrossings(buildRoadNetwork([], [...roads, draft], {}).roads);
+  // Where streets meet is settled in plan; no need to lay them on the ground.
+  const crossings = findCrossings([...roads, draft].map(road => ({
+    road,
+    path: road.path.map(([x, z]) => new Vector3(x, 0, z)),
+    fromId: endNode(road.path[0]),
+    toId: endNode(road.path[road.path.length - 1])
+  })));
   const own = crossings.filter(c => c.secondaryId === draft.id || c.primaryId === draft.id);
   const crowded = own.some(c => crossings.some(o => o !== c && o.point.distanceTo(c.point) < JUNCTION_SPACING));
   return crowded ? `That crosses within ${JUNCTION_SPACING} m of another junction.` : null;

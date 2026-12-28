@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { localRepo } from '../lib/localRepo';
+import type { StoredCity } from '../lib/planFile';
 
 export interface Project {
   id: string;
@@ -21,6 +22,10 @@ interface ProjectState {
   loading: boolean;
   fetchProjects: () => Promise<void>;
   createProject: (project: Omit<Project, 'id' | 'created_at'>) => Promise<string>;
+  /** As createProject, but starting from a finished city instead of a template. */
+  createProjectWith: (project: Omit<Project, 'id' | 'created_at'>, city: StoredCity) => Promise<string>;
+  /** Swap the project's city for another, along with anything that goes with it. */
+  replaceCity: (id: string, city: StoredCity, updates?: Partial<Project>) => Promise<void>;
   updateProject: (id: string, updates: Partial<Project>) => Promise<void>;
   deleteProject: (id: string) => Promise<void>;
 }
@@ -52,6 +57,21 @@ export const useProjectStore = create<ProjectState>((set) => ({
     const created = await localRepo.createProject(project);
     set((state) => ({ projects: [created, ...state.projects] }));
     return created.id;
+  },
+
+  createProjectWith: async (project, city) => {
+    const created = await localRepo.createProjectWith(project, city);
+    set((state) => ({ projects: [created, ...state.projects] }));
+    return created.id;
+  },
+
+  replaceCity: async (id, city, updates = {}) => {
+    const changes = { ...updates, updated_at: new Date().toISOString() };
+    await localRepo.replaceCity(id, city, changes);
+    // A new project object, which is what makes an open viewer read its city again.
+    set((state) => ({
+      projects: state.projects.map((p) => (p.id === id ? { ...p, ...changes } : p)),
+    }));
   },
 
   updateProject: async (id, updates) => {

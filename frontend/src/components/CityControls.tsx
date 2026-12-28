@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import {
-  Cloud, Snowflake, Sun, Moon, Sunrise, Map, Car, Gauge, SunMedium, Mountain, Sparkles, type LucideIcon
+  Cloud, Snowflake, Sun, Moon, Sunrise, Map, Gauge, Mountain, Leaf, type LucideIcon
 } from 'lucide-react';
 import { useCityStore } from '../store/cityStore';
 import { CONGESTION_BANDS } from '../utils/assignment';
@@ -92,7 +92,7 @@ export function CityControls() {
                 key={label}
                 type="button"
                 onClick={() => setTimeOfDay(hour)}
-                className={`flex flex-col items-center gap-1 rounded-md px-1 py-1.5 text-[10px]
+                className={`flex flex-col items-center gap-1 rounded-md px-1 py-1.5 text-[11px]
                             font-medium transition-colors ${
                   active
                     ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
@@ -112,10 +112,7 @@ export function CityControls() {
       {/* Season and sun. The three days a shadow study is actually run on. */}
       <div>
         <div className="mb-2 flex items-baseline justify-between">
-          <h3 className="panel-heading flex items-center gap-1.5">
-            <SunMedium className="h-3.5 w-3.5" />
-            Season
-          </h3>
+          <h3 className="panel-heading">Season</h3>
           <span className="font-mono text-xs font-medium tabular-nums text-slate-800 dark:text-slate-100">
             {sun.isUp ? `${Math.round(sun.elevation)}° up` : 'below horizon'}
           </span>
@@ -180,10 +177,7 @@ export function CityControls() {
       {/* Traffic rate */}
       <div>
         <div className="mb-2 flex items-baseline justify-between">
-          <h3 className="panel-heading flex items-center gap-1.5">
-            <Car className="h-3.5 w-3.5" />
-            Traffic
-          </h3>
+          <h3 className="panel-heading">Traffic</h3>
           <span className="font-mono text-sm font-medium tabular-nums text-slate-800 dark:text-slate-100">
             {demand.vehicles}
           </span>
@@ -200,7 +194,7 @@ export function CityControls() {
           aria-label="Traffic rate"
         />
 
-        <div className="mt-1.5 flex items-baseline justify-between text-[10px] text-slate-500 dark:text-slate-400">
+        <div className="mt-1.5 flex items-baseline justify-between text-[11px] text-slate-500 dark:text-slate-400">
           <span>
             {trafficRate === 0
               ? 'No traffic'
@@ -218,21 +212,15 @@ export function CityControls() {
 
       <Switch icon={Map} label="Geo map" hint="Toggle background map" on={showGeoMap} onChange={setShowGeoMap} />
 
-      <div className="my-3.5 h-px bg-slate-900/[0.07] dark:bg-white/[0.08]" />
-
       <Switch
         icon={Mountain} label="Contours" hint="Draw a contour line every five metres of height"
         on={showContours} onChange={setShowContours}
       />
 
-      <div className="my-3.5 h-px bg-slate-900/[0.07] dark:bg-white/[0.08]" />
-
       <Switch
-        icon={Sparkles} label="High detail" hint="Grass, contact shadows and light shafts. Turn off on a slow computer"
+        icon={Leaf} label="High detail" hint="Grass, contact shadows and light shafts. Turn off on a slow computer"
         on={graphics === 'high'} onChange={on => setGraphics(on ? 'high' : 'low')}
       />
-
-      <div className="my-3.5 h-px bg-slate-900/[0.07] dark:bg-white/[0.08]" />
 
       <Switch
         icon={Gauge} label="Congestion" hint="Colour roads by how full they are"
@@ -264,7 +252,7 @@ function Switch({ icon: Icon, label, hint, on, onChange }: {
   icon: LucideIcon; label: string; hint: string; on: boolean; onChange: (on: boolean) => void;
 }) {
   return (
-    <div className="flex items-center justify-between">
+    <div className="flex items-center justify-between py-1.5">
       <span className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300">
         <Icon className="h-4 w-4 text-slate-400" />
         {label}
@@ -278,7 +266,7 @@ function Switch({ icon: Icon, label, hint, on, onChange }: {
         className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full
                     transition-colors duration-200 focus:outline-none
                     focus-visible:ring-2 focus-visible:ring-sky-400 ${
-          on ? 'bg-sky-500' : 'bg-slate-300 dark:bg-slate-600'
+          on ? 'bg-sky-600 dark:bg-sky-400' : 'bg-slate-300 dark:bg-slate-600'
         }`}
       >
         <span className="sr-only">{hint}</span>

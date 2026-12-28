@@ -15,10 +15,10 @@ export function EditProject() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center transition-colors">
+      <div className="min-h-screen flex items-center justify-center">
         <div className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
           <Loader2 className="h-5 w-5 animate-spin" />
-          <span>Loading project...</span>
+          <span>Opening project</span>
         </div>
       </div>
     );
@@ -27,7 +27,7 @@ export function EditProject() {
   const project = projects.find(p => p.id === id);
   if (!project) {
     return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center transition-colors">
+      <div className="min-h-screen flex items-center justify-center">
         <div className="text-gray-600 dark:text-gray-300">Project not found</div>
       </div>
     );

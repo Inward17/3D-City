@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Sparkles, X, ArrowUp, Square, RotateCcw, Check, AlertCircle, KeyRound } from 'lucide-react';
+import { X, ArrowUp, Mail, Square, RotateCcw, Check, AlertCircle } from 'lucide-react';
+import { CONTACT_URL } from '../lib/contact';
 import type { useAssistant } from '../hooks/useAssistant';
 
 type Assistant = ReturnType<typeof useAssistant>;
@@ -57,33 +58,25 @@ function Rich({ text }: { text: string }) {
   return <div className="flex flex-col gap-2">{blocks}</div>;
 }
 
-function SetupNotice({ assistant }: { assistant: Assistant }) {
-  const unreachable = !!assistant.statusError;
+/**
+ * What stands in for the chat when this copy of the planner has no assistant.
+ *
+ * It costs money each time it is asked something, so it is not switched on for
+ * everybody: whoever wants it gets in touch.
+ */
+function ContactNotice() {
   return (
-    <div className="flex flex-col gap-3 px-4 pb-4 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-      <p className="flex items-start gap-2">
-        {unreachable
-          ? <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
-          : <KeyRound className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-500" />}
-        <span>
-          {unreachable
-            ? 'The assistant runs on the backend, which is not reachable. Start the backend and check again.'
-            : 'The assistant needs a Claude API key on the backend. The key stays there; the browser never sees it.'}
-        </span>
+    <div className="grid gap-3 px-4 pb-4 text-[13px] leading-relaxed text-slate-600 dark:text-slate-300">
+      <p>
+        The assistant answers questions about your plan and makes changes when you ask for them in plain words.
+        It is available on request.
       </p>
-      {!unreachable && (
-        <ol className="ml-4 flex list-decimal flex-col gap-1.5 marker:text-slate-400">
-          <li>
-            Add a line to <code className="rounded bg-slate-900/[0.06] px-1 py-0.5 font-mono text-[11px] dark:bg-white/10">backend/.env</code>:
-            <code className="mt-1 block rounded bg-slate-900/[0.06] px-2 py-1 font-mono text-[11px] dark:bg-white/10">ANTHROPIC_API_KEY=your-key</code>
-          </li>
-          <li>Restart the backend.</li>
-        </ol>
-      )}
-      <button type="button" onClick={() => void assistant.refreshStatus()} className="btn-ghost self-start !py-1.5 text-xs">
-        <RotateCcw className="h-3.5 w-3.5" />
-        Check again
-      </button>
+      <ul className="grid gap-1.5 border-y border-slate-900/[0.08] py-3 text-slate-800 dark:border-white/[0.1] dark:text-slate-100">
+        {SUGGESTIONS.map(s => <li key={s}>“{s}”</li>)}
+      </ul>
+      <a href={CONTACT_URL} className="btn-primary">
+        <Mail className="h-4 w-4" /> Email us
+      </a>
     </div>
   );
 }
@@ -120,10 +113,7 @@ export function AssistantPanel({ assistant, onClose }: { assistant: Assistant; o
     // The chat takes the column's height; the set-up notice only needs its own.
     <div className={`panel flex min-h-0 w-[340px] max-w-full flex-col overflow-hidden ${ready ? 'flex-1' : ''}`}>
       <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-3.5">
-        <h3 className="panel-heading flex items-center gap-1.5">
-          <Sparkles className="h-3.5 w-3.5 text-sky-500" />
-          Planning assistant
-        </h3>
+        <h3 className="panel-heading">Planning assistant</h3>
         <div className="flex items-center gap-0.5">
           {entries.length > 0 && (
             <button
@@ -150,7 +140,7 @@ export function AssistantPanel({ assistant, onClose }: { assistant: Assistant; o
       {!status && !assistant.statusError ? (
         <p className="px-4 pb-4 text-xs text-slate-500 dark:text-slate-400">Connecting…</p>
       ) : !ready ? (
-        <SetupNotice assistant={assistant} />
+        <ContactNotice />
       ) : (
         <>
           <div
@@ -271,7 +261,7 @@ export function AssistantPanel({ assistant, onClose }: { assistant: Assistant; o
                 </button>
               )}
             </div>
-            <p className="mt-1.5 text-[10px] text-slate-400 dark:text-slate-500">
+            <p className="mt-1.5 text-[11px] text-slate-400 dark:text-slate-500">
               Claude can make mistakes. Removals always ask first.
             </p>
           </div>

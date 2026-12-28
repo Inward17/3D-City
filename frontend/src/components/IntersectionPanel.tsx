@@ -107,7 +107,7 @@ export function IntersectionPanel({ onClose }: { onClose: () => void }) {
                 </div>
 
                 {(crossing.style === 'bridge' || crossing.style === 'underpass') && (
-                  <p className="mt-1.5 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
                     {nameOf(crossing.overId!)} passes over.
                   </p>
                 )}

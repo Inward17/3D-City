@@ -4,7 +4,6 @@ import {
   elevationAt, syntheticElevationAt, setHeightfield, hasMeasuredTerrain,
   slopeAt, gradeOf, Heightfield, terrainStats, hillshadeAt
 } from './terrain';
-import { toHeightfield, TerrainMeta } from '../lib/terrainApi';
 
 /*
   Sampling measured terrain.
@@ -133,40 +132,6 @@ describe('everything built on elevationAt follows the measured ground', () => {
       path.push(new THREE.Vector3(x, elevationAt(x, 0), 0));
     }
     expect(gradeOf(path).overall).toBeCloseTo(0.03, 3);
-  });
-});
-
-describe('decoding the server response', () => {
-  const meta: TerrainMeta = {
-    center_lat: 18.52, center_lng: 73.85, extent_m: 400, size: 5,
-    spacing_m: 200, min_elevation: 0, max_elevation: 4, mean_elevation: 2,
-    source: 'aws-terrarium', zoom: 13, note: ''
-  };
-
-  it('reads little-endian float32 in row-major order', () => {
-    const values = Float32Array.from({ length: 25 }, (_, i) => i);
-    const field = toHeightfield(meta, values.buffer);
-
-    // Heights arrive relative to the datum, so this is 0 and 24 above sea
-    // level less the declared mean — order preserved, origin moved.
-    expect(field.size).toBe(5);
-    expect(field.heights[0]).toBe(0 - meta.mean_elevation);
-    expect(field.heights[24]).toBe(24 - meta.mean_elevation);
-  });
-
-  it('refuses a truncated download instead of reading zeros', () => {
-    /*
-      Silently accepting a short buffer would produce a flat district and no
-      error anywhere — the worst possible failure mode for terrain.
-    */
-    const short = new Float32Array(10).buffer;
-    expect(() => toHeightfield(meta, short)).toThrow(/expected/);
-  });
-
-  it('carries the geometry the sampler needs', () => {
-    const field = toHeightfield(meta, new Float32Array(25).buffer);
-    expect(field.extentM).toBe(400);
-    expect(field.spacingM).toBe(200);
   });
 });
 

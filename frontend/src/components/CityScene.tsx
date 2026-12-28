@@ -1,6 +1,6 @@
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useThree } from '@react-three/fiber';
 import { PerformanceMonitor, PerspectiveCamera } from '@react-three/drei';
-import { Suspense, useRef } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { hasChosenGraphics, useCityStore } from '../store/cityStore';
 import { EnvironmentLayer } from './layers/Environment';
 import { BuildingsLayer } from './layers/Buildings';
@@ -58,7 +58,40 @@ function SlowComputerGuard() {
   );
 }
 
-function SceneContent({ locations, roads }: CitySceneProps) {
+/** If the shaders have not reported ready by now, draw anyway and let it stall. */
+const COMPILE_LIMIT_MS = 15000;
+
+/**
+ * Compile every shader in the scene before the first frame.
+ *
+ * Drawing a frame compiles its shaders one after another and freezes the page
+ * until the last is done: four to seven seconds. Asked for all at once, the
+ * driver compiles them side by side on its own threads.
+ *
+ * Has to come last in the scene, so that the sky's effect has lit it by now:
+ * a shader is compiled for the lighting it finds.
+ */
+function CompileFirst({ onReady }: { onReady: () => void }) {
+  const { gl, scene, camera } = useThree();
+  useEffect(() => {
+    // Frames are drawn into the composer's buffer, not onto the screen, and
+    // the two need different shaders.
+    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+    gl.setRenderTarget(target);
+    const compiled = gl.compileAsync(scene, camera);
+    gl.setRenderTarget(null);
+
+    compiled.then(onReady, onReady);
+    const limit = setTimeout(onReady, COMPILE_LIMIT_MS);
+    return () => {
+      clearTimeout(limit);
+      target.dispose();
+    };
+  }, [gl, scene, camera, onReady]);
+  return null;
+}
+
+function SceneContent({ locations, roads, onReady }: CitySceneProps & { onReady: () => void }) {
   const showGeoMap = useCityStore(s => s.showGeoMap);
   return (
     <Suspense fallback={null}>
@@ -110,14 +143,17 @@ function SceneContent({ locations, roads }: CitySceneProps) {
       */}
       {!showGeoMap && <EnhancedPostProcessing />}
       <SlowComputerGuard />
+      <CompileFirst onReady={onReady} />
     </Suspense>
   );
 }
 
 export function CityScene({ locations, roads, paused = false }: CitySceneProps) {
+  const [ready, setReady] = useState(false);
+  const onReady = useCallback(() => setReady(true), []);
   return (
     <Canvas
-      frameloop={paused ? 'never' : 'always'}
+      frameloop={paused || !ready ? 'never' : 'always'}
       shadows
       gl={{
         antialias: true,
@@ -135,7 +171,7 @@ export function CityScene({ locations, roads, paused = false }: CitySceneProps) 
       dpr={[1, 2]}
       style={{ width: '100%', height: '100%' }}
     >
-      <SceneContent locations={locations} roads={roads} />
+      <SceneContent locations={locations} roads={roads} onReady={onReady} />
     </Canvas>
   );
 }

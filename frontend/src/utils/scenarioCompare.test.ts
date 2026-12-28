@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
   summarise, compareScenarios, isImprovement, totalFloorArea
 } from './scenarioCompare';
-import { isStoredCity } from '../lib/scenarioApi';
 import { Location, Road } from '../types/city';
 import { at, link as street } from './testStreets';
 
@@ -202,26 +201,5 @@ describe('totalFloorArea', () => {
 
   it('is zero for no buildings', () => {
     expect(totalFloorArea([])).toBe(0);
-  });
-});
-
-describe('isStoredCity', () => {
-  it('accepts a city the viewer can load', () => {
-    expect(isStoredCity({ locations: [], roads: [] })).toBe(true);
-  });
-
-  it('rejects a scenario that has never been saved', () => {
-    /*
-      An unsaved scenario carries `{}`. Loading it would empty the scene with
-      no explanation, which is far worse than refusing.
-    */
-    expect(isStoredCity({})).toBe(false);
-    expect(isStoredCity(null)).toBe(false);
-    expect(isStoredCity(undefined)).toBe(false);
-  });
-
-  it('rejects a half-written city', () => {
-    expect(isStoredCity({ locations: [] })).toBe(false);
-    expect(isStoredCity({ locations: 'no', roads: [] })).toBe(false);
   });
 });

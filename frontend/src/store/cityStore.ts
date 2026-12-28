@@ -17,7 +17,7 @@ import type { OrbitControls } from 'three-stdlib';
 export type TerrainStatus =
   | { state: 'synthetic' }
   | { state: 'loading' }
-  | { state: 'measured'; source: string; relief: number; note: string }
+  | { state: 'measured'; source: string; relief: number; datum: number; note: string }
   | { state: 'error'; message: string };
 
 
@@ -413,7 +413,9 @@ export const useCityStore = create<CityStore>((set, get) => ({
     modelType?: 'planning' | 'corporate',
     sectors?: string[]
   ) => {
-    set({ loading: true, currentProjectId: projectId });
+    // Reading the open project again must not count as loading: the viewer would
+    // take the scene down and build it all again, camera and messages included.
+    set(s => ({ loading: s.loading || s.currentProjectId !== projectId, currentProjectId: projectId }));
     try {
       // Materialise any active sector's template buildings into storage, so
       // everything on screen has a real, stable id.

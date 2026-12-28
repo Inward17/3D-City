@@ -18,6 +18,7 @@ import { corporateCampusData } from '../data/corporateCampusData';
 import { findCollision, footprintOf } from '../utils/buildingCollision';
 import { buildingOn, streetKeepOuts, validStreet } from '../utils/streets';
 import type { CrossingStyle } from '../utils/roadCrossings';
+import type { PlanVersion, StoredCity } from './planFile';
 
 /**
  * v2: roads became streets with lines of their own. A v1 city's roads ran
@@ -64,6 +65,8 @@ interface DemoDatabase {
   crossingStyles: Record<string, Record<string, CrossingStyle>>;
   /** Roads regraded to a buildable gradient, per project, as road ids. */
   gradedRoads: Record<string, string[]>;
+  /** Layouts kept under a name, per project, oldest first. */
+  versions: Record<string, PlanVersion[]>;
 }
 
 const emptyDb = (): DemoDatabase => ({
@@ -72,7 +75,8 @@ const emptyDb = (): DemoDatabase => ({
   roads: {},
   seededSectors: {},
   crossingStyles: {},
-  gradedRoads: {}
+  gradedRoads: {},
+  versions: {}
 });
 
 function read(): DemoDatabase {
@@ -88,12 +92,42 @@ function read(): DemoDatabase {
       crossingStyles: parsed.crossingStyles ?? {},
       // Absent in projects saved before regrading existed, which simply means
       // nothing has been graded yet.
-      gradedRoads: parsed.gradedRoads ?? {}
+      gradedRoads: parsed.gradedRoads ?? {},
+      versions: parsed.versions ?? {}
     };
   } catch {
     // Corrupted or unavailable storage shouldn't hard-fail the app.
     return emptyDb();
   }
+}
+
+/**
+ * As write, for when the person asked for something to be kept: saying "saved"
+ * over a browser that refused would lose their work.
+ */
+function writeOrThrow(db: DemoDatabase) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+  } catch {
+    throw new Error('This browser has no room left. Export the plan to a file, or delete a project or version.');
+  }
+}
+
+/** Forget everything kept about a project's city. */
+function dropCity(db: DemoDatabase, id: string) {
+  delete db.locations[id];
+  delete db.roads[id];
+  delete db.seededSectors[id];
+  delete db.crossingStyles[id];
+  delete db.gradedRoads[id];
+  delete db.versions[id];
+}
+
+function putCity(db: DemoDatabase, id: string, city: StoredCity) {
+  db.locations[id] = city.locations;
+  db.roads[id] = city.roads;
+  db.crossingStyles[id] = city.crossingStyles;
+  db.gradedRoads[id] = city.gradedRoads;
 }
 
 function write(db: DemoDatabase) {
@@ -157,12 +191,7 @@ function purgeIncompatible(db: DemoDatabase): Array<{ name: string; reason: stri
   const gone = new Set(removed.map(r => r.id));
   db.projects = db.projects.filter(p => !gone.has(p?.id));
   for (const { id } of removed) {
-    if (typeof id !== 'string') continue;
-    delete db.locations[id];
-    delete db.roads[id];
-    delete db.seededSectors[id];
-    delete db.crossingStyles[id];
-    delete db.gradedRoads[id];
+    if (typeof id === 'string') dropCity(db, id);
   }
   write(db);
   return removed.map(({ name, reason }) => ({ name, reason }));
@@ -228,11 +257,65 @@ export const localRepo = {
   async deleteProject(id: string): Promise<void> {
     const db = read();
     db.projects = db.projects.filter(p => p.id !== id);
-    delete db.locations[id];
-    delete db.roads[id];
-    delete db.seededSectors[id];
-    delete db.crossingStyles[id];
-    delete db.gradedRoads[id];
+    dropCity(db, id);
+    write(db);
+  },
+
+  /** A project that starts as a finished city, from a file or a copy, not a template. */
+  async createProjectWith(
+    input: Omit<StoredProject, 'id' | 'created_at'>, city: StoredCity
+  ): Promise<StoredProject> {
+    const db = read();
+    const project: StoredProject = {
+      ...input, user_id: LOCAL_USER_ID, id: newId(), created_at: new Date().toISOString()
+    };
+    db.projects.unshift(project);
+    putCity(db, project.id, city);
+    db.seededSectors[project.id] = [...(project.sectors ?? [])];
+    writeOrThrow(db);
+    return project;
+  },
+
+  /**
+   * Put a different city in a project: a saved version, or one off the map.
+   *
+   * `updates` go in with it, so a project never has the new city and the old
+   * sectors. Its sectors count as seeded, or the template's buildings would be
+   * added to a city that is not the template's.
+   */
+  async replaceCity(id: string, city: StoredCity, updates: Partial<StoredProject> = {}): Promise<void> {
+    const db = read();
+    db.projects = db.projects.map(p => (p.id === id ? { ...p, ...updates } : p));
+    putCity(db, id, city);
+    const sectors = db.projects.find(p => p.id === id)?.sectors ?? [];
+    db.seededSectors[id] = [...new Set([...(db.seededSectors[id] ?? []), ...sectors])];
+    writeOrThrow(db);
+  },
+
+  /** Everything about a project's city, as versions and files hold it. */
+  async getCity(id: string): Promise<StoredCity> {
+    const db = read();
+    return {
+      locations: db.locations[id] ?? [], roads: db.roads[id] ?? [],
+      crossingStyles: db.crossingStyles[id] ?? {}, gradedRoads: db.gradedRoads[id] ?? []
+    };
+  },
+
+  async listVersions(projectId: string): Promise<PlanVersion[]> {
+    return read().versions[projectId] ?? [];
+  },
+
+  async saveVersion(projectId: string, name: string, city: StoredCity): Promise<PlanVersion> {
+    const db = read();
+    const version: PlanVersion = { id: newId(), name, savedAt: new Date().toISOString(), city };
+    db.versions[projectId] = [...(db.versions[projectId] ?? []), version];
+    writeOrThrow(db);
+    return version;
+  },
+
+  async deleteVersion(projectId: string, versionId: string): Promise<void> {
+    const db = read();
+    db.versions[projectId] = (db.versions[projectId] ?? []).filter(v => v.id !== versionId);
     write(db);
   },
 

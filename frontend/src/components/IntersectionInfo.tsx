@@ -116,7 +116,7 @@ export function IntersectionInfo() {
                 <span className="block">{label}</span>
                 {option && !blocked && (
                   <span
-                    className={`mt-0.5 block text-[10px] font-normal tabular-nums ${
+                    className={`mt-0.5 block text-[11px] font-normal tabular-nums ${
                       crossing.style === id
                         ? 'text-sky-50'
                         : best

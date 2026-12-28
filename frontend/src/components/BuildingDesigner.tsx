@@ -204,7 +204,7 @@ export function BuildingDesigner({ location }: { location: Location }) {
               type="button"
               onClick={() => updateLocationDesign(location.id, { color })}
               aria-label={`Set facade ${color}`}
-              className={`h-6 w-6 rounded-md ring-offset-1 transition-transform hover:scale-110
+              className={`h-6 w-6 rounded-md ring-offset-1 transition-opacity hover:opacity-80
                           dark:ring-offset-slate-900 ${
                 activeColor.toLowerCase() === color
                   ? 'ring-2 ring-sky-500'
@@ -222,7 +222,7 @@ export function BuildingDesigner({ location }: { location: Location }) {
           <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
             Population
           </span>
-          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
             {isOverridden ? 'set manually' : `estimated from ${dims.floors} floors`}
           </span>
         </div>

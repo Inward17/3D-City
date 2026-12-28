@@ -1,7 +1,7 @@
 import { frontagesOf } from '../utils/streets';
 import { useState } from 'react';
 import { useCityStore } from '../store/cityStore';
-import { Building, Trees, Landmark, UtensilsCrossed, Store, School, Guitar as Hospital, Library, Coffee, Hotel, X, Trash2, Route } from 'lucide-react';
+import { Building, Trees, Landmark, UtensilsCrossed, Store, School, Cross as Hospital, Library, Coffee, Hotel, X, Trash2, Route } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Location } from '../types/city';
 import { buildingCapacity, occupancyFactor } from '../utils/cityMetrics';
@@ -165,7 +165,7 @@ export function LocationInfo() {
                 formatter={(value: number) => [value.toLocaleString(), 'People']}
                 labelFormatter={(label) => label}
                 contentStyle={{
-                  backgroundColor: 'rgb(15 23 42 / 0.92)',
+                  backgroundColor: 'rgb(23 32 28 / 0.96)',
                   border: 'none',
                   borderRadius: '8px',
                   fontSize: '12px',
@@ -177,10 +177,10 @@ export function LocationInfo() {
               <Line
                 type="monotone"
                 dataKey="people"
-                stroke="#38bdf8"
+                stroke="#0b7fbd"
                 strokeWidth={2}
                 dot={false}
-                activeDot={{ r: 4, fill: '#38bdf8' }}
+                activeDot={{ r: 4, fill: '#0b7fbd' }}
               />
             </LineChart>
           </ResponsiveContainer>

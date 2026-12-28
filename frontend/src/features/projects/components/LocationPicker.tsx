@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Map, { Marker, NavigationControl } from 'react-map-gl/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MapPin } from 'lucide-react';
@@ -21,19 +21,25 @@ export function LocationPicker({ lat, lng, zoom, onChange }: LocationPickerProps
         zoom: zoom
     });
 
+    // Coordinates typed beside the map move the map to them.
+    useEffect(() => {
+        setViewState(view => Math.hypot(view.latitude - lat, view.longitude - lng) < 0.02
+            ? view : { ...view, latitude: lat, longitude: lng });
+    }, [lat, lng]);
+
     return (
-        <div className="border border-slate-300 dark:border-slate-600 rounded-lg overflow-hidden h-64 bg-slate-100 dark:bg-slate-800">
+        <div className="h-full min-h-[320px] w-full overflow-hidden rounded-lg border border-[var(--rule)]">
             <Map
                 {...viewState}
                 onMove={evt => setViewState(evt.viewState)}
                 onClick={(evt) => onChange(evt.lngLat.lat, evt.lngLat.lng, viewState.zoom)}
-                onZoomEnd={(evt) => onChange(viewState.latitude, viewState.longitude, evt.viewState.zoom)}
+                onZoomEnd={(evt) => onChange(lat, lng, evt.viewState.zoom)}
                 mapStyle={isDark ? BASEMAP.dark : BASEMAP.streets}
                 cursor="crosshair"
             >
                 <NavigationControl position="bottom-right" />
                 <Marker longitude={lng} latitude={lat} anchor="bottom">
-                    <MapPin className="text-sky-500 w-8 h-8 fill-current drop-shadow-md" />
+                    <MapPin className="h-9 w-9 fill-sky-600 text-white" />
                 </Marker>
             </Map>
         </div>

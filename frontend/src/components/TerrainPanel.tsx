@@ -1,7 +1,7 @@
 import { streetName } from '../utils/streets';
 import { useMemo } from 'react';
 import {
-  Mountain, Loader2, AlertTriangle, Download, RotateCcw, Waves, Wrench
+  Loader2, AlertTriangle, Download, RotateCcw, Waves, Wrench
 } from 'lucide-react';
 import { TerrainStatus, WaterStatus, useCityStore } from '../store/cityStore';
 import { WATER_CREDIT } from '../lib/waterTiles';
@@ -91,12 +91,9 @@ export function TerrainPanel({
   };
 
   return (
-    <div className="panel w-[290px] p-3.5">
+    <div className="panel w-full shrink-0 p-3.5">
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="panel-heading flex items-center gap-1.5">
-          <Mountain className="h-3.5 w-3.5" />
-          Terrain
-        </h3>
+        <h3 className="panel-heading">Terrain</h3>
         <Badge status={status} />
       </div>
 
@@ -105,6 +102,10 @@ export function TerrainPanel({
           <dt className="text-slate-500 dark:text-slate-400">Relief</dt>
           <dd className="text-right font-medium tabular-nums text-slate-700 dark:text-slate-200">
             {status.relief.toFixed(0)} m
+          </dd>
+          <dt className="text-slate-500 dark:text-slate-400">Above sea level</dt>
+          <dd className="text-right font-medium tabular-nums text-slate-700 dark:text-slate-200">
+            {Math.round(status.datum)} m
           </dd>
           <dt className="text-slate-500 dark:text-slate-400">Source</dt>
           <dd className="text-right font-medium text-slate-700 dark:text-slate-200">
@@ -119,7 +120,7 @@ export function TerrainPanel({
         it should be read with that in mind.
       */}
       {status.state === 'measured' && (
-        <p className="mb-2.5 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+        <p className="mb-2.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
           {status.note}
         </p>
       )}
@@ -131,15 +132,15 @@ export function TerrainPanel({
 
       {status.state === 'synthetic' && (
         <p className="mb-2.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-          Standing on generated ground. Fetch real elevation for this site to
-          make gradients and earthworks refer to somewhere.
+          Standing on generated ground. Gradients and earthworks are only real
+          on the measured ground.
         </p>
       )}
 
       {status.state === 'error' && (
-        <p className="mb-2.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-amber-600 dark:text-amber-400">
+        <p className="mb-2.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-amber-800 dark:text-amber-400">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-          <span>{status.message} — still using generated ground.</span>
+          <span>{status.message}, so this is generated ground. Gradients here are not the site's own.</span>
         </p>
       )}
 
@@ -149,7 +150,7 @@ export function TerrainPanel({
             <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
             <span>
               {tooSteep.length === 1 ? '1 road is' : `${tooSteep.length} roads are`}{' '}
-              too steep to build — over {Math.round(MAX_ROAD_GRADE * 100)}%.
+              too steep to build: over {Math.round(MAX_ROAD_GRADE * 100)}%.
             </span>
           </p>
 
@@ -157,7 +158,7 @@ export function TerrainPanel({
             {tooSteep.slice(0, 3).map(road => (
               <li
                 key={road.roadId}
-                className="flex items-baseline justify-between gap-2 text-[10px] text-slate-600 dark:text-slate-400"
+                className="flex items-baseline justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400"
               >
                 <span className="truncate">
                   {nameOf(road.roadId)}
@@ -168,14 +169,14 @@ export function TerrainPanel({
               </li>
             ))}
             {tooSteep.length > 3 && (
-              <li className="text-[10px] text-slate-500 dark:text-slate-500">
+              <li className="text-[11px] text-slate-500 dark:text-slate-500">
                 and {tooSteep.length - 3} more
               </li>
             )}
           </ul>
 
-          <p className="mt-1.5 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
-            Measured at the worst pitch, not the average — a road is limited by
+          <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+            Measured at the worst pitch, not the average: a road is limited by
             its steepest section.
           </p>
         </div>
@@ -193,12 +194,11 @@ export function TerrainPanel({
             <span>Regrade to {Math.round(MAX_ROAD_GRADE * 100)}%</span>
           </p>
 
-          <p className="mt-1 text-[10px] leading-relaxed text-slate-600 dark:text-slate-400">
-            Cuts into the rises and fills the hollows until the surface meets a
-            buildable gradient. The route is unchanged — only its levels move.
+          <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+            Raises the street on fill until it is no steeper than that. The route stays; only its levels move.
           </p>
 
-          <dl className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[10px]">
+          <dl className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
             <dt className="text-slate-500 dark:text-slate-400">Cut</dt>
             <dd className="text-right font-medium tabular-nums text-slate-700 dark:text-slate-200">
               {volume(suggestion.cut)}
@@ -209,13 +209,7 @@ export function TerrainPanel({
             </dd>
           </dl>
 
-          <button
-            type="button"
-            onClick={applyGrading}
-            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded
-                       bg-sky-500 px-2.5 py-1.5 text-[11px] font-medium text-white
-                       transition-colors hover:bg-sky-600"
-          >
+          <button type="button" onClick={applyGrading} className="btn-small btn-small-strong mt-2 w-full">
             <Wrench className="h-3 w-3" />
             Fix {suggestion.roadIds.length === 1
               ? 'this road'
@@ -230,7 +224,7 @@ export function TerrainPanel({
         which roads were touched.
       */}
       {gradedRoads.length > 0 && (
-        <div className="mb-2.5 flex items-baseline justify-between gap-2 text-[10px]">
+        <div className="mb-2.5 flex items-baseline justify-between gap-2 text-[11px]">
           <span className="text-slate-500 dark:text-slate-400">
             {gradedRoads.length} road{gradedRoads.length === 1 ? '' : 's'} regraded
           </span>
@@ -245,37 +239,17 @@ export function TerrainPanel({
         </div>
       )}
 
-      <div className="flex gap-1.5">
-        <button
-          type="button"
-          onClick={onFetch}
-          disabled={status.state === 'loading'}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-md
-                     bg-sky-500 px-2.5 py-1.5 text-[11px] font-medium text-white
-                     transition-colors hover:bg-sky-600 disabled:cursor-not-allowed
-                     disabled:bg-slate-300 dark:disabled:bg-slate-700"
-        >
-          {status.state === 'loading' ? (
-            <><Loader2 className="h-3 w-3 animate-spin" /> Fetching…</>
-          ) : (
-            <><Download className="h-3 w-3" /> Real elevation</>
-          )}
+      {status.state === 'measured' ? (
+        <button type="button" onClick={onUseSynthetic} className="btn-small w-full">
+          <RotateCcw className="h-3.5 w-3.5" /> Use generated ground
         </button>
-
-        {status.state === 'measured' && (
-          <button
-            type="button"
-            onClick={onUseSynthetic}
-            title="Return to generated ground"
-            className="flex items-center justify-center rounded-md bg-slate-900/[0.05]
-                       px-2.5 py-1.5 text-[11px] font-medium text-slate-600
-                       transition-colors hover:bg-slate-900/10 dark:bg-white/[0.06]
-                       dark:text-slate-300 dark:hover:bg-white/10"
-          >
-            <RotateCcw className="h-3 w-3" />
-          </button>
-        )}
-      </div>
+      ) : (
+        <button type="button" onClick={onFetch} disabled={status.state === 'loading'} className="btn-small w-full">
+          {status.state === 'loading'
+            ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Fetching</>
+            : <><Download className="h-3.5 w-3.5" /> {status.state === 'error' ? 'Try again' : 'Use measured ground'}</>}
+        </button>
+      )}
     </div>
   );
 }
@@ -292,11 +266,11 @@ function Badge({ status }: { status: TerrainStatus }) {
     status.state === 'measured'
       ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
       : status.state === 'error'
-        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+        ? 'bg-amber-500/15 text-amber-800 dark:text-amber-400'
         : 'bg-slate-900/[0.06] text-slate-500 dark:bg-white/[0.08] dark:text-slate-400';
 
   return (
-    <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${tone}`}>
+    <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tone}`}>
       {label}
     </span>
   );

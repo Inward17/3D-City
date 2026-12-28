@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import {
   Building, Trees, Landmark, UtensilsCrossed, Store, School,
-  Guitar as Hospital, Library, Coffee, Hotel, Route, Plus,
+  Cross as Hospital, Library, Coffee, Hotel, Route, Plus,
   ChevronDown, MousePointerClick, X
 } from 'lucide-react';
 import { useCityStore } from '../store/cityStore';
@@ -42,6 +42,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
     removeRoad
   } = useCityStore();
 
+  const [showPlan, setShowPlan] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [showBuildingPanel, setShowBuildingPanel] = useState(false);
 
@@ -75,13 +76,12 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
   const isPlacingAnything = isPlacingBuilding || isPlacingRoute;
 
   return (
-    <div className="flex w-[290px] max-w-full flex-col items-start gap-2">
-      <div className="relative w-full">
+    <div className="flex min-h-0 w-[290px] max-w-full flex-col items-start gap-2">
+      <div className="relative z-10 w-full shrink-0">
         {isPlacingAnything ? (
           <button
             onClick={cancelPlacement}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5
-                       text-sm font-medium text-white shadow-lg transition-colors hover:bg-rose-500"
+            className="btn-danger w-full shadow-lg"
           >
             <X className="h-4 w-4" />
             Cancel placement
@@ -92,8 +92,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
               setIsDropdownOpen(!isDropdownOpen);
               setShowBuildingPanel(false);
             }}
-            className="flex w-full items-center justify-between gap-3 rounded-lg bg-sky-600 px-4 py-2.5
-                       text-sm font-medium text-white shadow-lg transition-colors hover:bg-sky-500"
+            className="btn-primary w-full !justify-between shadow-lg"
           >
             <span className="flex items-center gap-2">
               <Plus className="h-4 w-4" />
@@ -112,15 +111,13 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
               className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left
                          transition-colors hover:bg-slate-900/5 dark:hover:bg-white/5"
             >
-              <span className="rounded-md bg-sky-500/15 p-2 text-sky-600 dark:text-sky-400">
-                <Building className="h-4 w-4" />
-              </span>
+              <Building className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
               <span>
                 <span className="block text-sm font-medium text-slate-800 dark:text-slate-100">
                   Add building
                 </span>
                 <span className="block text-xs text-slate-500 dark:text-slate-400">
-                  Place structures on the map
+                  Put it on a plot
                 </span>
               </span>
             </button>
@@ -129,9 +126,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
               className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left
                          transition-colors hover:bg-slate-900/5 dark:hover:bg-white/5"
             >
-              <span className="rounded-md bg-emerald-500/15 p-2 text-emerald-600 dark:text-emerald-400">
-                <Route className="h-4 w-4" />
-              </span>
+              <Route className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
               <span>
                 <span className="block text-sm font-medium text-slate-800 dark:text-slate-100">
                   Add street
@@ -151,6 +146,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
             <h3 className="panel-heading">Building type</h3>
             <button
               onClick={() => setShowBuildingPanel(false)}
+              aria-label="Close building types"
               className="rounded p-0.5 text-slate-400 transition-colors hover:text-slate-700 dark:hover:text-slate-200"
             >
               <X className="h-3.5 w-3.5" />
@@ -162,12 +158,12 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
                 key={type}
                 onClick={() => handleBuildingSelect(type)}
                 className="flex flex-col items-center gap-1.5 rounded-lg border border-transparent
-                           bg-slate-900/[0.03] p-2.5 transition-all
+                           bg-slate-900/[0.03] p-2.5 transition-colors
                            hover:border-sky-400/50 hover:bg-sky-500/10
                            dark:bg-white/[0.04] dark:hover:bg-sky-500/10"
               >
                 <Icon className="h-5 w-5 text-slate-500 dark:text-slate-400" />
-                <span className="text-center text-[10px] font-medium leading-tight text-slate-600 dark:text-slate-300">
+                <span className="text-center text-[11px] font-medium leading-tight text-slate-600 dark:text-slate-300">
                   {label}
                 </span>
               </button>
@@ -177,7 +173,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
       )}
 
       {isPlacingBuilding && (
-        <div className="panel w-full border-l-2 border-l-sky-500 p-3">
+        <div className="panel w-full p-3">
           <div className="mb-1 flex items-center gap-2">
             <MousePointerClick className="h-4 w-4 text-sky-500" />
             <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">
@@ -192,9 +188,9 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
       )}
 
       {isPlacingRoute && (
-        <div className="panel w-full border-l-2 border-l-emerald-500 p-3">
+        <div className="panel w-full p-3">
           <div className="mb-2 flex items-center gap-2">
-            <Route className="h-4 w-4 text-emerald-500" />
+            <Route className="h-4 w-4 text-sky-600" />
             <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">
               Drawing street
             </span>
@@ -232,7 +228,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => setRouteStart(null)}
-                className="text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                className="text-xs font-medium text-sky-700 hover:underline dark:text-sky-300"
               >
                 Clear start point
               </button>
@@ -241,7 +237,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => void removeRoad(drawnRoadIds[drawnRoadIds.length - 1])}
-                className="text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                className="text-xs font-medium text-sky-700 hover:underline dark:text-sky-300"
               >
                 Undo last street
               </button>
@@ -250,7 +246,17 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
         </div>
       )}
 
-      {children}
+      {/* On a phone these would cover the whole city, so they fold away. */}
+      <button
+        type="button" onClick={() => setShowPlan(open => !open)} aria-expanded={showPlan}
+        className={`btn-ghost w-full shrink-0 !justify-between sm:hidden ${showPlan ? 'btn-ghost-active' : ''}`}
+      >
+        Terrain and versions
+        <ChevronDown className={`h-4 w-4 transition-transform duration-200 ${showPlan ? 'rotate-180' : ''}`} />
+      </button>
+      <div className={`custom-scrollbar min-h-0 w-full flex-col gap-2 overflow-y-auto sm:flex ${showPlan ? 'flex' : 'hidden'}`}>
+        {children}
+      </div>
     </div>
   );
 }

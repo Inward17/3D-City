@@ -188,6 +188,12 @@ export function findCrossings(
 ): Crossing[] {
   const crossings: Crossing[] = [];
 
+  // Most pairs of streets are nowhere near each other, and saying so from their
+  // outlines is far cheaper than trying every piece of one against the other.
+  // A metre wider than the street, for the grace segmentIntersection allows.
+  const boxes = roads.map(r => new THREE.Box2()
+    .setFromPoints(r.path.map(p => new THREE.Vector2(p.x, p.z))).expandByScalar(1));
+
   for (let i = 0; i < roads.length; i++) {
     for (let j = i + 1; j < roads.length; j++) {
       const a = roads[i];
@@ -200,6 +206,11 @@ export function findCrossings(
         a.toId === b.fromId || a.toId === b.toId;
       if (shared) continue;
 
+      const boxA = boxes[i];
+      const boxB = boxes[j];
+      if (boxA.min.x > boxB.max.x || boxB.min.x > boxA.max.x ||
+        boxA.min.y > boxB.max.y || boxB.min.y > boxA.max.y) continue;
+
       let hit: THREE.Vector2 | null = null;
       let sin = 1;
 
@@ -207,6 +218,8 @@ export function findCrossings(
       for (let s = 0; s < a.path.length - 1; s++) {
         const a1 = new THREE.Vector2(a.path[s].x, a.path[s].z);
         const a2 = new THREE.Vector2(a.path[s + 1].x, a.path[s + 1].z);
+        if (Math.max(a1.x, a2.x) < boxB.min.x || Math.min(a1.x, a2.x) > boxB.max.x ||
+          Math.max(a1.y, a2.y) < boxB.min.y || Math.min(a1.y, a2.y) > boxB.max.y) continue;
 
         for (let t = 0; t < b.path.length - 1; t++) {
           const b1 = new THREE.Vector2(b.path[t].x, b.path[t].z);

@@ -107,6 +107,25 @@ function alignedWithPrimary(
   return Math.abs((tangent.x * roadX + tangent.z * roadZ) / travel) > 0.5;
 }
 
+type Signal = { crossing: RoadNetwork['crossings'][number]; reach: number };
+const signalsByNetwork = new WeakMap<RoadNetwork, Signal[]>();
+
+/** The signalised junctions and how far each reaches: one answer for every route. */
+function signalsOf(network: RoadNetwork): Signal[] {
+  let signals = signalsByNetwork.get(network);
+  if (!signals) {
+    const types = new Map(network.roads.map(r => [r.road.id, r.road.type]));
+    signals = network.crossings
+      .filter(c => c.style === 'signals')
+      .map(crossing => ({
+        crossing,
+        reach: Math.max(crossing.junctionWidth, ROAD_WIDTH[types.get(crossing.primaryId) ?? 'main'])
+      }));
+    signalsByNetwork.set(network, signals);
+  }
+  return signals;
+}
+
 /**
  * Stop lines along one route, in the order they are met.
  *
@@ -120,7 +139,7 @@ export function signalStopsAlong(
   path: DrivablePath,
   network: RoadNetwork
 ): SignalStop[] {
-  const signals = network.crossings.filter(c => c.style === 'signals');
+  const signals = signalsOf(network);
   if (signals.length === 0) return [];
 
   const stops: SignalStop[] = [];
@@ -132,20 +151,20 @@ export function signalStopsAlong(
   const inside = new Set<string>();
 
   const steps = Math.max(2, Math.ceil(path.length / WALK_STEP));
+  // How far the curve's own idea of distance along itself can be out, and a
+  // step more, so that a stride never lands past the edge of a junction.
+  const slack = (2 * path.length) / path.curve.arcLengthDivisions + WALK_STEP;
 
-  for (let i = 0; i <= steps; i++) {
+  for (let i = 0, stride = 1; i <= steps; i += stride) {
     const travelled = (i / steps) * path.length;
     path.curve.getPointAt(i / steps, point);
-    path.curve.getTangentAt(i / steps, tangent);
 
     const stillInside = new Set<string>();
+    let gap = Infinity;
 
-    for (const crossing of signals) {
-      const reach = Math.max(
-        crossing.junctionWidth,
-        ROAD_WIDTH[network.roads.find(r => r.road.id === crossing.primaryId)?.road.type ?? 'main']
-      );
+    for (const { crossing, reach } of signals) {
       const distance = Math.hypot(point.x - crossing.point.x, point.z - crossing.point.y);
+      gap = Math.min(gap, distance - reach);
       if (distance > reach) continue;
 
       stillInside.add(crossing.key);
@@ -163,6 +182,7 @@ export function signalStopsAlong(
         much the same way; sectors rather than exact headings because routes
         curve slightly on their way in and would otherwise never match.
       */
+      path.curve.getTangentAt(i / steps, tangent);
       const heading = Math.atan2(tangent.z, tangent.x);
       const sector = Math.round((heading / (2 * Math.PI)) * ARM_SECTORS + ARM_SECTORS)
         % ARM_SECTORS;
@@ -186,6 +206,9 @@ export function signalStopsAlong(
 
     inside.clear();
     for (const key of stillInside) inside.add(key);
+    // The nearest junction is `gap` metres off, so nothing before then can be
+    // in one. Most of a route is between junctions, and is stepped over.
+    stride = Math.max(1, Math.floor((gap - slack) / WALK_STEP));
   }
 
   return stops.sort((a, b) => a.distance - b.distance);

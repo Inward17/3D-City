@@ -31,7 +31,7 @@ export interface WaterBody {
  * How far from a shore the ground is shaped to it, in metres. A river given a
  * level has a whole valley to cut; one already in its valley needs only banks.
  */
-const reachOf = (level: WaterBody['level']) => (level === null ? 60 : 240);
+const reachOf = (level: WaterBody['level']) => (level === null ? 60 : 500);
 /** Mid-channel depth. */
 const DEPTH = 4;
 /** Freeboard: how far a road formation stands above the water it crosses. */
@@ -169,7 +169,7 @@ function waterLevels(field: Float32Array, source: Float64Array, grid: Grid, fixe
     let level = fixed;
     if (level === 'low') {
       const heights = Array.from(source).filter((_, i) => field[i] > 0).sort((a, b) => a - b);
-      level = heights[Math.floor(heights.length * 0.2)] ?? 0;
+      level = heights[Math.floor(heights.length * 0.4)] ?? 0;
     }
     return levels.fill(level);
   }
@@ -229,6 +229,10 @@ export interface Waterscape {
   level: Float32Array;
 }
 
+/** Beside water a road is held above it; further off, land may lie lower than the river. */
+const roadLevel = (ground: number, water: number, land: number) =>
+  (land < 25 ? Math.max(ground, water + FREEBOARD * (1 - land / 25)) : ground);
+
 /** Cut the water into the ground. */
 export function carveWater(source: Float64Array, body: WaterBody, grid: Grid): Waterscape {
   const reach = reachOf(body.level);
@@ -236,14 +240,10 @@ export function carveWater(source: Float64Array, body: WaterBody, grid: Grid): W
   const level = waterLevels(shore, source, grid, body.level);
   const ground = Float64Array.from(source);
   const formation = Float64Array.from(source);
-  // A river given a level cuts a valley; one that has a valley keeps it.
-  const side = body.level === null ? 0.9 : 0.4;
 
   for (let k = 0; k < source.length; k++) {
     const d = shore[k];
     if (d <= -reach) {
-      // Out of reach of the exact distance: the valley side carries on up
-      // until it meets the hill, so there is no step where the sums stop.
       continue;
     }
     const water = level[k];
@@ -253,12 +253,25 @@ export function carveWater(source: Float64Array, body: WaterBody, grid: Grid): W
       continue;
     }
     const land = -d;
+    if (body.level !== null) {
+      /*
+        A river given a level has no valley to run in, so the ground is eased
+        down, or up, to it over half a kilometre. Cutting straight in made a
+        gorge wherever the hills happened to be high beside it, and generated
+        hills are different at every site.
+      */
+      const t = land / reach;
+      const away = t * t * (3 - 2 * t);
+      ground[k] = (water + 0.6 + land * 0.03) * (1 - away) + source[k] * away;
+      formation[k] = roadLevel(ground[k], water, land);
+      continue;
+    }
     const fade = Math.min(1, Math.max(0, (land - reach * 0.55) / (reach * 0.45)));
-    const highest = water + 0.6 + land * side;
+    const highest = water + 0.6 + land * 0.9;
     const lowest = water + 0.6;
     const banked = Math.min(Math.max(source[k], lowest), highest);
     ground[k] = banked * (1 - fade) + source[k] * fade;
-    formation[k] = Math.max(ground[k], water + FREEBOARD * Math.max(0, 1 - land / 25));
+    formation[k] = roadLevel(ground[k], water, land);
   }
   return { ground, formation, shore, level };
 }

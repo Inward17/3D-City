@@ -175,7 +175,7 @@ const MEASURES: Array<{
 }> = [
   { key: 'buildings', label: 'Buildings', betterWhen: 'neutral', unit: '' },
   { key: 'floorArea', label: 'Floorspace', betterWhen: 'higher', unit: 'm²' },
-  { key: 'landUtilisation', label: 'Land used', betterWhen: 'higher', unit: '%' },
+  { key: 'landUtilisation', label: 'Allowed floorspace used', betterWhen: 'higher', unit: '%' },
   { key: 'roads', label: 'Roads', betterWhen: 'neutral', unit: '' },
   { key: 'networkLength', label: 'Network', betterWhen: 'neutral', unit: 'm' },
   { key: 'vehicleKm', label: 'Vehicle-km', betterWhen: 'lower', unit: 'km' },

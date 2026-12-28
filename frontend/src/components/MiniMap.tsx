@@ -214,12 +214,12 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
           onClick={handleCanvasClick}
           title="Click to fly the camera here"
         />
-        <div className="pointer-events-none absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-white/85 text-[10px] font-bold text-slate-700 shadow-sm dark:bg-slate-800/85 dark:text-slate-200">
+        <div className="pointer-events-none absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-white/85 text-[11px] font-bold text-slate-700 shadow-sm dark:bg-slate-800/85 dark:text-slate-200">
           N
         </div>
       </div>
 
-      <div className="mt-2 flex items-center gap-3 text-[10px] text-slate-500 dark:text-slate-400">
+      <div className="mt-2 flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
         <span className="flex items-center gap-1">
           <span className="h-2 w-2 rounded-[2px] bg-sky-400" /> Buildings
         </span>

@@ -1,13 +1,17 @@
 import { useState, useEffect, useRef } from 'react';
 import { useProjectStore } from '../../../store/projectStore';
 import type { Project } from '../../../store/projectStore';
+import { localRepo } from '../../../lib/localRepo';
+import { projectDetails, readPlanFile } from '../../../lib/planFile';
+import { savePlanFile } from '../../../lib/savePlanFile';
 
 export type SortOption = 'name' | 'date' | 'type';
 export type ViewMode = 'grid' | 'list';
 export type FilterType = 'all' | 'planning' | 'corporate';
 
 export function useDashboard() {
-  const { projects, loading, fetchProjects, deleteProject, updateProject } = useProjectStore();
+  const { projects, fetchProjects, deleteProject, updateProject, createProjectWith } = useProjectStore();
+  const [ready, setReady] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [error, setError] = useState('');
@@ -22,7 +26,7 @@ export function useDashboard() {
   const editInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    fetchProjects();
+    void fetchProjects().finally(() => setReady(true));
   }, [fetchProjects]);
 
   useEffect(() => {
@@ -37,7 +41,7 @@ export function useDashboard() {
     setError('');
     try {
       await deleteProject(projectId);
-      setSuccess('Project deleted successfully');
+      setSuccess('Project deleted');
       setDeleteConfirm(null);
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
@@ -46,6 +50,33 @@ export function useDashboard() {
       setDeleteLoading(false);
     }
   };
+
+  const report = (work: Promise<string | void>, failed: string) => {
+    setError('');
+    setSuccess('');
+    return work
+      .then(done => { if (done) { setSuccess(done); setTimeout(() => setSuccess(''), 4000); } })
+      .catch(err => setError(err instanceof Error ? err.message : failed));
+  };
+
+  const handleExport = (project: Project) => report(
+    localRepo.getCity(project.id).then(city => savePlanFile(project, city)), 'The plan could not be exported.'
+  );
+
+  const handleDuplicate = (project: Project) => report(
+    localRepo.getCity(project.id)
+      .then(city => createProjectWith({ ...projectDetails(project), name: `${project.name} (copy)` }, city))
+      .then(() => `Copied ${project.name}`), 'The project could not be copied.'
+  );
+
+  /** Read a plan somebody exported and make it a project here. */
+  const handleOpenFile = (file: File) => report((async () => {
+    // Plans run to a few hundred kilobytes; anything this size is something else.
+    if (file.size > 10_000_000) throw new Error('That file is too large to be a city plan.');
+    const { project, city } = readPlanFile(await file.text());
+    await createProjectWith(project, city);
+    return `Opened ${project.name}`;
+  })(), 'That file could not be opened.');
 
   const handleEditStart = (project: Project) => {
     setEditingProject(project.id);
@@ -62,7 +93,7 @@ export function useDashboard() {
       });
       setEditingProject(null);
       setEditingName('');
-      setSuccess('Project name updated');
+      setSuccess('Project renamed');
       setTimeout(() => setSuccess(''), 3000);
     } catch {
       setError('Failed to update project name');
@@ -103,7 +134,11 @@ export function useDashboard() {
     });
 
   return {
-    loading,
+    loading: !ready,
+    total: projects.length,
+    handleExport,
+    handleDuplicate,
+    handleOpenFile,
     error,
     setError,
     success,

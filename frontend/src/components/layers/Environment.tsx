@@ -2,6 +2,7 @@ import { useMemo, useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Stars } from '@react-three/drei';
 import '../../render/atmosphere';
+import { shadowSpread } from '../../render/softShadows';
 import { surfaceUniforms } from '../../render/surface';
 import { Sky, SkyLook } from './Sky';
 import { SkyPalette, skyPalette } from './skyPalette';
@@ -66,6 +67,8 @@ function KeyLight({ direction, intensity, color, size }: {
       camera2.right = camera2.top = half;
       camera2.updateProjectionMatrix();
       light.current.shadow.normalBias = texel * 1.6;
+      // Contact-hardening shadows, where the map is fine enough to show them.
+      light.current.shadow.radius = size > 2048 ? shadowSpread(SUN_DISTANCE * 2, texel) : 1;
     }
   });
 

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { useCityStore } from '../../store/cityStore';
 import { Crossing, roundaboutRadii } from '../../utils/roadCrossings';
 import { RoadNetwork } from '../../utils/roadNetwork';
-import { corridorSection, levelAtNearest } from '../../utils/corridor';
+import { corridorSection, levelAtNearest, pathsNear } from '../../utils/corridor';
 import { junctionArms } from '../../utils/junctionArms';
 import { aspectFor } from '../../utils/signalController';
 import {
@@ -294,6 +294,9 @@ function dropOntoRoads(
   const geometry = subdivide(source, 1.5);
   source.dispose();
   const position = geometry.attributes.position as THREE.BufferAttribute;
+  let radius = 0;
+  for (let i = 0; i < position.count; i++) radius = Math.max(radius, Math.hypot(position.getX(i), position.getZ(i)));
+  const nearby = pathsNear(arms, centreX, centreZ, radius);
 
   for (let i = 0; i < position.count; i++) {
     const x = centreX + position.getX(i);
@@ -306,7 +309,7 @@ function dropOntoRoads(
       metre above it, the ground wins and the corner reads as the kerb turning
       up. `levelAt` enforces both, so nothing here has to remember to.
     */
-    position.setY(i, levelAtNearest(arms, x, z) - baseY + lift);
+    position.setY(i, levelAtNearest(nearby, x, z) - baseY + lift);
   }
 
   position.needsUpdate = true;

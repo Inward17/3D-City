@@ -1,7 +1,9 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, ArrowUpRight } from 'lucide-react';
 import { DarkModeToggle } from '../../components/DarkModeToggle';
+import { Brand } from '../../components/Mark';
+import { CONTACT_URL } from '../../lib/contact';
 import { SitePlan } from './SitePlan';
 
 const STEPS = [
@@ -10,8 +12,8 @@ const STEPS = [
     body: 'Click the site on the map. Its latitude and longitude set the sun path, the side of the road traffic keeps to, and the ground to fetch.'
   },
   {
-    title: 'Fetch the ground',
-    body: 'One click loads measured elevation for the site, so slopes, embankments and the fall across every street are the site’s own rather than an invented hill.'
+    title: 'Stand on the ground',
+    body: 'Measured elevation and mapped rivers load with the project, so slopes, embankments and the fall across every street are the site’s own rather than an invented hill.'
   },
   {
     title: 'Lay it out',
@@ -23,11 +25,11 @@ const STEPS = [
   },
   {
     title: 'Compare',
-    body: 'Save a scenario, fork it, change one thing, and read the difference in travel time, floor area and earthworks side by side.'
+    body: 'Save a version, change one thing, and read the difference in travel time, floor area and earthworks side by side.'
   }
 ];
 
-const MODELS = [
+const MODELS: Array<{ term: string; figure: string; body: string; contact?: boolean }> = [
   {
     term: 'Traffic',
     figure: 'User equilibrium',
@@ -60,8 +62,9 @@ const MODELS = [
   },
   {
     term: 'Assistant',
-    figure: 'Plain words',
-    body: 'Ask for a school by the park, the steepest streets, or how a crossing would do as a roundabout. It works through the same tools you do, and asks before removing anything. Needs your own Claude API key on the local server.'
+    figure: 'On request',
+    body: 'Ask for a school by the park, the steepest streets, or how a crossing would do as a roundabout. It works through the same tools you do, and asks before removing anything. Contact us if you want it.',
+    contact: true
   }
 ];
 
@@ -69,7 +72,7 @@ const LIMITS = [
   'The numbers are estimates for comparing options. They do not replace a survey, a traffic count or an engineer’s sign-off.',
   'Free elevation data has about 30 m between samples over India: right for the slope across a site, too coarse for a kerb or a drain.',
   'The zoning rules are a generic code, not your local regulations.',
-  'Projects live in this browser’s storage. Clearing site data clears them too.'
+  'Projects live in this browser’s storage. Clearing site data clears them too, so export the ones that matter to a file.'
 ];
 
 export function Landing() {
@@ -83,10 +86,7 @@ export function Landing() {
 
       <header className="border-b border-[var(--rule)]">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
-          <Link to="/" className="flex items-center gap-2.5 font-display text-[15px] font-semibold tracking-tight" style={{ fontStretch: '112%' }}>
-            <Mark />
-            3D City Planner
-          </Link>
+          <Brand />
           <nav className="flex items-center gap-1 text-sm sm:gap-2" aria-label="Main">
             <a href="#how" className="hidden rounded px-2.5 py-1.5 text-[var(--muted)] hover:text-[var(--ink)] md:inline">How it works</a>
             <a href="#models" className="hidden rounded px-2.5 py-1.5 text-[var(--muted)] hover:text-[var(--ink)] md:inline">What it models</a>
@@ -118,7 +118,7 @@ export function Landing() {
           </div>
 
           <figure className="grid gap-3">
-            <div className="overflow-hidden rounded-[3px] border border-[var(--ink)] shadow-[6px_6px_0_var(--rule)]">
+            <div className="overflow-hidden rounded-[3px] border border-[var(--ink)]">
               <SitePlan className="aspect-[4/3] w-full" />
             </div>
             <figcaption className="flex flex-wrap justify-between gap-x-6 gap-y-1 font-plexmono text-[11px] text-[var(--muted)]">
@@ -166,7 +166,14 @@ export function Landing() {
                   <span className="font-display text-xl font-semibold" style={{ fontStretch: '112%' }}>{m.term}</span>
                   <span className="font-plexmono text-xs text-[var(--accent)]">{m.figure}</span>
                 </dt>
-                <dd className="max-w-[62ch] leading-relaxed text-[var(--muted)]">{m.body}</dd>
+                <dd className="max-w-[62ch] leading-relaxed text-[var(--muted)]">
+                  {m.body}
+                  {m.contact && (
+                    <a href={CONTACT_URL} className="mt-2 flex w-fit items-center gap-1 font-medium text-[var(--accent)] underline underline-offset-4">
+                      Contact us <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                    </a>
+                  )}
+                </dd>
               </div>
             ))}
           </dl>
@@ -219,17 +226,5 @@ export function Landing() {
         </dl>
       </footer>
     </div>
-  );
-}
-
-/** The app's mark: three blocks of a skyline, as in the favicon. */
-function Mark() {
-  return (
-    <svg viewBox="0 0 32 32" className="h-6 w-6" aria-hidden="true">
-      <rect width="32" height="32" rx="7" fill="var(--accent)" />
-      <rect x="6" y="15" width="5" height="11" rx="1" fill="var(--paper)" />
-      <rect x="13.5" y="7" width="5" height="19" rx="1" fill="var(--paper)" />
-      <rect x="21" y="11" width="5" height="15" rx="1" fill="var(--paper)" fillOpacity=".75" />
-    </svg>
   );
 }

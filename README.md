@@ -2,7 +2,7 @@
 
 Plan a district on the ground it stands on. Lay out buildings and streets on real terrain, grade the steep ones to a drivable 8%, choose how each junction works, and watch traffic settle into the routes people would actually take. Everything runs and saves in your browser.
 
-**Live demo:** [3d-city.pages.dev](https://3d-city.pages.dev/) (front end only; see [What needs the local server](#what-needs-the-local-server))
+**Live demo:** [3d-city.pages.dev](https://3d-city.pages.dev/) (front end only; see [What runs where](#what-runs-where))
 
 ![React 18](https://img.shields.io/badge/React-18-149eca?logo=react&logoColor=white)
 ![Three.js r160](https://img.shields.io/badge/Three.js-r160-000?logo=three.js)
@@ -35,10 +35,10 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 
 **Site and ground**
 - Pick the site on a map. Its latitude and longitude set the sun path, which side of the road traffic keeps to, and which terrain to fetch.
-- Load measured elevation for the site (AWS Terrarium tiles, about 30 m between samples over India). Without it, the city stands on generated ground.
+- Measured elevation loads with the project (AWS Terrarium tiles, about 30 m between samples over India). If it cannot be reached, the city stands on generated ground, different for every site.
 - Rivers and lakes come with it, from the map: real ones on measured ground, a generated river on generated ground. Roads bridge them, and buildings cannot be placed in them.
 - Turn on the street map to see the plan over the real place, to scale.
-- Import buildings and streets from OpenStreetMap, or start from a city or campus template laid out on a street grid.
+- Import the real streets and largest buildings within 500 m from OpenStreetMap, or start from a city or campus template laid out on a street grid.
 
 **Streets and junctions**
 - Streets come first and buildings stand in the blocks between them. Add one with two clicks: it snaps to existing streets, forms a junction wherever it meets one, and is refused if a building is in the way or two junctions would be too close.
@@ -65,15 +65,18 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 **Looks**
 - Cars, buses and lorries are modelled in code: lacquered paint, glass, turning wheels, brake lights that follow the driver model, headlight beams after dark, spray behind the wheels in rain, and snow on the roof.
 - Roads show their use: polished tyre tracks, oil drips, cracks, patches, manhole covers, worn paint and painted kerbs. Traffic keeps its tracks clear of snow.
+- People on the footways are modelled too: they walk in step with their pace, dress differently, put umbrellas up in rain, and have skin that softens the edge of a shadow.
+- Rivers mirror the city, and shadows blur with distance from what casts them.
 - Physically based materials for tarmac, paving, plaster and ground, generated in the shader, so there are no texture downloads. Rain wets them and leaves puddles; snow settles by slope.
 - Procedural buildings: framed windows, cornices, balconies, rooftop tanks and solar panels, with rooms that light up at dusk.
 - A sky with sun, moon and cloud that also lights the scene, haze that glows towards the sun, light shafts, and lamp beams at night.
 - Trees and grass drawn in bulk and moved by wind on the graphics card.
 - *High detail* turns the costliest effects off; the app does it by itself if the frame rate stays low.
 
-**Scenarios and assistant**
-- Save a scenario, fork it, change one thing, and compare travel time, floor area and earthworks side by side.
-- A planning assistant (Claude) works through the same tools you do: add a building, find the steepest streets, compare junction styles. It asks before removing anything.
+**Versions, files and assistant**
+- Save a version, change one thing, and compare travel time, floor area and earthworks. Restore any version, or duplicate the project.
+- Export a plan to a file and open it in another browser.
+- A planning assistant (Claude), available on request, works through the same tools you do: add a building, find the steepest streets, compare junction styles. It asks before removing anything.
 
 ---
 
@@ -89,13 +92,13 @@ cd 3D-City
 docker compose up --build
 ```
 
-Open <http://localhost:8080>. The API and its docs are at <http://localhost:8000/docs>. Scenarios and elevation data persist in the `planner-data` volume.
+Open <http://localhost:8080>. The API and its docs are at <http://localhost:8000/docs>. The API's own data persists in the `planner-data` volume.
 
 To turn on the planning assistant, put `ANTHROPIC_API_KEY=...` in a `.env` file next to `docker-compose.yml` before starting. Both ports are bound to `127.0.0.1`, so only this computer can reach them, and therefore only you can use the key.
 
 ### Without Docker
 
-Requirements: **Node.js 18+**. For the local server, **Python 3.11+**.
+Requirements: **Node.js 18+**. For the planning assistant, **Python 3.11+** as well.
 
 ```bash
 git clone https://github.com/Inward17/3D-City.git
@@ -106,7 +109,7 @@ npm run dev
 
 Open <http://localhost:5173>. Projects save to the browser's local storage; there is no account and no sign-in.
 
-To run the local server as well:
+To run the assistant's server as well:
 
 ```bash
 cd backend
@@ -121,12 +124,13 @@ It listens on <http://localhost:8000>, with API docs at <http://localhost:8000/d
 
 ---
 
-## What needs the local server
+## What runs where
 
-The 3D view, layout, traffic model, grading, sun and zoning all run in the browser. These features call the local server:
+Everything but the planning assistant runs in the browser: the 3D view, layout, traffic, grading, sun, zoning, versions and plan files. The browser fetches three things itself, with no key: map tiles and rivers from OpenFreeMap, elevation from AWS Terrain Tiles, and streets and buildings from the Overpass API when you import them.
 
-| Feature | Endpoint |
-|---|---|
+The assistant needs the Python server in `backend/`, because it holds the API key. A site built without `VITE_API_BASE` shows a contact link in its place. The server also still has terrain, scenario and import endpoints, which the front end no longer uses.
+
+---|---|
 | Measured elevation | `POST /api/v1/scenarios/{id}/terrain/ingest` |
 | OpenStreetMap import | `POST /api/v1/scenarios/{id}/osm/import` |
 | Saved and forked scenarios, comparison | `/api/v1/scenarios` |
@@ -142,7 +146,8 @@ The live demo has no server behind it, so these are unavailable there.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `VITE_API_BASE` | `http://localhost:8000/api/v1` | Where the local server is |
+| `VITE_API_BASE` | `http://localhost:8000/api/v1` in development, none in a build | The assistant's server |
+| `VITE_CONTACT_URL` | an email to the maintainer | Where "Contact us" goes: a page or a `mailto:` address |
 
 **Local server** (`backend/.env`, optional):
 
@@ -268,7 +273,8 @@ Notable suites:
 - Free elevation has about 30 m between samples over India: right for the slope across a site, too coarse for a kerb or a drain.
 - The map says where water is, not how deep. River depth, bank height and bridge clearance are assumed, so this is not a flood model.
 - The zoning rules are a generic code, not any city's regulations.
-- Projects live in the browser's storage. Clearing site data clears them too.
+- Projects live in the browser's storage. Clearing site data clears them too, so export the ones that matter.
+- A map import is a starting point: streets that would put two junctions within 30 m are left out, at most 60 streets and 220 buildings are kept, and slanted buildings are drawn square to the map.
 
 ---
 
@@ -281,7 +287,7 @@ cd frontend
 npm run build      # output in frontend/dist/
 ```
 
-Deployed on Cloudflare Pages with root directory `frontend`, build command `npm run build` and output directory `dist`. `public/_redirects` sends every path to `index.html` so client-side routes load directly. Set `VITE_API_BASE` at build time to point a deployment at a hosted server.
+Deployed on Cloudflare Pages with root directory `frontend`, build command `npm run build` and output directory `dist`. `public/_redirects` sends every path to `index.html` so client-side routes load directly. Set `VITE_API_BASE` at build time only if you host the assistant's server.
 
 ---
 

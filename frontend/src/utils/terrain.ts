@@ -46,7 +46,7 @@ export const TERRAIN_SCALE = 600;
 export const MAX_ROAD_GRADE = 0.08;
 
 /**
- * A measured heightfield covering the site, downloaded from the backend.
+ * A measured heightfield covering the site; see lib/terrainTiles.
  *
  * `size * size` metres, row-major, rows running north to south and columns
  * west to east — matching the +X east / -Z north convention the viewer uses,
@@ -89,7 +89,6 @@ export function setHeightfield(field: Heightfield | null): void {
   if (measured === field) return;
   measured = field;
   epoch += 1;
-
 }
 
 /** Which version of the ground the current geometry should be built from. */
@@ -101,20 +100,43 @@ export function hasMeasuredTerrain(): boolean {
   return measured !== null;
 }
 
+/*
+  Where on Earth the generated ground is a piece of, in metres east and south of
+  0°N 0°E.
+
+  The formula below used to be read at the site's own coordinates, which start
+  from zero everywhere, so every project in the world stood on the same hills.
+  Reading it at the site's place on the globe gives each location its own, and
+  the same location the same ones every time.
+*/
+let generatedAt: [number, number] = [0, 0];
+
+export function setGeneratedSite(site: { lat: number; lng: number }): void {
+  const next: [number, number] = [
+    Math.round(site.lng * 111_320 * Math.cos((site.lat * Math.PI) / 180)),
+    Math.round(-site.lat * 111_320)
+  ];
+  if (next[0] === generatedAt[0] && next[1] === generatedAt[1]) return;
+  generatedAt = next;
+  epoch += 1;
+}
+
 /**
  * Synthetic ground: three summed waves at incommensurable wavelengths.
  *
- * Retained as the fallback, so the viewer still works offline and with no
- * backend. Deliberately not random — a heightfield that changed between runs
- * would make two versions of a scheme incomparable.
+ * What the viewer stands on when real elevation cannot be fetched. Deliberately
+ * not random — a heightfield that changed between runs would make two versions
+ * of a scheme incomparable.
  */
-export function syntheticElevationAt(x: number, z: number): number {
+export function syntheticElevationAt(localX: number, localZ: number): number {
+  const x = localX + generatedAt[0];
+  const z = localZ + generatedAt[1];
   const broad = Math.sin(x / TERRAIN_SCALE) * Math.cos(z / (TERRAIN_SCALE * 1.31));
   const ridge = Math.sin((x + z * 0.7) / (TERRAIN_SCALE * 0.57)) * 0.42;
   const detail = Math.cos((x * 1.3 - z) / (TERRAIN_SCALE * 0.33)) * 0.17;
 
   // Scaled so the three waves together span roughly TERRAIN_RELIEF.
-  return (broad + ridge + detail) * (TERRAIN_RELIEF / 3.18) + distantHills(x, z);
+  return (broad + ridge + detail) * (TERRAIN_RELIEF / 3.18) + distantHills(localX, localZ);
 }
 
 /** Generated ground is untouched within this distance of the centre. */
@@ -138,7 +160,7 @@ function distantHills(x: number, z: number): number {
     const f = 0.0011 * 2 ** octave;
     const w = 0.4 ** octave;
     // Folded over a rounded edge, or every crest would come to a point.
-    height += (1 - Math.sqrt(hillNoise(x * f, z * f) ** 2 + 0.03)) ** 2 * w;
+    height += (1 - Math.sqrt(hillNoise((x + generatedAt[0]) * f, (z + generatedAt[1]) * f) ** 2 + 0.03)) ** 2 * w;
     weight += w;
   }
   return rise * (height / weight) * 120;
@@ -443,9 +465,8 @@ export function terrainStats(): TerrainStats {
   if (stats && statsEpoch === epoch) return stats;
 
   // Over the area the city occupies and the camera looks at, rather than the
-  // full mesh: the outer ring is clamped edge values and would flatten the
-  // range with ground nobody is looking at.
-  const reach = measured ? measured.extentM : 1000;
+  // full mesh: a mountain at the edge would flatten the range everywhere else.
+  const reach = measured ? Math.min(measured.extentM, 1200) : 1000;
   const step = (2 * reach) / 64;
 
   let minHeight = Infinity;

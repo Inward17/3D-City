@@ -120,8 +120,10 @@ export function nearestCentre(
   x: number,
   z: number
 ): THREE.Vector3 | null {
+  // Squared distances and plain numbers until the end: draping one junction
+  // asks this tens of thousands of times.
   let nearest = Infinity;
-  let found: THREE.Vector3 | null = null;
+  let [fx, fy, fz] = [0, 0, 0];
 
   for (const path of paths) {
     for (let i = 0; i < path.length - 1; i++) {
@@ -137,16 +139,18 @@ export function nearestCentre(
 
       const px = a.x + along * dx;
       const pz = a.z + along * dz;
-      const distance = Math.hypot(x - px, z - pz);
+      const distance = (x - px) * (x - px) + (z - pz) * (z - pz);
 
       if (distance < nearest) {
         nearest = distance;
-        found = new THREE.Vector3(px, a.y + (b.y - a.y) * along, pz);
+        fx = px;
+        fy = a.y + (b.y - a.y) * along;
+        fz = pz;
       }
     }
   }
 
-  return found;
+  return nearest === Infinity ? null : new THREE.Vector3(fx, fy, fz);
 }
 
 /**
@@ -198,12 +202,46 @@ export function levelAtNearest(
       const dz = b.z - a.z;
       const t = ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1);
       if (t <= 0 || t >= 1) continue;
+      const away = Math.hypot(a.x + t * dx - x, a.z + t * dz - z);
+      if (away >= reach) continue;
       const centre = new THREE.Vector3(a.x + t * dx, a.y + t * (b.y - a.y), a.z + t * dz);
-      const weight = Math.max(0, Math.min(1, (reach - Math.hypot(centre.x - x, centre.z - z)) / ARM_FADE));
-      if (weight > 0) level = Math.max(level, base + weight * (levelAt(centre, x, z) - base));
+      const weight = Math.min(1, (reach - away) / ARM_FADE);
+      level = Math.max(level, base + weight * (levelAt(centre, x, z) - base));
     }
   }
   return level;
+}
+
+/**
+ * The stretches of these roads that can matter to a surface around a point.
+ *
+ * `levelAtNearest` gives the same answers from these as from the whole roads,
+ * for any position within `radius` of the point. A junction asks it about
+ * thousands of positions, all within a few metres, along roads that run for
+ * hundreds.
+ */
+export function pathsNear(paths: THREE.Vector3[][], x: number, z: number, radius: number): THREE.Vector3[][] {
+  const centre = nearestCentre(paths, x, z);
+  if (!centre) return paths;
+  // The road nearest any such position is at most this far from it...
+  const nearest = radius + Math.hypot(centre.x - x, centre.z - z);
+  // ...and the position itself up to `radius` from the point.
+  const within = radius + Math.max(nearest, corridorSection('main').edge) + 0.01;
+
+  const pieces: THREE.Vector3[][] = [];
+  for (const path of paths) {
+    let piece: THREE.Vector3[] = [];
+    for (let i = 0; i < path.length - 1; i++) {
+      const near = nearestCentre([[path[i], path[i + 1]]], x, z)!;
+      if (Math.hypot(near.x - x, near.z - z) > within) {
+        piece = [];
+        continue;
+      }
+      if (piece.length === 0) pieces.push(piece = [path[i]]);
+      piece.push(path[i + 1]);
+    }
+  }
+  return pieces;
 }
 
 /** Distance over which a junction arm's level fades out past its reach. */

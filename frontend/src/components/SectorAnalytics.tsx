@@ -16,7 +16,7 @@ interface SectorAnalyticsProps {
 }
 
 const chartTooltip = {
-  backgroundColor: 'rgb(15 23 42 / 0.94)',
+  backgroundColor: 'rgb(23 32 28 / 0.96)',
   border: 'none',
   borderRadius: '8px',
   fontSize: '12px',
@@ -26,13 +26,11 @@ const chartTooltip = {
 
 function MetricCard({
   icon: Icon,
-  iconClass,
   label,
   value,
   sub
 }: {
   icon: typeof Building;
-  iconClass: string;
   label: string;
   value: string;
   sub?: string;
@@ -40,7 +38,7 @@ function MetricCard({
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
       <div className="mb-2 flex items-center gap-2">
-        <Icon className={`h-4 w-4 ${iconClass}`} />
+        <Icon className={`h-4 w-4 text-slate-500 dark:text-slate-400`} />
         <span className="text-xs font-medium text-slate-500 dark:text-slate-400">{label}</span>
       </div>
       <div className="text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
@@ -73,35 +71,30 @@ export function SectorAnalytics({
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <MetricCard
           icon={Building}
-          iconClass="text-sky-500"
           label="Buildings"
           value={String(metrics.totals.totalBuildings)}
           sub={`${activeSectors.length} active sectors`}
         />
         <MetricCard
           icon={Users}
-          iconClass="text-emerald-500"
           label={`${peopleLabel} capacity`}
           value={metrics.totals.totalCapacity.toLocaleString()}
           sub="peak, from floor area"
         />
         <MetricCard
           icon={Activity}
-          iconClass="text-amber-500"
           label={`Occupied at ${hourLabel}`}
           value={metrics.totals.occupancyNow.toLocaleString()}
           sub={`${metrics.totals.utilisation}% of capacity`}
         />
         <MetricCard
           icon={Route}
-          iconClass="text-violet-500"
           label="Road network"
           value={`${metrics.totals.networkLength.toLocaleString()} m`}
           sub={`${metrics.totals.totalRoads} segments`}
         />
         <MetricCard
           icon={MapPin}
-          iconClass="text-rose-500"
           label="Connected"
           value={`${metrics.totals.connectedShare}%`}
           sub={`avg ${metrics.totals.averageConnectivity} streets/building`}
@@ -134,8 +127,8 @@ export function SectorAnalytics({
                 <YAxis tick={{ fontSize: 11, fill: 'currentColor' }} className="text-slate-400" tickLine={false} axisLine={false} />
                 <Tooltip contentStyle={chartTooltip} cursor={{ fill: 'rgb(148 163 184 / 0.12)' }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="capacity" name="Capacity" fill="#cbd5e1" radius={[3, 3, 0, 0]} />
-                <Bar dataKey="occupancyNow" name={`At ${hourLabel}`} fill="#38bdf8" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="capacity" name="Capacity" fill="#a3aea6" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="occupancyNow" name={`At ${hourLabel}`} fill="#0b7fbd" radius={[3, 3, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -210,7 +203,7 @@ export function SectorAnalytics({
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 dark:bg-slate-800/60">
-              <tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <tr className="text-left text-[11px]r text-slate-500 dark:text-slate-400">
                 <th className="px-5 py-2.5 font-medium">Sector</th>
                 <th className="px-5 py-2.5 font-medium">Buildings</th>
                 <th className="px-5 py-2.5 font-medium">{peopleLabel} capacity</th>

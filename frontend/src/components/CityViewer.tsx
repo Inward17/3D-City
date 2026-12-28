@@ -12,7 +12,7 @@ import { DarkModeToggle } from './DarkModeToggle';
 import { MapBackground } from './MapBackground';
 import { CameraUIControls } from './CameraUIControls';
 import {
-  ArrowLeft, Loader2, Layers, BarChart3, MessageCircle, GitFork, SlidersHorizontal, Sparkles
+  ArrowLeft, Loader2, Layers, BarChart3, MessageCircle, GitFork, SlidersHorizontal, MessagesSquare
 } from 'lucide-react';
 import { AssistantPanel } from './AssistantPanel';
 import { useAssistant } from '../hooks/useAssistant';
@@ -24,6 +24,7 @@ import { useWater } from '../hooks/useWater';
 import { TerrainPanel } from './TerrainPanel';
 import { ScenarioPanel } from './ScenarioPanel';
 import { useCityStore } from '../store/cityStore';
+import { formatSite } from '../utils/formatSite';
 import { selectVisibleCity } from '../utils/selectVisibleCity';
 
 export function CityViewer() {
@@ -82,20 +83,14 @@ export function CityViewer() {
     }
   }, [id, project, fetchProjectData]);
 
-  /*
-    Real ground for this site, when the backend has it.
-
-    The project's own id is used as the backend scenario id, so the two stay
-    matched without storing a mapping. Entirely optional: with no backend the
-    viewer keeps its synthetic surface and behaves exactly as before.
-  */
+  // Memoised, because a new object would mean a new site and a new download.
   const site = useMemo(
     () => (project?.center_lat != null && project?.center_lng != null
-      ? { lat: project.center_lat, lng: project.center_lng, extentM: 1200 }
+      ? { lat: project.center_lat, lng: project.center_lng }
       : null),
     [project?.center_lat, project?.center_lng]
   );
-  const terrain = useTerrainLoader(id ?? null, site);
+  const terrain = useTerrainLoader(site);
   useWater(site);
 
   // The sun's path and the side traffic drives on follow from where this is.
@@ -131,12 +126,14 @@ export function CityViewer() {
     return { combinedLocations: visible.locations, combinedRoads: visible.roads };
   }, [project, userLocations, userRoads, activeSectors]);
 
-  if (!project || loading) {
+  // Wait for the ground too: laying the city out on one landscape and then
+  // moving it to another costs twice the work and looks like a fault.
+  if (!project || loading || !terrain.settled) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-100 transition-colors dark:bg-slate-950">
-        <div className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
+      <div className="flex min-h-screen items-center justify-center">
+        <div role="status" className="flex items-center gap-2 text-sm text-[var(--muted)]">
           <Loader2 className="h-5 w-5 animate-spin" />
-          <span>Loading project...</span>
+          <span>{project && site && !terrain.settled ? `Fetching the ground at ${formatSite(site.lat, site.lng)}` : 'Opening project'}</span>
         </div>
       </div>
     );
@@ -157,8 +154,8 @@ export function CityViewer() {
   };
 
   return (
-    <div id="city-viewer-container" className="flex h-screen w-full flex-col bg-slate-100 dark:bg-slate-950">
-      <header className="z-20 border-b border-slate-200/80 bg-white/85 backdrop-blur-xl dark:border-slate-800 dark:bg-slate-900/85">
+    <div id="city-viewer-container" className="flex h-screen w-full flex-col">
+      <header className="z-20 border-b border-[var(--rule)] bg-[var(--paper)]">
         <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
             <button
@@ -169,15 +166,13 @@ export function CityViewer() {
               <ArrowLeft className="h-4 w-4" />
             </button>
             <div className="min-w-0">
-              <h1 className="truncate text-base font-semibold leading-tight text-slate-900 dark:text-white">
+              <h1 className="truncate font-display text-base font-semibold leading-tight">
                 {project.name}
               </h1>
               {/* Metadata, not navigation: on a phone the title needs the room. */}
               <p className="hidden items-center gap-1.5 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400 sm:flex">
-                <span className="inline-block h-1.5 w-1.5 rounded-full bg-sky-500" />
-                {project.model_type === 'planning' ? 'City Planning' : 'Corporate Campus'}
-                <span className="text-slate-300 dark:text-slate-600">·</span>
-                {combinedLocations.length} buildings
+                {combinedLocations.length} buildings, {combinedRoads.length} streets
+                {site && <span className="font-mono text-[11px]"> · {formatSite(site.lat, site.lng)}</span>}
               </p>
             </div>
           </div>
@@ -194,7 +189,7 @@ export function CityViewer() {
               className={`btn-ghost ${showAssistant ? 'btn-ghost-active' : ''}`}
               aria-pressed={showAssistant}
             >
-              <Sparkles className="h-4 w-4" />
+              <MessagesSquare className="h-4 w-4" />
               <span className="sr-only sm:not-sr-only">Assistant</span>
             </button>
             <button
@@ -303,13 +298,12 @@ export function CityViewer() {
               ) : showIntersections ? (
                 <IntersectionPanel onClose={() => setShowIntersections(false)} />
               ) : showSectorPanel ? (
-                <div className="panel custom-scrollbar min-h-0 w-80 max-w-full overflow-y-auto p-4">
+                <div className="panel custom-scrollbar min-h-0 w-[23rem] max-w-full overflow-y-auto p-4">
                   <h3 className="panel-heading mb-3">Active sectors</h3>
                   <SectorSelector
                     modelType={project.model_type}
                     selectedSectors={activeSectors}
                     onChange={handleSectorChange}
-                    compact
                   />
                   <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                     New buildings you place adopt the first active sector.
@@ -347,11 +341,11 @@ export function CityViewer() {
         )}
 
         {showAnalytics && (
-          <div className="absolute inset-0 z-20 overflow-y-auto bg-slate-100 p-6 dark:bg-slate-950">
+          <div className="absolute inset-0 z-20 overflow-y-auto bg-[var(--paper)] p-6">
             <div className="mx-auto max-w-7xl">
               <div className="mb-6">
-                <h2 className="mb-1 text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                  Project analytics
+                <h2 className="page-title mb-1">
+                  Analytics
                 </h2>
                 <p className="text-sm text-slate-500 dark:text-slate-400">
                   Sector performance, usage patterns and city metrics

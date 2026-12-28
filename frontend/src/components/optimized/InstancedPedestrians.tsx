@@ -6,6 +6,8 @@ import { useCityStore } from '../../store/cityStore';
 import { useRoadNetwork } from '../../hooks/useRoadNetwork';
 import { footwaysFor, walkAlong, paceFor, Footway } from '../../utils/footpath';
 import { hashUnit } from '../../utils/buildingDimensions';
+import { personGeometry, STRIDE } from '../../utils/personGeometry';
+import { personDepthMaterial, personMaterial } from '../../render/personMaterial';
 
 /**
  * People on the footways.
@@ -22,9 +24,6 @@ import { hashUnit } from '../../utils/buildingDimensions';
 /** Ceiling on people drawn at once, so a dense hour cannot stall the frame. */
 const MAX_PEOPLE = 900;
 
-const BODY_HEIGHT = 1.1;
-const HEAD_RADIUS = 0.12;
-
 /** Muted clothing; saturated colours read as toys beside the buildings. */
 const COAT_COLOURS = [
   '#3f4c63', '#6b4f3f', '#4a5a4a', '#7a4550',
@@ -37,43 +36,8 @@ interface Walker {
   distance: number;
   pace: number;
   colour: THREE.Color;
-}
-
-/**
- * A person: a tapered body and a head.
- *
- * Two meshes rather than a capsule because at this scale the head is the part
- * that reads as a person at all — a plain capsule at 40 m looks like a bollard.
- */
-function createPersonGeometry(): THREE.BufferGeometry {
-  const body = new THREE.CylinderGeometry(0.17, 0.22, BODY_HEIGHT, 6);
-  body.translate(0, BODY_HEIGHT / 2, 0);
-
-  const head = new THREE.SphereGeometry(HEAD_RADIUS, 6, 5);
-  head.translate(0, BODY_HEIGHT + HEAD_RADIUS * 0.9, 0);
-
-  // Merged by hand: two small buffers, and pulling in BufferGeometryUtils for
-  // this alone is not worth the import.
-  const combined = new THREE.BufferGeometry();
-  const bodyPos = body.attributes.position.array as Float32Array;
-  const headPos = head.attributes.position.array as Float32Array;
-  const bodyIndex = Array.from(body.index!.array);
-  const headIndex = Array.from(head.index!.array);
-
-  const positions = new Float32Array(bodyPos.length + headPos.length);
-  positions.set(bodyPos, 0);
-  positions.set(headPos, bodyPos.length);
-
-  const offset = bodyPos.length / 3;
-  const indices = [...bodyIndex, ...headIndex.map(i => i + offset)];
-
-  combined.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  combined.setIndex(indices);
-  combined.computeVertexNormals();
-
-  body.dispose();
-  head.dispose();
-  return combined;
+  /** Fixed for this person: their build, skin, hair and what they carry. */
+  seed: number;
 }
 
 export function InstancedPedestrians({
@@ -90,8 +54,18 @@ export function InstancedPedestrians({
   const groundEpoch = useCityStore(s => s.groundEpoch);
 
   const meshRef = useRef<THREE.InstancedMesh>(null);
-  const geometry = useMemo(() => createPersonGeometry(), []);
-  useEffect(() => () => geometry.dispose(), [geometry]);
+  const { geometry, material, depth, walk } = useMemo(() => {
+    const geometry = personGeometry();
+    const walk = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PEOPLE * 3), 3);
+    walk.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('aWalk', walk);
+    return { geometry, material: personMaterial(), depth: personDepthMaterial(), walk };
+  }, []);
+  useEffect(() => () => {
+    geometry.dispose();
+    material.dispose();
+    depth.dispose();
+  }, [geometry, material, depth]);
 
   const tempMatrix = useMemo(() => new THREE.Matrix4(), []);
   const tempPosition = useMemo(() => new THREE.Vector3(), []);
@@ -127,6 +101,7 @@ export function InstancedPedestrians({
           distance: (i / Math.max(1, footway.walkers)) * footway.length,
           // Half walk each way, as on any real pavement.
           pace: paceFor(unit) * (i % 2 === 0 ? 1 : -1),
+          seed: hashUnit(`person ${f}:${i}`),
           colour: new THREE.Color(COAT_COLOURS[Math.floor(unit * COAT_COLOURS.length)])
         });
       }
@@ -155,13 +130,22 @@ export function InstancedPedestrians({
         // Facing the way they are going; the ones walking back face the other.
         walker.pace >= 0 ? heading : heading + Math.PI
       );
+      const { seed } = walker;
+      // From 1.56 m to 1.82 m, and some broader than others.
+      const height = 0.9 + seed * 0.15;
+      const build = height * (0.94 + ((seed * 11.3) % 1) * 0.16);
+      tempScale.set(build, height, build);
       tempMatrix.compose(position, tempQuaternion, tempScale);
+      // The feet turn over exactly as fast as the ground goes by.
+      const travelled = walker.pace >= 0 ? walker.distance : -walker.distance;
+      walk.setXYZ(i, (((travelled / (STRIDE * height)) + seed) % 1) * Math.PI * 2, seed, 1);
       meshRef.current.setMatrixAt(i, tempMatrix);
       meshRef.current.setColorAt(i, walker.colour);
     }
 
     meshRef.current.count = walkers.length;
     meshRef.current.instanceMatrix.needsUpdate = true;
+    walk.needsUpdate = true;
     if (meshRef.current.instanceColor) meshRef.current.instanceColor.needsUpdate = true;
   });
 
@@ -170,13 +154,11 @@ export function InstancedPedestrians({
   return (
     <instancedMesh
       ref={meshRef}
-      args={[geometry, undefined, MAX_PEOPLE]}
+      args={[geometry, material, MAX_PEOPLE]}
+      customDepthMaterial={depth}
       castShadow
+      receiveShadow
       frustumCulled={false}
-    >
-      {/* Coat colours are per instance. `vertexColors` asks for a per-vertex
-          attribute this geometry has never had, which reads as black. */}
-      <meshStandardMaterial roughness={0.85} metalness={0} />
-    </instancedMesh>
+    />
   );
 }
