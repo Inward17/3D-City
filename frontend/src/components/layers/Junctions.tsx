@@ -1,4 +1,4 @@
-import { useRef, useMemo, useEffect } from 'react';
+import { useRef, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useCityStore } from '../../store/cityStore';
@@ -15,6 +15,8 @@ import { createTerrainDisc, crossingOverlapRadius, subdivide } from '../../utils
 import { GROUND_LAYER, groundLayer } from '../../utils/groundLayers';
 import { surface } from '../../render/surface';
 import { Plants } from '../optimized/Plants';
+import { Instances, Merged } from '../optimized/Batched';
+import { place, Placed } from '../../utils/place';
 import { KERB_HEIGHT } from '../../utils/footpath';
 import { approachSide } from '../../utils/drivingSide';
 import { elevationAt } from '../../utils/terrain';
@@ -79,101 +81,95 @@ function islandHeight(crossing: Crossing, island: number): number {
 /** Height of a roundabout's ring over the arms it joins. Clears RAISE_BY. */
 const ROUNDABOUT_LIFT = 0.06;
 
-function Roundabout({ crossing, network }: { crossing: Crossing; network: RoadNetwork }) {
+/** Tarmac ring, kerb and planted island of one roundabout, where they stand. */
+function roundaboutParts(crossing: Crossing, network: RoadNetwork) {
   // Shared with the trip model, so the tarmac and the driving line
   // describe the same circle.
   const { outer, island } = roundaboutRadii(crossing);
-  const groundEpoch = useCityStore(s => s.groundEpoch);
-  const arms = useMemo(() => armPathsOf(crossing, network), [crossing, network]);
-  const base = levelAtNearest(arms, crossing.point.x, crossing.point.y);
+  const { x: cx, y: cz } = crossing.point;
+  const arms = armPathsOf(crossing, network);
+  const base = levelAtNearest(arms, cx, cz);
 
   /*
     Draped over the carriageways, not laid flat. A roundabout is up to thirty
     metres across, which on this terrain is a metre of fall — see the tarmac
     patch at a signalised crossing for what a flat disc that size does.
   */
-  const { carriageway, kerbRing } = useMemo(() => ({
-    carriageway: dropOntoRoads(
-      createTerrainDisc(crossing.point.x, crossing.point.y, island, outer, base),
-      // Above the arms by more than they rise where they overlap outside it.
-      arms, crossing.point.x, crossing.point.y, base, ROUNDABOUT_LIFT
-    ),
-    kerbRing: dropOntoRoads(
-      createTerrainDisc(crossing.point.x, crossing.point.y, island - 0.6, island, base),
-      arms, crossing.point.x, crossing.point.y, base, ROUNDABOUT_LIFT + 0.02
-    )
-  /* eslint-disable-next-line react-hooks/exhaustive-deps --
-     groundEpoch versions the module-level terrain these are draped over. */
-  }), [crossing.point.x, crossing.point.y, island, outer, base, arms, groundEpoch]);
+  const ring = (inner: number, edge: number, lift: number) =>
+    dropOntoRoads(createTerrainDisc(cx, cz, inner, edge, base), arms, cx, cz, base, lift).translate(cx, base, cz);
 
   // One tree in the middle, where it cannot hide a vehicle already on the ring.
-  const planting = useMemo(() => {
-    const y = islandHeight(crossing, island) - 0.1;
-    const ring = Math.max(1, island * 0.6);
-    return {
-      trees: [{ x: 0, y, z: 0, scale: Math.min(0.85, island / 7), turn: 0, tint: 0.5 }],
-      bushes: Array.from({ length: 7 }, (_, i) => ({
-        x: Math.cos(i * 0.898) * ring, y, z: Math.sin(i * 0.898) * ring, scale: 0.55, turn: i, tint: (i * 0.37) % 1
-      }))
-    };
-  /* eslint-disable-next-line react-hooks/exhaustive-deps --
-     groundEpoch versions the ground islandHeight measures. */
-  }, [crossing, island, groundEpoch]);
-
-  useEffect(() => () => {
-    carriageway.dispose();
-    kerbRing.dispose();
-  }, [carriageway, kerbRing]);
-
-  return (
-    <group position={[crossing.point.x, base, crossing.point.y]}>
-      {/* Circulating carriageway */}
-      <mesh geometry={carriageway} receiveShadow>
-        <meshStandardMaterial color="#5b5955" roughness={0.85} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionSurface)} {...surface('asphalt')} />
-      </mesh>
-
-      {/* Kerb around the island */}
-      <mesh geometry={kerbRing}>
-        <meshStandardMaterial color="#b9b5ad" roughness={0.85} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionKerb)} {...surface('concrete')} />
-      </mesh>
-
-      {/*
-        Raised planted island. Tall enough to bridge the fall across its own
-        width, so it reads as a kerbed island rather than a disc half sunk into
-        the hill on the uphill side.
-      */}
-      <mesh position={[0, islandHeight(crossing, island) / 2, 0]} receiveShadow castShadow>
-        <cylinderGeometry args={[island - 0.6, island - 0.6, islandHeight(crossing, island), 32]} />
-        <meshStandardMaterial color="#7f8a78" roughness={0.9} {...surface('ground')} />
-      </mesh>
-
-      <Plants kind="broadleaf" plants={planting.trees} />
-      <Plants kind="bush" plants={planting.bushes} />
-    </group>
-  );
+  const height = islandHeight(crossing, island);
+  const y = base + height - 0.1;
+  const spread = Math.max(1, island * 0.6);
+  return {
+    // Above the arms by more than they rise where they overlap outside it.
+    carriageway: ring(island, outer, ROUNDABOUT_LIFT),
+    kerb: ring(island - 0.6, island, ROUNDABOUT_LIFT + 0.02),
+    /*
+      Raised, and tall enough to bridge the fall across its own width, so it
+      reads as a kerbed island rather than a disc half sunk into the hill on
+      the uphill side.
+    */
+    island: new THREE.CylinderGeometry(island - 0.6, island - 0.6, height, 32).translate(cx, base + height / 2, cz),
+    tree: { x: cx, y, z: cz, scale: Math.min(0.85, island / 7), turn: 0, tint: 0.5 },
+    bushes: Array.from({ length: 7 }, (_, i) => ({
+      x: cx + Math.cos(i * 0.898) * spread, y, z: cz + Math.sin(i * 0.898) * spread, scale: 0.55, turn: i, tint: (i * 0.37) % 1
+    }))
+  };
 }
 
-/** One signal head: pole, housing and three lenses. */
-function SignalHead({
-  position,
-  bearing,
-  phase,
-  reach,
-  approach
-}: {
-  position: [number, number, number];
-  bearing: number;
+/** A signal: a post on the kerb, an arm over the lanes and a head on its end. */
+interface Signal {
+  post: Placed;
+  arm: Placed;
+  head: Placed;
+  /** Red, amber, green. */
+  lenses: [Placed, Placed, Placed];
   phase: 0 | 1;
-  /** How far the mast arm carries the head out over the carriageway. */
-  reach: number;
-  /** Which kerb the post stands on, so the arm reaches the right way. */
-  approach: 1 | -1;
-}) {
-  const redRef = useRef<THREE.MeshStandardMaterial>(null);
-  const amberRef = useRef<THREE.MeshStandardMaterial>(null);
-  const greenRef = useRef<THREE.MeshStandardMaterial>(null);
+}
 
-  useFrame((state) => {
+const POST = new THREE.CylinderGeometry(0.09, 0.12, 5.2, 8);
+/** A metre of mast arm, lying along z. */
+const ARM = new THREE.CylinderGeometry(0.07, 0.07, 1, 6).rotateX(Math.PI / 2);
+const HEAD = new THREE.BoxGeometry(0.34, 0.95, 0.28);
+const LENS = new THREE.CircleGeometry(0.1, 12);
+const LENS_COLOURS = ['#ff3b30', '#ffb020', '#2fd15a'];
+
+/**
+ * @param reach how far the mast arm carries the head out over the carriageway.
+ * @param approach which kerb the post stands on, so the arm reaches the right way.
+ */
+function signalAt(
+  position: [number, number, number], bearing: number, reach: number, approach: 1 | -1, phase: 0 | 1
+): Signal {
+  const root = place(position, signalGroupRotation(bearing), [SIGNAL_SCALE, SIGNAL_SCALE, SIGNAL_SCALE]);
+  const on = (parent: THREE.Matrix4, child: THREE.Matrix4) => ({ matrix: parent.clone().multiply(child) });
+  /*
+    The head is turned square to the arm. The two do not point the same way:
+    the arm reaches sideways over the lanes, and the head on the end of it has
+    to look back down the road at the traffic it is controlling.
+  */
+  const end = on(root, place([0, 0, -reach * approach], HEAD_TURN)).matrix;
+  return {
+    post: on(root, place([0, 2.6, 0])),
+    /*
+      Reaching out over the carriageway. A head on a kerbside post is off to one
+      side of a driver's view and hidden behind whatever is waiting in front;
+      over the lane it is the thing they are looking at.
+    */
+    arm: on(root, place([0, 5.1, (-reach / 2) * approach], 0, [1, 1, reach])),
+    head: on(end, place([0, 4.5, 0])),
+    lenses: [on(end, place([0, 4.82, 0.16])), on(end, place([0, 4.5, 0.16])), on(end, place([0, 4.18, 0.16]))],
+    phase
+  };
+}
+
+/** Every signal in the city. Heads on the same phase share their lamps. */
+function Signals({ signals }: { signals: Signal[] }) {
+  const lamps = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
+
+  useFrame(({ clock }) => {
     /*
       The same answer the drivers are acting on, from the same function. These
       were computed separately once: the head ran an 18-second cycle of its own
@@ -182,81 +178,45 @@ function SignalHead({
       moved. A light that disagrees with the traffic makes correct behaviour
       look broken.
     */
-    const aspect = aspectFor(state.clock.getElapsedTime(), phase);
-    const green = aspect === 'green';
-    const amber = aspect === 'amber';
-    const red = aspect === 'red';
-
-    const set = (
-      m: React.RefObject<THREE.MeshStandardMaterial>,
-      on: boolean,
-      colour: string
-    ) => {
-      if (!m.current) return;
-      m.current.emissiveIntensity = on ? 4 : 0.05;
-      m.current.color.set(on ? colour : '#2a2a2a');
-    };
-
-    set(redRef, red, '#ff3b30');
-    set(amberRef, amber, '#ffb020');
-    set(greenRef, green, '#2fd15a');
+    for (const phase of [0, 1] as const) {
+      const lit = ['red', 'amber', 'green'].indexOf(aspectFor(clock.getElapsedTime(), phase));
+      LENS_COLOURS.forEach((colour, i) => {
+        const lamp = lamps.current[phase * 3 + i];
+        if (!lamp) return;
+        lamp.emissiveIntensity = i === lit ? 4 : 0.05;
+        lamp.color.set(i === lit ? colour : '#2a2a2a');
+      });
+    }
   });
 
+  const parts = useMemo(() => ({
+    posts: signals.map(s => s.post),
+    arms: signals.map(s => s.arm),
+    heads: signals.map(s => s.head),
+    lenses: ([0, 1] as const).flatMap(phase => LENS_COLOURS.map((_, i) =>
+      signals.filter(s => s.phase === phase).map(s => s.lenses[i])))
+  }), [signals]);
+
   return (
-    <group
-      position={position}
-      rotation={[0, signalGroupRotation(bearing), 0]}
-      scale={SIGNAL_SCALE}
-    >
-      {/* Post on the kerb */}
-      <mesh position={[0, 2.6, 0]} castShadow>
-        <cylinderGeometry args={[0.09, 0.12, 5.2, 8]} />
+    <>
+      <Instances geometry={POST} placed={parts.posts} castShadow>
         <meshStandardMaterial color="#5a6069" metalness={0.6} roughness={0.45} {...surface('steel')} />
-      </mesh>
-
-      {/*
-        Mast arm reaching out over the carriageway. A head on a kerbside post
-        is off to one side of a driver's view and hidden behind whatever is
-        waiting in front; over the lane it is the thing they are looking at.
-      */}
-      <mesh
-        position={[0, 5.1, (-reach / 2) * approach]}
-        rotation={[Math.PI / 2, 0, 0]}
-        castShadow
-      >
-        <cylinderGeometry args={[0.07, 0.07, reach, 6]} />
+      </Instances>
+      <Instances geometry={ARM} placed={parts.arms} castShadow>
         <meshStandardMaterial color="#5a6069" metalness={0.6} roughness={0.45} {...surface('steel')} />
-      </mesh>
-
-      {/*
-        The head, turned square to the arm.
-
-        The two do not point the same way, which is what was wrong before: the
-        arm reaches sideways over the lanes, and the head on the end of it has
-        to look back down the road at the traffic it is controlling. Left
-        square to the arm it stared across the carriageway instead.
-      */}
-      <group position={[0, 0, -reach * approach]} rotation={[0, HEAD_TURN, 0]}>
-        <mesh position={[0, 4.5, 0]} castShadow>
-          <boxGeometry args={[0.34, 0.95, 0.28]} />
-          <meshStandardMaterial color="#22262c" roughness={0.7} />
-        </mesh>
-
-        {/* Lenses, top to bottom: red, amber, green */}
-        <mesh position={[0, 4.82, 0.16]}>
-          <circleGeometry args={[0.1, 12]} />
-          <meshStandardMaterial ref={redRef} emissive="#ff3b30" emissiveIntensity={0.05} toneMapped={false} />
-        </mesh>
-        <mesh position={[0, 4.5, 0.16]}>
-          <circleGeometry args={[0.1, 12]} />
-          <meshStandardMaterial ref={amberRef} emissive="#ffb020" emissiveIntensity={0.05} toneMapped={false} />
-        </mesh>
-        <mesh position={[0, 4.18, 0.16]}>
-          <circleGeometry args={[0.1, 12]} />
-          <meshStandardMaterial ref={greenRef} emissive="#2fd15a" emissiveIntensity={0.05} toneMapped={false} />
-        </mesh>
-      </group>
-    </group>
+      </Instances>
+      <Instances geometry={HEAD} placed={parts.heads} castShadow>
+        <meshStandardMaterial color="#22262c" roughness={0.7} />
+      </Instances>
+      {parts.lenses.map((placed, i) => (
+        <Instances key={i} geometry={LENS} placed={placed}>
+          <meshStandardMaterial
+            ref={(m: THREE.MeshStandardMaterial | null) => { lamps.current[i] = m; }}
+            emissive={LENS_COLOURS[i % 3]} emissiveIntensity={0.05} toneMapped={false}
+          />
+        </Instances>
+      ))}
+    </>
   );
 }
 
@@ -317,164 +277,120 @@ function dropOntoRoads(
   return geometry;
 }
 
-function SignalisedCrossing({
-  crossing,
-  network
-}: {
-  crossing: Crossing;
-  network: RoadNetwork;
-}) {
-  /*
-    The platform reaches to the outer edge of the widest corridor meeting here.
-
-    It was `junctionWidth * 0.75` — a separate guess at a dimension the corridor
-    section already states exactly, and one that stopped short of the footway on
-    every arm.
-  */
-  const half = Math.max(...[crossing.primaryId, crossing.secondaryId].map(id =>
-    corridorSection(
-      network.roads.find(r => r.road.id === id)?.road.type ?? 'secondary'
-    ).edge
-  ));
-  const groundEpoch = useCityStore(s => s.groundEpoch);
+/** Tarmac, kerbs, paint and signals of one signalised crossing, where they stand. */
+function crossingParts(crossing: Crossing, network: RoadNetwork, approach: 1 | -1) {
+  const roadFor = (roadId: string) =>
+    network.roads.find(r => r.road.id === roadId)?.road.type ?? 'secondary';
+  const primaryType = roadFor(crossing.primaryId);
+  const secondaryType = roadFor(crossing.secondaryId);
+  // The platform reaches to the outer edge of the widest corridor meeting here.
+  const half = Math.max(corridorSection(primaryType).edge, corridorSection(secondaryType).edge);
 
   /*
     The junction's own level, taken from the carriageways that form it. Not from
     `elevationAt`: a regraded road stands on fill, and a junction pinned to the
     hillside beneath one sits well below the road it is supposed to serve.
   */
-  const armPaths = useMemo(() => armPathsOf(crossing, network), [crossing, network]);
-  const base = levelAtNearest(armPaths, crossing.point.x, crossing.point.y);
+  const { x: cx, y: cz } = crossing.point;
+  const armPaths = armPathsOf(crossing, network);
+  const base = levelAtNearest(armPaths, cx, cz);
 
+  /*
+    The arms, on the axes the roads actually run - see junctionArms. Phase comes
+    from which road the arm belongs to, matching what the vehicles are obeying.
+  */
+  const { arms, primary, secondary } = junctionArms(crossing, network);
+
+  /*
+    Every piece is laid onto the roads rather than left flat, the platform
+    included: they reach far enough out along the approaches for the terrain to
+    matter. As a flat disc the platform was buried three quarters of a metre on
+    the uphill side and floated over a metre on the downhill one.
+  */
+  const onRoads = (geometry: THREE.BufferGeometry | null, lift: number) =>
+    geometry && dropOntoRoads(geometry, armPaths, cx, cz, base, lift).translate(cx, base, cz);
+
+  return {
+    tarmac: onRoads(createTerrainDisc(cx, cz, 0, Math.max(half, crossingOverlapRadius(
+      corridorSection(primaryType).kerb, corridorSection(secondaryType).kerb, secondary - primary
+    )), base), 0.015)!,
+    /*
+      Stop bars and crossings, drawn from the same figures the traffic model
+      holds vehicles at — so the paint is where the simulation stops, not
+      near it.
+    */
+    markings: onRoads(createJunctionMarkings(arms, half, approach), 0.03),
+    /*
+      Kerbed corners. What actually gives a crossroads its shape: the footway
+      turns each corner on a radius and the tarmac is the rounded square left
+      between them.
+    */
+    kerbs: onRoads(createJunctionKerbs(arms, half, corridorSection('secondary').footwayWidth), KERB_HEIGHT),
+    /*
+      On the kerb beside the approach, so a driver waiting at the bar sees the
+      head for their own arm. Which kerb that is follows the side of the road
+      traffic keeps to — the same constant the stop bar and the arrows use, so
+      the signal never ends up on the far side of the road from the traffic it
+      controls.
+    */
+    signals: arms.map(({ bearing, halfWidth, phase }) => signalAt([
+      cx + Math.cos(bearing) * stopBarDistance(half) - Math.sin(bearing) * approach * (halfWidth + 1.4),
+      base,
+      cz + Math.sin(bearing) * stopBarDistance(half) + Math.cos(bearing) * approach * (halfWidth + 1.4)
+    ], bearing, halfWidth, approach, phase))
+  };
+}
+
+const present = <T,>(value: T | null): value is T => value !== null;
+
+/** All the junctions' surfaces and furniture, one draw call for each material. */
+function JunctionSurfaces({ network }: { network: RoadNetwork }) {
+  const groundEpoch = useCityStore(s => s.groundEpoch);
   // Which side of the road this site drives on decides which half of each arm
   // the paint goes on and which kerb the signals stand on.
   const approach = approachSide(useCityStore(s => s.driveOn));
 
-  /*
-    The arms, on the axes the roads actually run - see junctionArms.
-
-    They used to be placed on fixed local bearings of 0, 90, 180 and 270, which
-    have nothing to do with where the roads go — so a head could face down a
-    grass verge, and the stage it displayed had no relation to the traffic in
-    front of it. Phase comes from which road the arm belongs to, matching what
-    the vehicles are obeying.
-  */
-  const { arms, tarmac, markings, kerbs } = useMemo(() => {
-    const roadFor = (roadId: string) =>
-      network.roads.find(r => r.road.id === roadId)?.road.type ?? 'secondary';
-
-    const { arms: built, primary, secondary } = junctionArms(crossing, network);
-    const primaryType = roadFor(crossing.primaryId);
-    const secondaryType = roadFor(crossing.secondaryId);
-
-    /*
-      Both pieces are laid onto the ground rather than left flat: they reach
-      far enough out along the approaches for the terrain to matter.
-    */
-    const onRoads = (geometry: THREE.BufferGeometry | null, lift: number) =>
-      geometry && dropOntoRoads(geometry, armPaths, crossing.point.x, crossing.point.y, base, lift);
-
+  const parts = useMemo(() => {
+    const signalised = network.crossings.filter(c => c.style === 'signals').map(c => crossingParts(c, network, approach));
+    const round = network.crossings.filter(c => c.style === 'roundabout').map(c => roundaboutParts(c, network));
     return {
-      arms: built,
-      /*
-        The platform itself is draped too. It was a flat circleGeometry — a
-        twenty-one metre disc held at one height, buried three quarters of a
-        metre on the uphill side and floating over a metre on the downhill one.
-        A circle is a fan of triangles about its centre, so the surface cutting
-        through it came out as radiating teeth around every junction.
-      */
-      tarmac: dropOntoRoads(
-        createTerrainDisc(crossing.point.x, crossing.point.y, 0, Math.max(half, crossingOverlapRadius(
-          corridorSection(primaryType).kerb, corridorSection(secondaryType).kerb, secondary - primary
-        )), base),
-        armPaths, crossing.point.x, crossing.point.y, base, 0.015
-      ),
-      markings: onRoads(
-        createJunctionMarkings(built, half, approach), 0.03
-      ),
-      kerbs: onRoads(
-        createJunctionKerbs(built, half, corridorSection('secondary').footwayWidth),
-        KERB_HEIGHT
-      )
+      tarmac: [...signalised.map(p => p.tarmac), ...round.map(p => p.carriageway)],
+      kerbs: signalised.map(p => p.kerbs).filter(present),
+      markings: signalised.map(p => p.markings).filter(present),
+      signals: signalised.flatMap(p => p.signals),
+      ringKerbs: round.map(p => p.kerb),
+      islands: round.map(p => p.island),
+      trees: round.map(p => p.tree),
+      bushes: round.flatMap(p => p.bushes)
     };
     /* eslint-disable-next-line react-hooks/exhaustive-deps --
        groundEpoch is not read here: it is the version of the module-level
        terrain these vertices are dropped onto, which the linter cannot see. */
-  }, [crossing, network, half, approach, armPaths, base, groundEpoch]);
-
-  useEffect(() => () => {
-    tarmac.dispose();
-    markings?.dispose();
-    kerbs?.dispose();
-  }, [tarmac, markings, kerbs]);
+  }, [network, approach, groundEpoch]);
 
   return (
-    <group position={[crossing.point.x, base, crossing.point.y]}>
-      {/*
-        Tarmac patch covering the overlap of the two carriageways.
-
-        Draped over the ground like the kerbs and the paint beside it. It was a
-        flat circleGeometry — a twenty-one metre disc held at the height of its
-        own centre, which on this terrain is buried three quarters of a metre on
-        the uphill side and floating over a metre on the downhill one. A circle
-        is a fan of triangles about its centre, so the hillside cutting through
-        it came out as the ring of radiating teeth around every junction.
-      */}
-      <mesh geometry={tarmac} receiveShadow>
+    <>
+      <Merged shapes={parts.tarmac} receiveShadow>
         <meshStandardMaterial color="#5b5955" roughness={0.85} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionSurface)} {...surface('asphalt')} />
-      </mesh>
-
-      {/*
-        Kerbed corners. What actually gives a crossroads its shape: the footway
-        turns each corner on a radius and the tarmac is the rounded square left
-        between them.
-      */}
-      {kerbs && (
-        <mesh geometry={kerbs} receiveShadow>
-          <meshStandardMaterial color="#8f8c86" roughness={0.9} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionKerb)} {...surface('concrete')} />
-        </mesh>
-      )}
-
-      {/*
-        Stop bars and crossings, drawn from the same figures the traffic model
-        holds vehicles at — so the paint is where the simulation stops, not
-        near it.
-      */}
-      {markings && (
-        <mesh geometry={markings} receiveShadow>
-          <meshStandardMaterial
-            color="#e8e4d9"
-            side={THREE.DoubleSide}
-            {...surface('paint')}
-            {...groundLayer(GROUND_LAYER.junctionPaint)}
-          />
-        </mesh>
-      )}
-
-      {arms.map(({ bearing, halfWidth, phase }, i) => (
-        <SignalHead
-          key={i}
-          /*
-            On the kerb beside the approach, so a driver waiting at the bar
-            sees the head for their own arm. Which kerb that is follows the
-            side of the road traffic keeps to — the same constant the stop bar
-            and the arrows use, so the signal never ends up on the far side of
-            the road from the traffic it controls.
-          */
-          position={[
-            Math.cos(bearing) * stopBarDistance(half)
-              - Math.sin(bearing) * approach * (halfWidth + 1.4),
-            0,
-            Math.sin(bearing) * stopBarDistance(half)
-              + Math.cos(bearing) * approach * (halfWidth + 1.4)
-          ]}
-          bearing={bearing}
-          reach={halfWidth}
-          approach={approach}
-          phase={phase}
-        />
-      ))}
-    </group>
+      </Merged>
+      <Merged shapes={parts.kerbs} receiveShadow>
+        <meshStandardMaterial color="#8f8c86" roughness={0.9} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionKerb)} {...surface('concrete')} />
+      </Merged>
+      <Merged shapes={parts.markings} receiveShadow>
+        <meshStandardMaterial color="#e8e4d9" side={THREE.DoubleSide} {...surface('paint')} {...groundLayer(GROUND_LAYER.junctionPaint)} />
+      </Merged>
+      <Merged shapes={parts.ringKerbs}>
+        <meshStandardMaterial color="#b9b5ad" roughness={0.85} side={THREE.DoubleSide} {...groundLayer(GROUND_LAYER.junctionKerb)} {...surface('concrete')} />
+      </Merged>
+      {/* Merged, not instanced: an instanced version of the ground shader would
+          have to be compiled the moment the first roundabout is chosen. */}
+      <Merged shapes={parts.islands} castShadow receiveShadow>
+        <meshStandardMaterial color="#7f8a78" roughness={0.9} {...surface('ground')} />
+      </Merged>
+      <Plants kind="broadleaf" plants={parts.trees} />
+      <Plants kind="bush" plants={parts.bushes} />
+      <Signals signals={parts.signals} />
+    </>
   );
 }
 
@@ -569,25 +485,18 @@ export function JunctionsLayer({ network }: { network: RoadNetwork }) {
     looking at the city, which is what it does the rest of the time.
   */
   const showIntersections = useCityStore(s => s.showIntersections);
-  const crossings = network.crossings;
 
   return (
     <group name="intersections">
-      {crossings.map(crossing => (
-        <group key={crossing.key}>
-          {crossing.style === 'roundabout' && (
-            <Roundabout crossing={crossing} network={network} />
-          )}
-          {crossing.style === 'signals' && (
-            <SignalisedCrossing crossing={crossing} network={network} />
-          )}
-          <CrossingMarker
-            crossing={crossing}
-            network={network}
-            selected={selectedCrossing === crossing.key}
-            visible={showIntersections || selectedCrossing === crossing.key}
-          />
-        </group>
+      <JunctionSurfaces network={network} />
+      {network.crossings.map(crossing => (
+        <CrossingMarker
+          key={crossing.key}
+          crossing={crossing}
+          network={network}
+          selected={selectedCrossing === crossing.key}
+          visible={showIntersections || selectedCrossing === crossing.key}
+        />
       ))}
     </group>
   );

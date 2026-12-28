@@ -1,11 +1,12 @@
 import { GROUND_LAYER, groundLayer } from '../../utils/groundLayers';
 import { useEffect, useMemo, useState } from 'react';
-import { ThreeEvent } from '@react-three/fiber';
 import { useCityStore } from '../../store/cityStore';
 import { groundLevelFor } from '../../utils/terrain';
 import { createTerrainDisc, parkOuterRadius, PARK_PATH_WIDTH } from '../../utils/roadGeometry';
 import { Location, Road } from '../../types/city';
 import { InstancedFacades } from '../optimized/InstancedFacades';
+import { Instances } from '../optimized/Batched';
+import { place, Placed } from '../../utils/place';
 import { surface } from '../../render/surface';
 import { wallColour } from '../../utils/facade';
 import { getEffectiveDimensions } from '../../utils/buildingDimensions';
@@ -16,113 +17,119 @@ interface BuildingsLayerProps {
   roads: Road[];
 }
 
-function Building({ location }: { location: Location }) {
-  const {
-    selectedLocation,
-    setSelectedLocation,
-    isPlacingBuilding,
-    isPlacingRoute
-  } = useCityStore();
-  const [hovered, setHovered] = useState(false);
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+/** A cone with four sides, turned to square up with the footprint, is a hipped roof. */
+const HIP = new THREE.ConeGeometry(1, 1, 4).rotateY(Math.PI / 4);
 
-  const isSelected = selectedLocation?.id === location.id;
-  // Design overrides applied here; falls back to the type footprint with the
-  // usual stable per-id height variation.
-  const dims = useMemo(() => getEffectiveDimensions(location), [location]);
-  const height = dims.height;
-  const roof = location.design?.roof ?? 'flat';
+/** How high the plinth lifts a building off its platform. */
+const PLINTH = 0.8;
 
-  // Keyed on the whole location: the design editor replaces it on every edit,
-  // and a narrower key once left walls the old colour until a reload.
-  const baseColor = useMemo(() => wallColour(location), [location]);
+/**
+ * Plinths, walls and roofs for the whole city, a draw call apiece.
+ *
+ * The walls are also what is clicked: each instance knows its building.
+ */
+function Buildings({ buildings }: { buildings: Location[] }) {
+  const selectedId = useCityStore(s => s.selectedLocation?.id);
+  const groundEpoch = useCityStore(s => s.groundEpoch);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
-  const handleClick = (event: ThreeEvent<MouseEvent>) => {
-    // While placing a building, clicks belong to the ground plane.
-    if (isPlacingBuilding) return;
-    event.stopPropagation();
-    // A street cannot start or end in a building, nor on the ground behind it.
-    if (isPlacingRoute) return;
+  const { plinths, walls, owners, hips } = useMemo(() => {
+    const plinths: Placed[] = [];
+    const walls: Placed[] = [];
+    const owners: Location[] = [];
+    const hips: Placed[] = [];
 
-    setSelectedLocation(location);
-  };
+    for (const location of buildings) {
+      const { width, height, depth } = getEffectiveDimensions(location);
+      const [x, , z] = location.position;
+      const ground = groundLevelFor(location);
+      const top = ground + PLINTH + height;
+      const colour = wallColour(location);
+      const wall = (y: number, sx: number, sy: number, sz: number) => {
+        walls.push({ matrix: place([x, y, z], 0, [sx, sy, sz]), colour });
+        owners.push(location);
+      };
 
-  const emissiveIntensity = isSelected ? 0.55 : hovered ? 0.25 : 0;
-  const emissiveColor = isSelected ? '#38bdf8' : '#7dd3fc';
+      // Slightly wider than the walls, so the building is seated in the grass.
+      plinths.push({ matrix: place([x, ground + PLINTH / 2, z], 0, [width + 2.5, PLINTH, depth + 2.5]) });
+      wall(ground + PLINTH + height / 2, width, height, depth);
+
+      const roof = location.design?.roof;
+      if (roof === 'pitched') {
+        const spread = Math.max(width, depth) * 0.72;
+        hips.push({ matrix: place([x, top + width * 0.22, z], 0, [spread, width * 0.45, spread]) });
+      } else if (roof === 'stepped') {
+        // Two setbacks, the classic tiered silhouette.
+        wall(top + 1.6, width * 0.78, 3.2, depth * 0.78);
+        wall(top + 4.4, width * 0.5, 3, depth * 0.5);
+      }
+    }
+    return { plinths, walls, owners, hips };
+  /* eslint-disable-next-line react-hooks/exhaustive-deps --
+     groundEpoch versions the module-level ground groundLevelFor reads. */
+  }, [buildings, groundEpoch]);
+
+  const ownerOf = (event: { instanceId?: number }) => owners[event.instanceId ?? -1];
+  const lit = buildings.filter(l => l.id === selectedId || l.id === hoveredId);
 
   return (
-    <group position={[location.position[0], groundLevelFor(location), location.position[2]]}>
-      {/* Plinth: a slightly wider slab grounds the building instead of letting
-          it float straight out of the grass. */}
-      <mesh position={[0, 0.4, 0]} receiveShadow castShadow>
-        <boxGeometry args={[dims.width + 2.5, 0.8, dims.depth + 2.5]} />
+    <>
+      <Instances geometry={BOX} placed={plinths} castShadow receiveShadow>
         <meshStandardMaterial color="#8f8c86" roughness={0.9} {...surface('concrete')} />
-      </mesh>
+      </Instances>
 
-      {/* Main mass */}
-      <mesh
-        position={[0, height / 2 + 0.8, 0]}
-        castShadow
-        receiveShadow
-        onClick={handleClick}
-        onPointerOver={(e) => {
+      <Instances
+        geometry={BOX} placed={walls} castShadow receiveShadow
+        onClick={event => {
+          const { isPlacingBuilding, isPlacingRoute, setSelectedLocation } = useCityStore.getState();
+          // While placing a building, clicks belong to the ground plane.
           if (isPlacingBuilding) return;
-          e.stopPropagation();
-          setHovered(true);
+          event.stopPropagation();
+          // A street cannot start or end in a building, nor on the ground behind it.
+          if (isPlacingRoute) return;
+          setSelectedLocation(ownerOf(event) ?? null);
+        }}
+        onPointerOver={event => {
+          const { isPlacingBuilding, isPlacingRoute } = useCityStore.getState();
+          if (isPlacingBuilding) return;
+          event.stopPropagation();
+          setHoveredId(ownerOf(event)?.id ?? null);
           document.body.style.cursor = isPlacingRoute ? 'crosshair' : 'pointer';
         }}
         onPointerOut={() => {
-          setHovered(false);
+          setHoveredId(null);
           document.body.style.cursor = 'auto';
         }}
       >
-        <boxGeometry args={[dims.width, height, dims.depth]} />
-        <meshStandardMaterial
-          color={baseColor}
-          roughness={0.85}
-          {...surface('plaster')}
-          emissive={emissiveColor}
-          emissiveIntensity={emissiveIntensity}
+        <meshStandardMaterial roughness={0.85} {...surface('plaster')} />
+      </Instances>
+
+      <Instances geometry={HIP} placed={hips} castShadow>
+        <meshStandardMaterial color="#8a4f3a" roughness={0.9} {...surface('roof')} />
+      </Instances>
+
+      {lit.map(location => <Highlight key={location.id} location={location} selected={location.id === selectedId} />)}
+    </>
+  );
+}
+
+/** Light added over one building's walls, and a ring round it once selected. */
+function Highlight({ location, selected }: { location: Location; selected: boolean }) {
+  const { width, height, depth } = getEffectiveDimensions(location);
+  return (
+    <group position={[location.position[0], groundLevelFor(location), location.position[2]]}>
+      <mesh geometry={BOX} position={[0, height / 2 + PLINTH, 0]} scale={[width, height, depth]} raycast={() => null} dispose={null}>
+        <meshBasicMaterial
+          color={selected ? '#38bdf8' : '#7dd3fc'} opacity={selected ? 0.55 : 0.25}
+          transparent blending={THREE.AdditiveBlending} depthWrite={false} fog={false}
+          polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-2}
         />
       </mesh>
-
-      {/* Roof, per the chosen style */}
-      {roof === 'pitched' ? (
-        // Four-sided pyramid: a cone with 4 radial segments, rotated to square
-        // up with the footprint.
-        <mesh
-          position={[0, height + 0.8 + dims.width * 0.22, 0]}
-          rotation={[0, Math.PI / 4, 0]}
-          castShadow
-        >
-          <coneGeometry
-            args={[Math.max(dims.width, dims.depth) * 0.72, dims.width * 0.45, 4]}
-          />
-          <meshStandardMaterial color="#8a4f3a" roughness={0.9} {...surface('roof')} />
-        </mesh>
-      ) : roof === 'stepped' ? (
-        // Two setbacks, the classic tiered silhouette.
-        <>
-          <mesh position={[0, height + 0.8 + 1.6, 0]} castShadow receiveShadow>
-            <boxGeometry args={[dims.width * 0.78, 3.2, dims.depth * 0.78]} />
-            <meshStandardMaterial color={baseColor} roughness={0.85} {...surface('plaster')} />
-          </mesh>
-          <mesh position={[0, height + 0.8 + 4.4, 0]} castShadow>
-            <boxGeometry args={[dims.width * 0.5, 3, dims.depth * 0.5]} />
-            <meshStandardMaterial color={baseColor} roughness={0.85} {...surface('plaster')} />
-          </mesh>
-        </>
-      ) : null}
-
-      {/* Selection ring on the ground */}
-      {isSelected && (
-        <mesh position={[0, 0.9, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[dims.width * 0.85, dims.width * 0.98, 48]} />
-          <meshBasicMaterial
-            color="#38bdf8"
-            transparent
-            opacity={0.75}
-            side={THREE.DoubleSide}
-          />
+      {selected && (
+        <mesh position={[0, 0.9, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+          <ringGeometry args={[width * 0.85, width * 0.98, 48]} />
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.75} side={THREE.DoubleSide} />
         </mesh>
       )}
     </group>
@@ -187,16 +194,7 @@ export function BuildingsLayer({ locations, roads }: BuildingsLayerProps) {
 
   return (
     <>
-      {/*
-        Single building representation. This layer used to stack
-        MergedBuildingGeometry, LODBuildings and invisible interaction proxies on
-        top of each other — three sets of boxes at identical coordinates, which
-        z-fought and doubled the shadow casters. The mesh below is now both the
-        visual and the click target.
-      */}
-      {buildings.map(location => (
-        <Building key={location.id} location={location} />
-      ))}
+      <Buildings buildings={buildings} />
 
       {/* Windows, cornices, balconies, rooftop plant */}
       <InstancedFacades roads={roads} locations={locations} />
