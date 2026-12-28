@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { useCityStore } from './cityStore';
+import { canUndoStreets, useCityStore } from './cityStore';
 import { localRepo } from '../lib/localRepo';
 import { Location } from '../types/city';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
@@ -24,7 +24,11 @@ function resetStore() {
     isPlacingBuilding: false,
     isPlacingRoute: false,
     buildingTypeToPlace: null,
-    routeStart: null,
+    routePoints: [],
+    streetHistory: [],
+    selectedRoad: null,
+    crossingStyles: {},
+    gradedRoads: [],
     roadTypeToPlace: 'secondary',
     cameraController: null
   });
@@ -106,93 +110,119 @@ describe('addBuilding', () => {
 
 describe('drawing a street', () => {
   const pick = (x: number, z: number) => useCityStore.getState().pickRoutePoint([x, z]);
+  /** Click each point, and the last one twice. */
+  const draw = async (...points: Array<[number, number]>) => {
+    for (const p of points) await pick(...p);
+    await pick(...points[points.length - 1]);
+  };
+  const state = () => useCityStore.getState();
 
   beforeEach(() => {
-    useCityStore.setState({ locations: [], roads: [], routeStart: null, drawnRoadIds: [], isPlacingRoute: true });
+    useCityStore.setState({ locations: [], roads: [], isPlacingRoute: true });
   });
 
-  it('takes the first point as the start, and builds on the second', async () => {
-    await pick(0, 0);
-    expect(useCityStore.getState().routeStart).toEqual([0, 0]);
-    expect(useCityStore.getState().roads).toHaveLength(0);
-
+  it('builds one street through every point, with the bends rounded', async () => {
     useCityStore.setState({ roadTypeToPlace: 'main' });
-    await pick(300, 300);
-    expect(useCityStore.getState().roads).toMatchObject([
-      { path: [[0, 0], [300, 300]], distance: 424, type: 'main' }
-    ]);
-  });
-
-  it('carries on from where the last street ended', async () => {
     await pick(0, 0);
     await pick(200, 0);
     await pick(200, 200);
-    expect(useCityStore.getState().roads.map(r => r.path)).toEqual([[[0, 0], [200, 0]], [[200, 0], [200, 200]]]);
+    expect(state().roads).toHaveLength(0);
+    await pick(200, 200);
+    const [road] = state().roads;
+    expect(state().roads).toHaveLength(1);
+    expect(road).toMatchObject({ corners: [[0, 0], [200, 0], [200, 200]], type: 'main', name: 'New Street 1' });
+    expect(road.path.length).toBeGreaterThan(3);
+    expect(road.distance).toBeLessThan(400);
+    expect(state().routePoints).toEqual([]);
   });
 
   it('puts the start down when it is clicked again', async () => {
-    await pick(0, 0);
-    await pick(0, 0);
-    expect(useCityStore.getState().routeStart).toBeNull();
-    expect(useCityStore.getState().roads).toHaveLength(0);
+    await draw([0, 0]);
+    expect(state().routePoints).toEqual([]);
+    expect(state().roads).toHaveLength(0);
   });
 
-  it('refuses to run through a building, and says which', async () => {
+  it('refuses a point through a building, says which, and keeps the rest', async () => {
     useCityStore.setState({ locations: [loc({ id: 'hall', name: 'Town Hall', position: [100, 0, 0] })] });
     await pick(0, 0);
     await pick(200, 0);
-    expect(useCityStore.getState().roads).toHaveLength(0);
-    expect(useCityStore.getState().routeProblem).toContain('Town Hall');
-    // The start is kept, so another end can be tried.
-    expect(useCityStore.getState().routeStart).toEqual([0, 0]);
+    expect(state().routeProblem).toContain('Town Hall');
+    expect(state().routePoints).toEqual([[0, 0]]);
   });
 
-  it('refuses to lay a street along another', async () => {
-    await pick(0, 0);
-    await pick(200, 0);
-    await pick(0, 0);
-    expect(useCityStore.getState().roads).toHaveLength(1);
-    expect(useCityStore.getState().routeProblem).toMatch(/runs along/);
-  });
-
-  it('names a new street, and frees the name when it goes', async () => {
-    await pick(0, 0);
-    await pick(200, 0);
-    const [first] = useCityStore.getState().roads;
-    expect(first.name).toBe('New Street 1');
-
-    await useCityStore.getState().removeRoad(first.id);
-    expect(useCityStore.getState().roads).toHaveLength(0);
-    expect(useCityStore.getState().drawnRoadIds).toEqual([]);
-  });
-
-  it('persists the street through the repository', async () => {
-    const project = await localRepo.createProject({
-      name: 'P', description: '', model_type: 'planning', sectors: [], theme: 'default'
-    });
-    const before = (await localRepo.getCityData(project.id)).roads.length;
-    useCityStore.setState({ currentProjectId: project.id });
-    await pick(0, 0);
-    await pick(300, 0);
-    const stored = (await localRepo.getCityData(project.id)).roads;
-    expect(stored).toHaveLength(before + 1);
-    expect(stored[stored.length - 1].distance).toBe(300);
+  it('refuses to lay a street along another, or one too short', async () => {
+    await draw([0, 0], [200, 0]);
+    await draw([0, 0], [150, 0]);
+    expect(state().roads).toHaveLength(1);
+    useCityStore.setState({ routePoints: [] });
+    await draw([0, 100], [10, 100]);
+    expect(state().routeProblem).toMatch(/at least 20 m/);
   });
 
   it('forgets a half-drawn street on leaving route mode', async () => {
     await pick(0, 0);
-    useCityStore.getState().setIsPlacingRoute(false);
-    expect(useCityStore.getState().routeStart).toBeNull();
+    state().setIsPlacingRoute(false);
+    expect(state().routePoints).toEqual([]);
   });
 
-  it('keeps new buildings off it', async () => {
-    await pick(0, 0);
-    await pick(300, 0);
+  it('keeps new buildings off it, and cannot be undone once one is up', async () => {
+    await draw([0, 0], [300, 0]);
+    expect(canUndoStreets(state())).toBe(true);
     useCityStore.setState({ buildingTypeToPlace: 'Shop' });
-    await useCityStore.getState().addBuilding([150, 0, 5], 'In the road');
-    expect(useCityStore.getState().locations).toHaveLength(0);
-    await useCityStore.getState().addBuilding([150, 0, 60], 'Beside it');
-    expect(useCityStore.getState().locations).toHaveLength(1);
+    await state().addBuilding([150, 0, 5], 'In the road');
+    expect(state().locations).toHaveLength(0);
+    await state().addBuilding([150, 0, 60], 'Beside it');
+    expect(state().locations).toHaveLength(1);
+    expect(canUndoStreets(state())).toBe(false);
+  });
+});
+
+describe('editing a street', () => {
+  const state = () => useCityStore.getState();
+  const [ew, ns] = [
+    { id: 'ew', name: 'East', path: [[-200, 0], [200, 0]] as Array<[number, number]>, distance: 400, type: 'main' as const },
+    { id: 'ns', name: 'North', path: [[-100, -100], [-100, 100]] as Array<[number, number]>, distance: 200, type: 'main' as const }
+  ];
+  let projectId = '';
+
+  beforeEach(async () => {
+    const project = await localRepo.createProject({ name: 'P', description: '', model_type: 'planning', sectors: [], theme: 'default' });
+    projectId = project.id;
+    useCityStore.setState({
+      currentProjectId: projectId, roads: [ew, ns], crossingStyles: { 'ew~ns': 'bridge' }, gradedRoads: ['ew']
+    });
+  });
+
+  it('splits it, keeps its junctions and grading, stores all three, and undoes them', async () => {
+    state().splitRoad('ew', [100, 3]);
+    const [first, second] = state().roads;
+    expect([first.path, second.path]).toEqual([[[-200, 0], [100, 0]], [[100, 0], [200, 0]]]);
+    expect(state().gradedRoads).toEqual(['ew', second.id]);
+    expect(state().crossingStyles).toEqual({ 'ew~ns': 'bridge' });
+    expect(await localRepo.getCity(projectId)).toMatchObject({ roads: state().roads, crossingStyles: state().crossingStyles, gradedRoads: state().gradedRoads });
+
+    state().undoStreets();
+    expect(state().roads).toEqual([ew, ns]);
+    expect((await localRepo.getCity(projectId)).roads).toEqual([ew, ns]);
+  });
+
+  it('bends it, or says why not and leaves it', () => {
+    state().editRoad('ew', { corners: [[-200, 0], [60, 40], [200, 0]] });
+    expect(state().roads[0].corners).toHaveLength(3);
+    const bent = state().roads;
+    state().editRoad('ew', { corners: [[-200, 0], [60, 40], [50, 40], [200, 0]] });
+    expect(state().roadProblem).toMatch(/too sharp/);
+    expect(state().roads).toBe(bent);
+  });
+
+  it('renames, reclasses and removes it', () => {
+    state().renameRoad('ew', '  High Street ');
+    state().editRoad('ew', { type: 'residential' });
+    expect(state().roads[0]).toMatchObject({ name: 'High Street', type: 'residential' });
+    state().renameRoad('ew', '   ');
+    expect(state().roads[0].name).toBe('High Street');
+    state().removeRoad('ew');
+    expect([state().roads.map(r => r.id), state().crossingStyles, state().gradedRoads]).toEqual([['ns'], {}, []]);
   });
 });
 

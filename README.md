@@ -41,7 +41,8 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 - Import the real streets and largest buildings within 500 m from OpenStreetMap, or start from a city or campus template laid out on a street grid.
 
 **Streets and junctions**
-- Streets come first and buildings stand in the blocks between them. Add one with two clicks: it snaps to existing streets, forms a junction wherever it meets one, and is refused if a building is in the way or two junctions would be too close.
+- Streets come first and buildings stand in the blocks between them. Draw one by clicking its start, its bends and its end. It snaps to existing streets, forms a junction wherever it meets one, and is refused if a building is in the way, a bend is too sharp or two junctions would be too close.
+- Click a street to change it: drag its points, add or remove bends, rename it, change its class, split it in two or delete it. Side streets that end on it follow, and junction choices are kept. Undo with Ctrl+Z.
 - Streets follow the ground, with carriageway, kerbed footways and embankments.
 - Streets steeper than 8% are flagged. Regrading puts them on fill at just inside 8%, with 1-in-3 embankments, and reports cut and fill per street.
 - Each crossing can run on signals, as a roundabout, as a bridge or as an underpass. Bridge spans lengthen with the crossing's skew; roundabouts size themselves to the buildings and junctions around them.
@@ -259,6 +260,7 @@ Notable suites:
 | `water.test.ts` | Shorelines, river beds and banks, bridges over water, no building in a river |
 | `plots.test.ts` | Blocks, division into plots, siting and facing |
 | `streets.test.ts` | Template grids, driving lines, T-junctions, rules for drawing a street |
+| `editStreet.test.ts` | Rounded bends, reshaping, splitting, junction choices carried over |
 | `roadNetwork.test.ts` | Network build, junction levelling, bridges, roundabouts, gradients |
 | `assignment.test.ts` | Equilibrium convergence, junction delay, weather |
 | `roadGrading.test.ts` | Slope-limited profiles and earthworks |

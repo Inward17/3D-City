@@ -117,6 +117,11 @@ export interface Road {
   name?: string;
   /** Centre-line in plan, as [x, z] points. */
   path: Array<[number, number]>;
+  /**
+   * The points it was drawn through, for dragging them again. `path` is what
+   * they come to with the bends rounded. Absent on a street nobody has edited.
+   */
+  corners?: Array<[number, number]>;
   /** Length in metres; see streetLength. */
   distance: number;
   type: 'main' | 'secondary' | 'residential';

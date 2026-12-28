@@ -13,6 +13,9 @@ import { ROAD_MARKING_Y, ROAD_SURFACE_Y } from './scale';
 import { junctionArms } from './junctionArms';
 import { GROUND_LAYER } from './groundLayers';
 import { cityPlanningData } from '../data/cityPlanningData';
+import { roundCorners, splitStreet } from './editStreet';
+import { PlanPoint, streetLength } from './streets';
+import type { Road } from '../types/city';
 
 /**
  * Every surface laid on the ground, checked against every other.
@@ -221,7 +224,27 @@ function audit(cells: Map<string, Sample[]>) {
   return { wrong, coplanar };
 }
 
-describe.each(['signals', 'roundabout', 'bridge'] as CrossingStyle[])('the ground stack, every crossing as %s', style => {
+/** The demo as someone might leave it: a street split in two, and two with bends that cross each other twice. */
+function editedStreets(): Road[] {
+  const street = (id: string, type: Road['type'], corners: PlanPoint[]): Road => {
+    const { path } = roundCorners(corners, type);
+    return { id, name: id, type, corners, path, distance: streetLength(path) };
+  };
+  const { roads } = cityPlanningData;
+  const third = roads.find(r => r.name === '3rd Avenue')!;
+  const parts = splitStreet(roads, third.id, [80, 140], 'third-b', {}) as [Road, Road];
+  return [
+    ...roads.filter(r => r !== third), ...parts,
+    street('bend', 'main', [[280, -70], [360, -70], [360, 60], [420, 130]]),
+    street('loop', 'residential', [[280, 210], [330, 210], [330, 20], [420, 20], [420, -100], [330, -100], [330, -200]])
+  ];
+}
+
+const styles: CrossingStyle[] = ['signals', 'roundabout', 'bridge'];
+describe.each([
+  ...styles.map(style => [style, 'the demo', () => cityPlanningData.roads] as const),
+  ...styles.map(style => [style, 'edited streets', editedStreets] as const)
+])('the ground stack, every crossing as %s, on %s', (style, _city, streets) => {
   let result: ReturnType<typeof audit>;
 
   beforeAll(async () => {
@@ -236,7 +259,8 @@ describe.each(['signals', 'roundabout', 'bridge'] as CrossingStyle[])('the groun
       for (let i = 0; i < heights.length; i++) heights[i] -= mean;
       setHeightfield({ extentM: 1200, size: 401, spacingM: 6, heights });
     } else setHeightfield(roughGround());
-    const { locations, roads } = cityPlanningData;
+    const { locations } = cityPlanningData;
+    const roads = streets();
     const flat = buildRoadNetwork(locations, roads, {}, []);
     // As after "Fix these roads": the graded network is the hard case.
     const graded = steepRoads(flat).map(r => r.roadId);
@@ -255,18 +279,16 @@ describe.each(['signals', 'roundabout', 'bridge'] as CrossingStyle[])('the groun
     square metres in all. Nothing of the kind is left, here or on the measured
     Pune heightfield.
   */
-  const total = (counts: Record<string, number>) => Object.values(counts).reduce((n, v) => n + v, 0);
-
   /*
     None, however the junctions are built. It took cutting the streets away
     under a junction's own surface, and stopping each bank halfway to a street
     running beside it.
   */
   it('draws no surface on the wrong side of another', () => {
-    expect(total(result.wrong)).toBe(0);
+    expect(result.wrong).toEqual({});
   });
 
   it('leaves no two surfaces of a kind coplanar where they show', () => {
-    expect(total(result.coplanar)).toBe(0);
+    expect(result.coplanar).toEqual({});
   });
 });

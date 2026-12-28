@@ -2,8 +2,8 @@ import type { Location, Road, ZoneType } from '../types/city';
 import { corridorSection } from '../utils/corridor';
 import { DESIGN_LIMITS } from '../utils/buildingDimensions';
 import { findCollision, footprintOf, maxDimensionsFor } from '../utils/buildingCollision';
-import { streetProblem } from '../utils/drawStreet';
-import { buildingOn, nearestOnStreet, PlanPoint, streetKeepOuts, streetLength } from '../utils/streets';
+import { DRAWN_ONLY, streetProblems } from '../utils/drawStreet';
+import { buildingOn, nearestOnStreet, PlanPoint, simplify, streetKeepOuts, streetLength } from '../utils/streets';
 import type { Site } from './terrainTiles';
 
 /**
@@ -245,20 +245,6 @@ function join(lines: Line[]): Line[] {
   return out;
 }
 
-/** Drop points that bend the line by less than a couple of metres. */
-function simplify(path: PlanPoint[], tolerance = 2.5): PlanPoint[] {
-  if (path.length < 3) return path;
-  const [a, b] = [path[0], path[path.length - 1]];
-  let furthest = 0;
-  let at = 0;
-  for (let i = 1; i < path.length - 1; i++) {
-    const { distance } = nearestOnStreet([a, b], path[i][0], path[i][1]);
-    if (distance > furthest) { furthest = distance; at = i; }
-  }
-  if (furthest <= tolerance) return [a, b];
-  return [...simplify(path.slice(0, at + 1), tolerance).slice(0, -1), ...simplify(path.slice(at), tolerance)];
-}
-
 /**
  * The stretches of a line that do not run along a street already laid.
  *
@@ -306,7 +292,8 @@ function clearOf(line: Line, roads: Road[]): PlanPoint[][] {
  * piece still ends at a junction.
  */
 function buildable(path: PlanPoint[], type: Road['type'], roads: Road[]): PlanPoint[][] {
-  if (!streetProblem(path, type, [], roads)) return [path];
+  const fits = (line: PlanPoint[], others: Road[]) => streetProblems(line, type, [], others).every(p => DRAWN_ONLY.includes(p));
+  if (fits(path, roads)) return [path];
 
   // Where it is cut: its ends, and every meeting on the way, in order.
   const cuts: Array<{ along: number; at: PlanPoint; after: number }> = [];
@@ -333,7 +320,7 @@ function buildable(path: PlanPoint[], type: Road['type'], roads: Road[]): PlanPo
       const run = [cuts[from].at, ...path.slice(cuts[from].after, cuts[to].after), cuts[to].at]
         .filter((p, i, all) => i === 0 || !samePlace(p, all[i - 1]));
       const laid = [...roads, ...kept.map((k, i): Road => ({ id: `kept${i}`, path: k, type, distance: 0 }))];
-      if (run.length > 1 && !streetProblem(run, type, [], laid)) { kept.push(run); break; }
+      if (run.length > 1 && fits(run, laid)) { kept.push(run); break; }
     }
     from = Math.max(to, from + 1);
   }

@@ -1,9 +1,10 @@
 import { create } from 'zustand';
 import { Location, Road, ZoneType, BuildingDesign } from '../types/city';
-import { localRepo } from '../lib/localRepo';
+import { localRepo, newId } from '../lib/localRepo';
 import { clampDesignToNeighbours, isPlacementClear } from '../utils/buildingCollision';
 import { PlanPoint, streetKeepOuts, streetLength } from '../utils/streets';
-import { streetProblem } from '../utils/drawStreet';
+import { editProblem, streetProblem, streetProblems, TOO_SHORT } from '../utils/drawStreet';
+import { carryStyles, cornersOf, reshapeStreet, roundCorners, splitStreet } from '../utils/editStreet';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { dayOfYear as currentDayOfYear } from '../utils/solar';
 import { terrainEpoch, groundEpoch, setEarthworks, Earthwork } from '../utils/terrain';
@@ -75,6 +76,24 @@ function storedGraphics(): GraphicsQuality {
     return 'high';
   }
 }
+
+/** The streets as they stood before a change to them. */
+interface StreetSnapshot {
+  locations: Location[];
+  roads: Road[];
+  crossingStyles: Record<string, CrossingStyle>;
+  gradedRoads: string[];
+}
+
+/** Changes to streets that can be taken back. */
+const HISTORY = 50;
+
+/**
+ * Can the last change to the streets be undone? Not once a building has gone up
+ * or grown: it may stand where the street was.
+ */
+export const canUndoStreets = (s: Pick<CityStore, 'locations' | 'streetHistory'>): boolean =>
+  s.streetHistory.length > 0 && s.streetHistory[s.streetHistory.length - 1].locations === s.locations;
 
 interface CityStore {
   selectedLocation: Location | null;
@@ -174,18 +193,32 @@ interface CityStore {
   /** Road class applied to the next route drawn. */
   roadTypeToPlace: Road['type'];
   setRoadTypeToPlace: (type: Road['type']) => void;
-  /** Where the street being drawn starts; null means "pick a start". */
-  routeStart: PlanPoint | null;
-  setRouteStart: (point: PlanPoint | null) => void;
+  /** The points of the street being drawn, so far. */
+  routePoints: PlanPoint[];
+  setRoutePoints: (points: PlanPoint[]) => void;
   /** Why the last street picked could not be built, for the person drawing it. */
   routeProblem: string | null;
-  /** Streets drawn since route mode was entered, for undoing them. */
-  drawnRoadIds: string[];
-  /** A point picked on the ground in route mode: the start, then each next end. */
+  /** A point picked on the ground in route mode: the start, a bend, or the end. */
   pickRoutePoint: (point: PlanPoint) => Promise<void>;
-  /** Build a street along this line. Returns it, or why it cannot be built. */
-  addStreet: (path: PlanPoint[], type: Road['type'], name?: string) => Promise<Road | string>;
-  removeRoad: (roadId: string) => Promise<void>;
+  /** Build the street drawn so far. */
+  finishRoute: () => Promise<void>;
+  /** Build a street with these corners. Returns it, or why it cannot be built. */
+  addStreet: (corners: PlanPoint[], type: Road['type'], name?: string) => Promise<Road | string>;
+  /** Street whose panel and handles are showing. */
+  selectedRoad: string | null;
+  setSelectedRoad: (roadId: string | null) => void;
+  /** The next click on the selected street cuts it in two there. */
+  isSplittingRoad: boolean;
+  setIsSplittingRoad: (isSplitting: boolean) => void;
+  /** Why the last change to the selected street was refused. */
+  roadProblem: string | null;
+  /** Move a street's corners, or change its class. Refused changes leave it be. */
+  editRoad: (roadId: string, change: { corners?: PlanPoint[]; type?: Road['type'] }) => void;
+  renameRoad: (roadId: string, name: string) => void;
+  splitRoad: (roadId: string, at: PlanPoint) => void;
+  removeRoad: (roadId: string) => void;
+  streetHistory: StreetSnapshot[];
+  undoStreets: () => void;
   fetchProjectData: (
     projectId: string,
     modelType?: 'planning' | 'corporate',
@@ -224,10 +257,13 @@ interface CityStore {
   ) => void;
 }
 
+/** No street selected. */
+const NO_ROAD = { selectedRoad: null, isSplittingRoad: false, roadProblem: null };
+
 export const useCityStore = create<CityStore>((set, get) => ({
   selectedLocation: null,
   setSelectedLocation: (location) => {
-    set({ selectedLocation: location, selectedCrossing: location ? null : get().selectedCrossing });
+    set({ selectedLocation: location, ...(location ? { ...NO_ROAD, selectedCrossing: null } : {}) });
     // Auto fly-to when selecting a location
     if (location) {
       get().flyToLocation(location);
@@ -291,18 +327,23 @@ export const useCityStore = create<CityStore>((set, get) => ({
   showGeoMap: false,
   setShowGeoMap: (show) => set({ showGeoMap: show }),
   isPlacingBuilding: false,
-  setIsPlacingBuilding: (isPlacing) => set({ isPlacingBuilding: isPlacing }),
+  setIsPlacingBuilding: (isPlacing) => set({ isPlacingBuilding: isPlacing, ...(isPlacing ? NO_ROAD : {}) }),
   isPlacingRoute: false,
   // Leaving route mode must clear any half-finished pick, or re-entering it
   // would silently continue from a stale start point.
   setIsPlacingRoute: (isPlacing) =>
-    set({ isPlacingRoute: isPlacing, routeStart: null, routeProblem: null, drawnRoadIds: [] }),
+    set({ isPlacingRoute: isPlacing, routePoints: [], routeProblem: null, ...(isPlacing ? NO_ROAD : {}) }),
   roadTypeToPlace: 'secondary',
   setRoadTypeToPlace: (type) => set({ roadTypeToPlace: type }),
-  routeStart: null,
-  setRouteStart: (point) => set({ routeStart: point, routeProblem: null }),
+  routePoints: [],
+  setRoutePoints: (points) => set({ routePoints: points, routeProblem: null }),
   routeProblem: null,
-  drawnRoadIds: [],
+  ...NO_ROAD,
+  // One selection at a time: they share the same corner of the screen.
+  setSelectedRoad: (roadId) =>
+    set({ ...NO_ROAD, selectedRoad: roadId, ...(roadId ? { selectedLocation: null, selectedCrossing: null } : {}) }),
+  setIsSplittingRoad: (isSplitting) => set({ isSplittingRoad: isSplitting, roadProblem: null }),
+  streetHistory: [],
   buildingTypeToPlace: null,
   setBuildingTypeToPlace: (type) => set({ buildingTypeToPlace: type }),
   loading: false,
@@ -315,12 +356,13 @@ export const useCityStore = create<CityStore>((set, get) => ({
   // Buildings and intersections share the same corner of the screen, so only
   // one can be selected at a time.
   setSelectedCrossing: (key) =>
-    set({ selectedCrossing: key, selectedLocation: key ? null : get().selectedLocation }),
+    set({ selectedCrossing: key, ...(key ? { ...NO_ROAD, selectedLocation: null } : {}) }),
 
   setCrossingStyle: (key, style) => {
     const { crossingStyles, currentProjectId } = get();
     const next = { ...crossingStyles, [key]: style };
-    set({ crossingStyles: next });
+    // Undoing an older change to the streets would take this choice back too.
+    set({ crossingStyles: next, streetHistory: [] });
 
     if (!currentProjectId) return;
     void localRepo
@@ -330,7 +372,7 @@ export const useCityStore = create<CityStore>((set, get) => ({
 
   setGradedRoads: (roadIds) => {
     const { currentProjectId } = get();
-    set({ gradedRoads: roadIds });
+    set({ gradedRoads: roadIds, streetHistory: [] });
 
     if (!currentProjectId) return;
     void localRepo
@@ -424,7 +466,7 @@ export const useCityStore = create<CityStore>((set, get) => ({
         : await localRepo.getCityData(projectId);
       const crossingStyles = await localRepo.getCrossingStyles(projectId);
       const gradedRoads = await localRepo.getGradedRoads(projectId);
-      set({ locations, roads, crossingStyles, gradedRoads, selectedCrossing: null });
+      set({ locations, roads, crossingStyles, gradedRoads, selectedCrossing: null, streetHistory: [], ...NO_ROAD });
 
       /*
         Adopt the site's real latitude, so the sun follows the path it takes
@@ -543,70 +585,127 @@ export const useCityStore = create<CityStore>((set, get) => ({
   },
 
   pickRoutePoint: async (point) => {
-    const { routeStart, roadTypeToPlace, drawnRoadIds } = get();
+    const { routePoints, roadTypeToPlace, locations, roads } = get();
+    const last = routePoints[routePoints.length - 1];
+    // The last point again, which a double click is, ends the street there.
+    if (last && last[0] === point[0] && last[1] === point[1]) return get().finishRoute();
 
-    if (!routeStart) {
-      set({ routeStart: point, routeProblem: null });
-      return;
-    }
-    // Clicking the start again puts it down rather than making a zero-length
-    // street.
-    if (routeStart[0] === point[0] && routeStart[1] === point[1]) {
-      set({ routeStart: null, routeProblem: null });
-      return;
-    }
-
-    const built = await get().addStreet([routeStart, point], roadTypeToPlace);
-    if (typeof built === 'string') {
-      set({ routeProblem: built });
-      return;
-    }
-    // Carry on from this end, so a run can be drawn without starting again.
-    set({ routeStart: point, routeProblem: null, drawnRoadIds: [...drawnRoadIds, built.id] });
+    const next = [...routePoints, point];
+    // Said at the point that causes it, and that point not taken. How long the
+    // street is can only be judged once it is finished.
+    const problem = next.length < 2 ? undefined
+      : streetProblems(next, roadTypeToPlace, locations, roads).find(p => p !== TOO_SHORT);
+    set(problem ? { routeProblem: problem } : { routePoints: next, routeProblem: null });
   },
 
-  addStreet: async (path, type, name) => {
-    const { locations, roads, currentProjectId } = get();
-    const problem = streetProblem(path, type, locations, roads);
+  finishRoute: async () => {
+    const { routePoints, roadTypeToPlace } = get();
+    // One point is no street: put it down.
+    if (routePoints.length < 2) {
+      set({ routePoints: [], routeProblem: null });
+      return;
+    }
+    const built = await get().addStreet(routePoints, roadTypeToPlace);
+    set(typeof built === 'string' ? { routeProblem: built } : { routePoints: [], routeProblem: null });
+  },
+
+  addStreet: async (corners, type, name) => {
+    const { locations, roads } = get();
+    const problem = streetProblem(corners, type, locations, roads);
     if (problem) return problem;
 
     // The first number not in use, so removing a street frees its name.
     let n = 1;
     while (roads.some(r => r.name === `New Street ${n}`)) n++;
-    const draft: Omit<Road, 'id'> = {
-      name: name || `New Street ${n}`, path, type, distance: Math.round(streetLength(path))
+    const { path } = roundCorners(corners, type);
+    const created: Road = {
+      id: newId(), name: name || `New Street ${n}`, type, corners, path, distance: Math.round(streetLength(path))
     };
-
-    let created: Road = { ...draft, id: `local-road-${Date.now()}` };
-    if (currentProjectId) {
-      try {
-        created = await localRepo.addRoad(currentProjectId, draft);
-      } catch (error) {
-        console.error('Failed to persist road, keeping it locally:', error);
-      }
-    }
-    set({ roads: [...get().roads, created] });
+    changeStreets([...roads, created]);
     return created;
   },
 
-  removeRoad: async (roadId) => {
-    const { roads, currentProjectId, drawnRoadIds } = get();
-    set({
-      roads: roads.filter(r => r.id !== roadId),
-      drawnRoadIds: drawnRoadIds.filter(id => id !== roadId),
-      // Its junctions go with it, and the next street may not start from it.
-      selectedCrossing: null,
-      routeStart: null,
-      routeProblem: null
-    });
-    if (!currentProjectId) return;
-    try {
-      await localRepo.deleteRoad(currentProjectId, roadId);
-    } catch (error) {
-      console.error('Failed to delete road from storage:', error);
+  editRoad: (roadId, { corners, type }) => {
+    const { locations, roads } = get();
+    const road = roads.find(r => r.id === roadId);
+    if (!road) return;
+    const changed = reshapeStreet(roads, roadId, corners ?? cornersOf(road), type);
+    const problem = editProblem(changed, locations, roads);
+    if (problem) {
+      set({ roadProblem: problem });
+      return;
     }
+    changeStreets(roads.map(r => changed.find(c => c.id === r.id) ?? r));
+  },
+
+  renameRoad: (roadId, name) => {
+    const { roads } = get();
+    const trimmed = name.trim().slice(0, 60);
+    if (!trimmed || roads.find(r => r.id === roadId)?.name === trimmed) return;
+    changeStreets(roads.map(r => (r.id === roadId ? { ...r, name: trimmed } : r)));
+  },
+
+  splitRoad: (roadId, at) => {
+    const { roads, crossingStyles, gradedRoads } = get();
+    const parts = splitStreet(roads, roadId, at, newId(), crossingStyles);
+    if (typeof parts === 'string') {
+      set({ roadProblem: parts });
+      return;
+    }
+    const [, second] = parts;
+    changeStreets(
+      roads.flatMap(r => (r.id === roadId ? parts : [r])),
+      gradedRoads.includes(roadId) ? [...gradedRoads, second.id] : gradedRoads,
+      { [second.id]: roadId }
+    );
+    set({ isSplittingRoad: false });
+  },
+
+  removeRoad: (roadId) => {
+    changeStreets(get().roads.filter(r => r.id !== roadId));
+    // Its junctions go with it.
+    set({ ...NO_ROAD, selectedCrossing: null });
+  },
+
+  undoStreets: () => {
+    const { streetHistory } = get();
+    if (!canUndoStreets(get())) return;
+    const { roads, crossingStyles, gradedRoads } = streetHistory[streetHistory.length - 1];
+    putStreets({ roads, crossingStyles, gradedRoads });
+    const { selectedRoad } = get();
+    set({
+      streetHistory: streetHistory.slice(0, -1), routeProblem: null, selectedCrossing: null, isSplittingRoad: false,
+      selectedRoad: roads.some(r => r.id === selectedRoad) ? selectedRoad : null
+    });
   }
 }));
+
+/** Show these streets and store them. */
+function putStreets(streets: Pick<StreetSnapshot, 'roads' | 'crossingStyles' | 'gradedRoads'>) {
+  const { currentProjectId } = useCityStore.getState();
+  useCityStore.setState({ ...streets, roadProblem: null });
+  if (!currentProjectId) return;
+  void localRepo.setStreets(currentProjectId, streets)
+    .catch(error => console.error('Failed to persist streets:', error));
+}
+
+/**
+ * The one way the streets change once a project is open, so that every change
+ * can be undone and none loses what was chosen for a junction.
+ *
+ * @param origin the street each new one was part of; see carryStyles.
+ */
+function changeStreets(roads: Road[], graded?: string[], origin?: Record<string, string>) {
+  const { locations, roads: before, crossingStyles, gradedRoads, streetHistory } = useCityStore.getState();
+  useCityStore.setState({
+    streetHistory: [...streetHistory, { locations, roads: before, crossingStyles, gradedRoads }].slice(-HISTORY)
+  });
+  putStreets({
+    roads,
+    crossingStyles: carryStyles(before, roads, crossingStyles, origin),
+    gradedRoads: (graded ?? gradedRoads).filter(id => roads.some(r => r.id === id))
+  });
+}
 
 // A handle for scripts that drive the running app, such as screenshot runs.
 // Importing this module again from the console can yield a second copy of it.

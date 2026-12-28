@@ -43,9 +43,12 @@ export const DEFAULT_CROSSING_STYLE: CrossingStyle = 'signals';
  * Stable identity for an intersection, independent of which order the roads
  * were found in. Used as the key for the user's saved choice.
  */
-export function crossingKey(a: string, b: string): string {
-  return [a, b].sort().join('~');
+export function crossingKey(a: string, b: string, nth = 1): string {
+  return [a, b].sort().join('~') + (nth > 1 ? `~${nth}` : '');
 }
+
+/** Two junctions nearer than this would lie on top of each other, metres. */
+export const JUNCTION_SPACING = 30;
 
 export interface Crossing {
   key: string;
@@ -196,25 +199,27 @@ export function findCrossings(
 
   for (let i = 0; i < roads.length; i++) {
     for (let j = i + 1; j < roads.length; j++) {
-      const a = roads[i];
-      const b = roads[j];
-
-      // Sharing an endpoint means one carries on from the other, not that
-      // they cross.
-      const shared =
-        a.fromId === b.fromId || a.fromId === b.toId ||
-        a.toId === b.fromId || a.toId === b.toId;
-      if (shared) continue;
-
-      const boxA = boxes[i];
-      const boxB = boxes[j];
+      // Primary is the lower id, so the meaning of "bridge" is stable, and so is
+      // the order of the crossings along it.
+      const [first, second] = roads[i].road.id < roads[j].road.id ? [i, j] : [j, i];
+      const primary = roads[first];
+      const secondary = roads[second];
+      const boxA = boxes[first];
+      const boxB = boxes[second];
       if (boxA.min.x > boxB.max.x || boxB.min.x > boxA.max.x ||
         boxA.min.y > boxB.max.y || boxB.min.y > boxA.max.y) continue;
 
-      let hit: THREE.Vector2 | null = null;
-      let sin = 1;
+      const a = primary;
+      const b = secondary;
+      // Sharing an endpoint means one carries on from the other there, not that
+      // they cross.
+      const joints = [a.fromId, a.toId].flatMap((id, end) => {
+        if (id !== b.fromId && id !== b.toId) return [];
+        const p = a.path[end === 0 ? 0 : a.path.length - 1];
+        return [new THREE.Vector2(p.x, p.z)];
+      });
+      const hits: Array<{ hit: THREE.Vector2; sin: number }> = [];
 
-      outer:
       for (let s = 0; s < a.path.length - 1; s++) {
         const a1 = new THREE.Vector2(a.path[s].x, a.path[s].z);
         const a2 = new THREE.Vector2(a.path[s + 1].x, a.path[s + 1].z);
@@ -226,68 +231,66 @@ export function findCrossings(
           const b2 = new THREE.Vector2(b.path[t + 1].x, b.path[t + 1].z);
 
           const point = segmentIntersection(a1, a2, b1, b2);
-          if (point) {
-            hit = point;
-            sin = Math.abs(a2.clone().sub(a1).normalize().cross(b2.clone().sub(b1).normalize()));
-            break outer;
-          }
+          // One found again on the next piece along, or two streets weaving over
+          // each other, is one junction.
+          if (!point || [...joints, ...hits.map(h => h.hit)].some(p => p.distanceTo(point) < JUNCTION_SPACING)) continue;
+          hits.push({
+            hit: point,
+            sin: Math.abs(a2.clone().sub(a1).normalize().cross(b2.clone().sub(b1).normalize()))
+          });
         }
       }
 
-      if (!hit) continue;
+      for (const [nth, { hit, sin }] of hits.entries()) {
+        const key = crossingKey(a.road.id, b.road.id, nth + 1);
+        const requested = styles[key] ?? DEFAULT_CROSSING_STYLE;
 
-      // Primary is the lower id, so the meaning of "bridge" is stable.
-      const primary = a.road.id < b.road.id ? a : b;
-      const secondary = primary === a ? b : a;
+        const junctionWidth = Math.max(
+          ROAD_WIDTH[primary.road.type],
+          ROAD_WIDTH[secondary.road.type]
+        );
 
-      const key = crossingKey(a.road.id, b.road.id);
-      const requested = styles[key] ?? DEFAULT_CROSSING_STYLE;
+        // A roundabout has to physically fit between the buildings around it.
+        const fit = fitRoundabout(
+          junctionWidth,
+          distanceToNearestBuilding(hit.x, hit.y, buildings)
+        );
 
-      const junctionWidth = Math.max(
-        ROAD_WIDTH[primary.road.type],
-        ROAD_WIDTH[secondary.road.type]
-      );
+        // Fall back to signals rather than drawing an island through a building.
+        const style: CrossingStyle =
+          requested === 'roundabout' && !fit.fits ? 'signals' : requested;
 
-      // A roundabout has to physically fit between the buildings around it.
-      const fit = fitRoundabout(
-        junctionWidth,
-        distanceToNearestBuilding(hit.x, hit.y, buildings)
-      );
+        const overId =
+          style === 'bridge' ? primary.road.id
+            : style === 'underpass' ? secondary.road.id
+              : null;
+        const underId =
+          style === 'bridge' ? secondary.road.id
+            : style === 'underpass' ? primary.road.id
+              : null;
 
-      // Fall back to signals rather than drawing an island through a building.
-      const style: CrossingStyle =
-        requested === 'roundabout' && !fit.fits ? 'signals' : requested;
+        const carrier = overId === primary.road.id ? primary : secondary;
+        const carried = carrier === primary ? secondary : primary;
 
-      const overId =
-        style === 'bridge' ? primary.road.id
-          : style === 'underpass' ? secondary.road.id
-            : null;
-      const underId =
-        style === 'bridge' ? secondary.road.id
-          : style === 'underpass' ? primary.road.id
-            : null;
-
-      const carrier = overId === primary.road.id ? primary : secondary;
-      const carried = carrier === primary ? secondary : primary;
-
-      crossings.push({
-        key,
-        primaryId: primary.road.id,
-        secondaryId: secondary.road.id,
-        style,
-        overId,
-        underId,
-        point: hit,
-        // Measured from the ground at the crossing, not from sea level.
-        deckY: elevationAt(hit.x, hit.y) + ROAD_SURFACE_Y + BRIDGE_CLEARANCE,
-        width: ROAD_WIDTH[carrier.road.type],
-        junctionWidth,
-        sin,
-        overEdge: corridorSection(carrier.road.type).edge,
-        underEdge: corridorSection(carried.road.type).edge,
-        roundaboutOuter: fit.outer,
-        roundaboutFits: fit.fits
-      });
+        crossings.push({
+          key,
+          primaryId: primary.road.id,
+          secondaryId: secondary.road.id,
+          style,
+          overId,
+          underId,
+          point: hit,
+          // Measured from the ground at the crossing, not from sea level.
+          deckY: elevationAt(hit.x, hit.y) + ROAD_SURFACE_Y + BRIDGE_CLEARANCE,
+          width: ROAD_WIDTH[carrier.road.type],
+          junctionWidth,
+          sin,
+          overEdge: corridorSection(carrier.road.type).edge,
+          underEdge: corridorSection(carried.road.type).edge,
+          roundaboutOuter: fit.outer,
+          roundaboutFits: fit.fits
+        });
+      }
     }
   }
 

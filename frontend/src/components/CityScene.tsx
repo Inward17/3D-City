@@ -7,6 +7,7 @@ import { BuildingsLayer } from './layers/Buildings';
 import { PlotLines } from './layers/PlotLines';
 import { RoadsLayer } from './layers/Roads';
 import { RoutePreview } from './layers/RoutePreview';
+import { StreetEditor } from './layers/StreetEditor';
 import { UILayer } from './layers/UI';
 import { SmoothCameraControls } from './optimized/SmoothCameraControls';
 import { EnhancedPostProcessing } from './optimized/EnhancedPostProcessing';
@@ -125,6 +126,7 @@ function SceneContent({ locations, roads, onReady }: CitySceneProps & { onReady:
 
       {/* Rubber-band line while drawing a new route */}
       <RoutePreview />
+      <StreetEditor locations={locations} roads={roads} />
 
       {/* Optimized instanced elements - single draw calls */}
       <InstancedStreetAssets locations={locations} roads={roads} />

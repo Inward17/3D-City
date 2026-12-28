@@ -46,10 +46,8 @@ export function IntersectionPanel({ onClose }: { onClose: () => void }) {
           <p className="flex items-start gap-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
-              No roads cross yet. The starter layouts connect each building
-              directly to its neighbours, so no two carriageways meet mid-span.
-              Draw a route with <em>Add to city → Add route</em> that cuts across
-              an existing road and the intersection will appear here.
+              No streets meet yet. Draw one with <em>Add to city, Add street</em> that
+              crosses another and the intersection will appear here.
             </span>
           </p>
         </div>

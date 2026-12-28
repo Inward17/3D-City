@@ -86,6 +86,8 @@ function Buildings({ buildings }: { buildings: Location[] }) {
           // While placing a building, clicks belong to the ground plane.
           if (isPlacingBuilding) return;
           event.stopPropagation();
+          // Turning the view ends in a click too.
+          if (event.delta > 4) return;
           // A street cannot start or end in a building, nor on the ground behind it.
           if (isPlacingRoute) return;
           setSelectedLocation(ownerOf(event) ?? null);

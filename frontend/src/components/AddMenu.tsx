@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Building, Trees, Landmark, UtensilsCrossed, Store, School,
   Cross as Hospital, Library, Coffee, Hotel, Route, Plus,
-  ChevronDown, MousePointerClick, X
+  ChevronDown, MousePointerClick, Undo2, X
 } from 'lucide-react';
-import { useCityStore } from '../store/cityStore';
+import { canUndoStreets, useCityStore } from '../store/cityStore';
+import { ROAD_TYPES } from './roadTypes';
 
 const buildingTypes = [
   { type: 'Building', icon: Building, label: 'Office' },
@@ -19,12 +20,6 @@ const buildingTypes = [
   { type: 'Hotel', icon: Hotel, label: 'Hotel' },
 ] as const;
 
-const roadTypes = [
-  { id: 'main', label: 'Main' },
-  { id: 'secondary', label: 'Secondary' },
-  { id: 'residential', label: 'Local' }
-] as const;
-
 export function AddMenu({ children }: { children?: React.ReactNode }) {
   const {
     isPlacingBuilding,
@@ -35,12 +30,34 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
     setIsPlacingRoute,
     roadTypeToPlace,
     setRoadTypeToPlace,
-    routeStart,
-    setRouteStart,
+    routePoints,
+    setRoutePoints,
+    finishRoute,
     routeProblem,
-    drawnRoadIds,
-    removeRoad
+    undoStreets
   } = useCityStore();
+  const canUndo = useCityStore(canUndoStreets);
+
+  // Drawing is done with the pointer on the ground; the keys save going back to
+  // the panel for each step.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.target as HTMLElement | null)?.closest?.('input, textarea, select, button, dialog')) return;
+      const s = useCityStore.getState();
+      if (event.key === 'z' && (event.ctrlKey || event.metaKey) && !event.shiftKey) {
+        if (s.routePoints.length > 0) s.setRoutePoints(s.routePoints.slice(0, -1));
+        else s.undoStreets();
+      } else if (event.key === 'Enter' && s.isPlacingRoute) void s.finishRoute();
+      else if (event.key === 'Escape' && s.isPlacingRoute) {
+        if (s.routePoints.length > 0) s.setRoutePoints([]);
+        else s.setIsPlacingRoute(false);
+      } else if (event.key === 'Escape' && s.isSplittingRoad) s.setIsSplittingRoad(false);
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const [showPlan, setShowPlan] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -197,7 +214,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
           </div>
 
           <div className="segment mb-2.5">
-            {roadTypes.map(({ id, label }) => (
+            {ROAD_TYPES.map(({ id, label }) => (
               <button
                 key={id}
                 type="button"
@@ -212,9 +229,9 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
           </div>
 
           <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-            {routeStart
-              ? 'Now click where it ends. Streets chain, so keep clicking to carry on.'
-              : 'Click the ground where the street starts. Points near a street land on it.'}
+            {routePoints.length === 0
+              ? 'Click the ground where the street starts. Points near a street land on it.'
+              : 'Click each bend, then click the last point again to finish.'}
           </p>
 
           {routeProblem && (
@@ -224,26 +241,33 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
           )}
 
           <div className="mt-2 flex gap-4">
-            {routeStart && (
+            {routePoints.length > 1 && (
               <button
                 type="button"
-                onClick={() => setRouteStart(null)}
+                onClick={() => void finishRoute()}
                 className="text-xs font-medium text-sky-700 hover:underline dark:text-sky-300"
               >
-                Clear start point
+                Finish street
               </button>
             )}
-            {drawnRoadIds.length > 0 && (
+            {routePoints.length > 0 && (
               <button
                 type="button"
-                onClick={() => void removeRoad(drawnRoadIds[drawnRoadIds.length - 1])}
+                onClick={() => setRoutePoints(routePoints.slice(0, -1))}
                 className="text-xs font-medium text-sky-700 hover:underline dark:text-sky-300"
               >
-                Undo last street
+                Remove last point
               </button>
             )}
           </div>
         </div>
+      )}
+
+      {canUndo && routePoints.length === 0 && (
+        <button type="button" onClick={undoStreets} title="Ctrl+Z" className="btn-ghost shrink-0">
+          <Undo2 className="h-4 w-4" />
+          Undo street change
+        </button>
       )}
 
       {/* On a phone these would cover the whole city, so they fold away. */}

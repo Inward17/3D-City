@@ -173,6 +173,18 @@ export function buildRoadNetwork(
   });
 
   /*
+    Two streets joined end to end have to arrive there at one height. Each was
+    levelled and ramped by itself, so with a bridge or a junction on one of them
+    near the join, the other started a step below it. The junctions are held as
+    well, or raising a street here would take it off the one it crosses there.
+  */
+  const joins = joinsOf(withBridges);
+  if (joins.length > 0) {
+    const level = levelPlatforms(withBridges, [...joins, ...platformsOf(crossings)]);
+    withBridges.forEach((entry, i) => { entry.path = level[i].path; });
+  }
+
+  /*
     A deck clears the road below by its full height only if that road is on
     the ground. Where the road below is itself climbing to a bridge of its own
     nearby, the deck passed little more than a metre over it, its footways
@@ -345,15 +357,28 @@ function levelAtCrossings(
   roads: RoutedRoad[],
   crossings: Crossing[]
 ): RoutedRoad[] {
-  const platforms: Platform[] = crossings
-    .filter(crossing => crossing.overId === null)
-    .map(crossing => ({
-      x: crossing.point.x,
-      z: crossing.point.y,
-      roads: new Set([crossing.primaryId, crossing.secondaryId])
-    }));
+  return levelPlatforms(roads, platformsOf(crossings));
+}
 
-  return levelPlatforms(roads, platforms);
+const platformsOf = (crossings: Crossing[]): Platform[] => crossings
+  .filter(crossing => crossing.overId === null)
+  .map(crossing => ({
+    x: crossing.point.x,
+    z: crossing.point.y,
+    roads: new Set([crossing.primaryId, crossing.secondaryId])
+  }));
+
+/** The places where streets join end to end. */
+function joinsOf(roads: RoutedRoad[]): Platform[] {
+  const ends = new Map<string, Platform>();
+  for (const { road, fromId, toId } of roads) {
+    for (const [node, [x, z]] of [[fromId, road.path[0]], [toId, road.path[road.path.length - 1]]] as const) {
+      const here = ends.get(node) ?? { x, z, roads: new Set<string>() };
+      here.roads.add(road.id);
+      ends.set(node, here);
+    }
+  }
+  return [...ends.values()].filter(e => e.roads.size > 1);
 }
 
 interface Platform {
@@ -517,7 +542,12 @@ export function roadGaps(network: RoadNetwork): Map<string, RoadGaps> {
     const ringPartners = new Set(atGrade
       .filter(c => c.style === 'roundabout')
       .flatMap(c => c.primaryId === entry.road.id ? [c.secondaryId] : c.secondaryId === entry.road.id ? [c.primaryId] : []));
-    const corridors = meeting.map(other => ({ path: other.path, reach: sectionOf(other).edge }));
+    /*
+      A street that carries straight on from this one lies beside none of it:
+      the two footways meet end to end, and stopping them short of each other
+      left ten metres of a split street without either.
+    */
+    const corridors = meeting.filter(other => !carriesOn(entry, other)).map(other => ({ path: other.path, reach: sectionOf(other).edge }));
     const above = meeting.filter(outranks).map(other => ({ path: other.path, reach: sectionOf(other).kerb }));
     const sides = across(own.edge);
 
@@ -599,6 +629,17 @@ export function roadGaps(network: RoadNetwork): Map<string, RoadGaps> {
       ]
     }];
   }));
+}
+
+/** Does one street take up where the other ends, with no corner between? */
+function carriesOn(a: NetworkRoad, b: NetworkRoad): boolean {
+  /** Which way a street leaves the end that is this place. */
+  const leaving = ({ path, fromId }: NetworkRoad, place: string) => {
+    const [end, next] = fromId === place ? [path[0], path[1]] : [path[path.length - 1], path[path.length - 2]];
+    return new THREE.Vector2(next.x - end.x, next.z - end.z).normalize();
+  };
+  return [a.fromId, a.toId].some(place =>
+    (place === b.fromId || place === b.toId) && leaving(a, place).dot(leaving(b, place)) < -0.99);
 }
 
 /**

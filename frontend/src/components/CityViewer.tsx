@@ -18,6 +18,7 @@ import { AssistantPanel } from './AssistantPanel';
 import { useAssistant } from '../hooks/useAssistant';
 import { IntersectionPanel } from './IntersectionPanel';
 import { IntersectionInfo } from './IntersectionInfo';
+import { StreetInfo } from './StreetInfo';
 import { useProjectStore } from '../store/projectStore';
 import { useTerrainLoader } from '../hooks/useTerrainLoader';
 import { useWater } from '../hooks/useWater';
@@ -90,6 +91,7 @@ export function CityViewer() {
       : null),
     [project?.center_lat, project?.center_lng]
   );
+  const streetSelected = useCityStore(s => s.selectedRoad !== null);
   const terrain = useTerrainLoader(site);
   useWater(site);
 
@@ -274,10 +276,12 @@ export function CityViewer() {
                 />
                 <ScenarioPanel />
               </AddMenu>
-              {/* Whatever is selected sits at the foot of the column. */}
-              <div className="mt-auto flex min-h-0 max-w-full flex-col">
+              {/* Whatever is selected sits at the foot of the column. The street
+                  panel is short, so it is the menus above that give way. */}
+              <div className={`mt-auto flex max-w-full flex-col ${streetSelected ? 'shrink-0' : 'min-h-0'}`}>
                 <LocationInfo />
                 <IntersectionInfo />
+                <StreetInfo />
               </div>
             </aside>
 

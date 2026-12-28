@@ -31,7 +31,7 @@ function loadTemplate() {
     currentProjectId: null,
     selectedLocation: null,
     buildingTypeToPlace: null,
-    routeStart: null,
+    routePoints: [],
     roadTypeToPlace: 'secondary',
     timeOfDay: 12,
     weather: 'clear',

@@ -143,7 +143,7 @@ describe('ensureSectorLocations', () => {
   it('leaves the plots a new street was built on empty', async () => {
     const project = await makeProject(['commercial']);
     const [x, , z] = cityPlanningData.locations.find(l => l.zone === 'healthcare')!.position;
-    await localRepo.addRoad(project.id, { path: [[x, z - 60], [x, z + 60]], distance: 120, type: 'main' });
+    await localRepo.setStreets(project.id, { roads: [{ id: 'new', path: [[x, z - 60], [x, z + 60]], distance: 120, type: 'main' }], crossingStyles: {}, gradedRoads: [] });
 
     const { locations } = await localRepo.ensureSectorLocations(project.id, 'planning', ['commercial', 'healthcare']);
     expect(locations.some(l => l.position[0] === x && l.position[2] === z)).toBe(false);
@@ -159,7 +159,7 @@ describe('ensureSectorLocations', () => {
   });
 });
 
-describe('addLocation / addRoad', () => {
+describe('addLocation / setStreets', () => {
   it('assigns an id and persists the location', async () => {
     const project = await makeProject(['commercial']);
     const created = await localRepo.addLocation(project.id, {
@@ -176,14 +176,14 @@ describe('addLocation / addRoad', () => {
     expect(locations.map(l => l.id)).toContain(created.id);
   });
 
-  it('persists a street, and forgets it when it is deleted', async () => {
+  it('persists the streets and what is filed under them together', async () => {
     const project = await makeProject(['commercial']);
-    const created = await localRepo.addRoad(project.id, { path: across, distance: 300, type: 'main' });
-    const stored = async () => (await localRepo.getCityData(project.id)).roads.find(r => r.id === created.id);
-
-    expect((await stored())?.path).toEqual(across);
-    await localRepo.deleteRoad(project.id, created.id);
-    expect(await stored()).toBeUndefined();
+    const streets = {
+      roads: [{ id: 'r', path: across, distance: 300, type: 'main' as const }],
+      crossingStyles: { 'r~s': 'bridge' as const }, gradedRoads: ['r']
+    };
+    await localRepo.setStreets(project.id, streets);
+    expect(await localRepo.getCity(project.id)).toMatchObject(streets);
   });
 });
 

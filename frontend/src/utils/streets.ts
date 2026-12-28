@@ -24,9 +24,10 @@ export function streetLength(path: PlanPoint[]): number {
 
 /** Is this a street that can be drawn, whatever it was read from? */
 export function validStreet(road: unknown): boolean {
-  const path = (road as Partial<Road> | null)?.path;
-  return Array.isArray(path) && path.length >= 2 &&
+  const line = (path: unknown) => Array.isArray(path) && path.length >= 2 &&
     path.every(p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
+  const { path, corners } = (road ?? {}) as Partial<Road>;
+  return line(path) && (corners === undefined || line(corners));
 }
 
 export const streetName = (road: Pick<Road, 'name'> | undefined): string =>
@@ -59,6 +60,20 @@ export function nearestOnStreet(path: PlanPoint[], x: number, z: number): OnStre
     travelled += length;
   }
   return best;
+}
+
+/** Drop points that bend the line by less than a couple of metres. */
+export function simplify(path: PlanPoint[], tolerance = 2.5): PlanPoint[] {
+  if (path.length < 3) return path;
+  const [a, b] = [path[0], path[path.length - 1]];
+  let furthest = 0;
+  let at = 0;
+  for (let i = 1; i < path.length - 1; i++) {
+    const { distance } = nearestOnStreet([a, b], path[i][0], path[i][1]);
+    if (distance > furthest) { furthest = distance; at = i; }
+  }
+  if (furthest <= tolerance) return [a, b];
+  return [...simplify(path.slice(0, at + 1), tolerance).slice(0, -1), ...simplify(path.slice(at), tolerance)];
 }
 
 export interface Frontage extends OnStreet {

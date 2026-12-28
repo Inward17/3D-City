@@ -4,7 +4,8 @@ import { ThreeEvent } from '@react-three/fiber';
 import { getBuildingDimensions } from '../utils/buildingDimensions';
 import { usePlots } from '../hooks/usePlots';
 import { Site, siteFor } from '../utils/plots';
-import { streetKeepOuts } from '../utils/streets';
+import { corridorSection } from '../utils/corridor';
+import { nearestOnStreet, streetKeepOuts } from '../utils/streets';
 import { snapToStreets } from '../utils/drawStreet';
 import { isPlacementClear, MIN_BUILDING_GAP } from '../utils/buildingCollision';
 import * as THREE from 'three';
@@ -134,6 +135,10 @@ export function Terrain() {
   const [ghost, setGhost] = useState<Site | null>(null);
   const placingRef = useRef(false);
 
+  /** The street whose footways or carriageway cover this point, if any. */
+  const streetAt = useCallback((x: number, z: number) => roads.find(r =>
+    nearestOnStreet(r.path, x, z).distance <= corridorSection(r.type).edge)?.id ?? null, [roads]);
+
   const epoch = useCityStore(s => s.groundEpoch);
   const ground = useMemo(() => groundGeometry(epoch), [epoch]);
 
@@ -169,7 +174,14 @@ export function Terrain() {
         await pickRoutePoint(snapToStreets(event.point.x, event.point.z, roads));
         return;
       }
-      if (!isPlacingBuilding || placingRef.current) return;
+      if (!isPlacingBuilding) {
+        if (event.delta > 4) return;
+        const { selectedRoad, isSplittingRoad, splitRoad, setSelectedRoad } = useCityStore.getState();
+        if (isSplittingRoad && selectedRoad) splitRoad(selectedRoad, [event.point.x, event.point.z]);
+        else setSelectedRoad(streetAt(event.point.x, event.point.z));
+        return;
+      }
+      if (placingRef.current) return;
       event.stopPropagation();
 
       // `point` comes from the analytic raycast above, so it is already on the
@@ -192,18 +204,22 @@ export function Terrain() {
         placingRef.current = false;
       }
     },
-    [isPlacingBuilding, isPlacingRoute, buildingTypeToPlace, addBuilding, pickRoutePoint, locations, roads, streetLand, siteAt]
+    [isPlacingBuilding, isPlacingRoute, buildingTypeToPlace, addBuilding, pickRoutePoint, locations, roads, streetLand, siteAt, streetAt]
   );
 
   const handlePointerMove = useCallback(
     (event: ThreeEvent<PointerEvent>) => {
       if (!isPlacingBuilding) {
+        // Only when nothing stands in front: that has a cursor of its own.
+        if (!isPlacingRoute && event.buttons === 0 && event.intersections[0]?.object === event.eventObject) {
+          document.body.style.cursor = streetAt(event.point.x, event.point.z) ? 'pointer' : 'auto';
+        }
         if (ghost) setGhost(null);
         return;
       }
       setGhost(siteAt(event.point.x, event.point.z));
     },
-    [isPlacingBuilding, ghost, siteAt]
+    [isPlacingBuilding, isPlacingRoute, ghost, siteAt, streetAt]
   );
 
   return (

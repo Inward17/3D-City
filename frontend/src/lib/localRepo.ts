@@ -197,7 +197,7 @@ function purgeIncompatible(db: DemoDatabase): Array<{ name: string; reason: stri
   return removed.map(({ name, reason }) => ({ name, reason }));
 }
 
-const newId = () =>
+export const newId = () =>
   (crypto.randomUUID?.() ?? `id-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
 const templateFor = (modelType: StoredProject['model_type']) =>
@@ -391,17 +391,14 @@ export const localRepo = {
     return created;
   },
 
-  async addRoad(projectId: string, road: Omit<Road, 'id'>): Promise<Road> {
+  /** The streets, and what is filed under their ids, in one write. */
+  async setStreets(
+    projectId: string, { roads, crossingStyles, gradedRoads }: Omit<StoredCity, 'locations'>
+  ): Promise<void> {
     const db = read();
-    const created: Road = { ...road, id: newId() };
-    db.roads[projectId] = [...(db.roads[projectId] ?? []), created];
-    write(db);
-    return created;
-  },
-
-  async deleteRoad(projectId: string, roadId: string): Promise<void> {
-    const db = read();
-    db.roads[projectId] = (db.roads[projectId] ?? []).filter(r => r.id !== roadId);
+    db.roads[projectId] = roads;
+    db.crossingStyles[projectId] = crossingStyles;
+    db.gradedRoads[projectId] = gradedRoads;
     write(db);
   },
 
