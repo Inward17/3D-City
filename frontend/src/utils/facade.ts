@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Location } from '../types/city';
-import { getEffectiveDimensions, hashUnit } from './buildingDimensions';
+import { getEffectiveDimensions, hashUnit, turned } from './buildingDimensions';
 import { groundLevelFor } from './terrain';
 import type { Turn } from './plots';
 
@@ -20,8 +20,10 @@ const BAY = 3;
 
 export interface FacadeWindow {
   x: number; y: number; z: number;
-  /** Quarter turns from facing +Z. */
+  /** Which wall it is in, as quarter turns from the building's front. */
   turn: Turn;
+  /** Which way it faces, radians about Y from +Z. */
+  angle: number;
   width: number; height: number;
   /** Stable 0-1 draw for this pane, compared with how many are lit. */
   draw: number;
@@ -32,13 +34,13 @@ export interface FacadePart {
   sx: number; sy: number; sz: number;
   /** Tilt about X, for solar panels. */
   tilt?: number;
-  /** Turn about Y, for walls along a boundary. */
+  /** Turn about Y. */
   turn?: number;
   colour: string;
   shape: 'box' | 'tank';
 }
 
-/** Outward direction of each face, by quarter turn. */
+/** Outward direction of each face, by quarter turn, before the building is turned. */
 const FACING: Array<[number, number]> = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 
 const FINISHES = ['#c2a679', '#9a5d45', '#c2bcae', '#cfae72', '#7f8d90', '#b07d5c', '#a7a08f'];
@@ -84,8 +86,7 @@ export function facadeOf(location: Location, front: Turn = 0): { windows: Facade
   const parts: FacadePart[] = [];
   if (location.type === 'Park') return { windows, parts };
 
-  const { width, depth, height } = getEffectiveDimensions(location);
-  const [cx, , cz] = location.position;
+  const { width, depth, height, angle } = getEffectiveDimensions(location);
   const base = groundLevelFor(location) + PLINTH;
   const roof = location.design?.roof ?? 'flat';
   const draw = (key: string) => hashUnit(`${location.id}:${key}`);
@@ -93,11 +94,22 @@ export function facadeOf(location: Location, front: Turn = 0): { windows: Facade
   const balconies = HOMELY.includes(location.type) || location.zone === 'residential';
   const shop = SHOPFRONT.includes(location.type);
 
+  /** Everything is laid out round the origin, square to it; this puts it where the building is. */
+  const stand = () => {
+    for (const p of [...windows, ...parts]) {
+      const [x, z] = turned(angle, p.x, p.z);
+      p.x = location.position[0] + x;
+      p.z = location.position[2] + z;
+    }
+    for (const p of parts) p.turn = angle;
+    return { windows, parts };
+  };
+
   const trim = `#${wallColour(location).lerp(new THREE.Color('#cfc8ba'), 0.55).getHexString()}`;
   const dark = `#${wallColour(location).multiplyScalar(0.42).getHexString()}`;
 
   const box = (x: number, y: number, z: number, sx: number, sy: number, sz: number, colour: string, tilt = 0) =>
-    parts.push({ x: cx + x, y: base + y, z: cz + z, sx, sy, sz, colour, tilt, shape: 'box' });
+    parts.push({ x, y: base + y, z, sx, sy, sz, colour, tilt, shape: 'box' });
 
   /** A box on a face, given across it, up it and out from it. */
   const onFace = (
@@ -130,10 +142,11 @@ export function facadeOf(location: Location, front: Turn = 0): { windows: Facade
 
         const y = row * STOREY + (ground ? 2.6 : 3);
         windows.push({
-          x: cx + fx * wall + fz * across,
+          x: fx * wall + fz * across,
           y: base + y,
-          z: cz + fz * wall - fx * across,
+          z: fz * wall - fx * across,
           turn,
+          angle: angle + (turn * Math.PI) / 2,
           width: ground && shop ? 2.7 : 1.9,
           height: ground && shop ? 3.0 : 2.3,
           draw: draw(`${turn}:${row}:${bay}`)
@@ -170,7 +183,7 @@ export function facadeOf(location: Location, front: Turn = 0): { windows: Facade
   onFace(front, 0, 0.08, 1.4, 4.6, 0.16, 2.6, '#8f8c86');
 
   // --- The roof ------------------------------------------------------------------
-  if (roof !== 'flat') return { windows, parts };
+  if (roof !== 'flat') return stand();
 
   const top = height + 0.02;
   box(0, top + 0.05, 0, width - 0.2, 0.14, depth - 0.2, '#8a8781');
@@ -190,7 +203,7 @@ export function facadeOf(location: Location, front: Turn = 0): { windows: Facade
     const z = -Math.sign(hz || 1) * depth * 0.3;
     box(x, top + 0.45, z, 2.1, 0.8, 2.1, '#8a8781');
     parts.push({
-      x: cx + x, y: base + top + 1.75, z: cz + z, sx: 1.9, sy: 1.8, sz: 1.9,
+      x, y: base + top + 1.75, z, sx: 1.9, sy: 1.8, sz: 1.9,
       colour: character > 0.45 ? '#1c1f22' : '#e4e2da', shape: 'tank'
     });
   }
@@ -207,5 +220,5 @@ export function facadeOf(location: Location, front: Turn = 0): { windows: Facade
       else if (draw(`plant${r}${i}`) > 0.45) box(x, top + 0.75, z, 1.7, 1.3, 1.3, '#b4b7b5');
     }
   }
-  return { windows, parts };
+  return stand();
 }

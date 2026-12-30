@@ -50,10 +50,11 @@ export function PlanThumb({ projectId, sectors, onCount }: {
         />
       ))}
       {city?.locations.map(l => {
-        const { width, depth } = getEffectiveDimensions(l);
+        const { width, depth, angle } = getEffectiveDimensions(l);
         return (
           <rect
             key={l.id} x={l.position[0] - width / 2} y={l.position[2] - depth / 2} width={width} height={depth}
+            transform={`rotate(${(-angle * 180) / Math.PI} ${l.position[0]} ${l.position[2]})`}
             fill={l.type === 'Park' ? 'var(--plan-park)' : 'var(--plan-building)'}
             stroke="var(--plan-contour-index)" strokeWidth="1.5"
           />

@@ -1,8 +1,9 @@
 import { Location } from '../types/city';
 import { RoadNetwork } from './roadNetwork';
+import { Heap } from './heap';
 import { SIGNAL_CYCLE_TIME, EFFECTIVE_GREEN_SHARE } from './signalController';
 import { Crossing, CrossingStyle } from './roadCrossings';
-import { buildTripGraph, tripEnds, buildTrips, pathLength, Trip } from './tripModel';
+import { buildTripGraph, tripEnds, zonesOf, buildTrips, pathLength, Trip } from './tripModel';
 import { FREE_FLOW_SPEED } from './scale';
 import { gradeOf, gradeFactors } from './terrain';
 
@@ -251,94 +252,81 @@ export interface Demand {
   flow: number;
 }
 
-interface LinkPath {
-  linkIds: string[];
-  time: number;
-}
-
 /**
- * Quickest paths from one origin at the given link times.
+ * Loads every trip onto its quickest path at given link times.
  *
- * Separate from tripModel's version because assignment re-routes against costs
- * that change every iteration, rather than the fixed free-flow times.
+ * Separate from tripModel's search because assignment re-routes against costs
+ * that change every iteration, dozens of times over. So places and links are
+ * numbered once, and the flows of one origin are passed back down its tree of
+ * quickest paths together: each link is added to once, however many trips
+ * share it, rather than once for every trip.
  */
-function quickestPaths(
-  adjacency: Map<string, Link[]>,
-  times: Map<string, number>,
-  from: string
-): Map<string, LinkPath> {
-  const best = new Map<string, number>([[from, 0]]);
-  const previous = new Map<string, { node: string; link: Link }>();
-  const settled = new Set<string>();
+function loader(links: Link[], demand: Demand[]) {
+  const numberOf = new Map<string, number>();
+  const node = (id: string) => {
+    if (!numberOf.has(id)) numberOf.set(id, numberOf.size);
+    return numberOf.get(id)!;
+  };
+  const from = links.map(l => node(l.from));
+  const to = links.map(l => node(l.to));
+  const outOf: number[][] = Array.from(numberOf, () => []);
+  from.forEach((n, i) => outOf[n].push(i));
 
-  for (;;) {
-    let current: string | null = null;
-    let currentCost = Infinity;
-    for (const [node, cost] of best) {
-      if (!settled.has(node) && cost < currentCost) {
-        current = node;
-        currentCost = cost;
+  const byOrigin = new Map<number, Array<{ to: number; movement: Demand }>>();
+  for (const movement of demand) {
+    const [a, b] = [numberOf.get(movement.fromId), numberOf.get(movement.toId)];
+    if (a === undefined || b === undefined || a === b) continue;
+    if (!byOrigin.has(a)) byOrigin.set(a, []);
+    byOrigin.get(a)!.push({ to: b, movement });
+  }
+
+  return (
+    times: number[],
+    /** Told each movement's path, as link numbers in order, and its time. */
+    onPath?: (movement: Demand, path: number[], time: number) => void
+  ): number[] => {
+    const volumes = links.map(() => 0);
+    for (const [origin, movements] of byOrigin) {
+      const best = outOf.map(() => Infinity);
+      const via = outOf.map(() => -1);
+      const settled: number[] = [];
+      const done = outOf.map(() => false);
+      const waiting = new Heap<number>();
+      best[origin] = 0;
+      waiting.push(0, origin);
+      while (waiting.size > 0) {
+        const { cost, item: at } = waiting.pop();
+        if (done[at]) continue;
+        done[at] = true;
+        settled.push(at);
+        for (const link of outOf[at]) {
+          const arrive = cost + times[link];
+          if (arrive < best[to[link]]) {
+            best[to[link]] = arrive;
+            via[to[link]] = link;
+            waiting.push(arrive, to[link]);
+          }
+        }
+      }
+
+      const arriving = outOf.map(() => 0);
+      for (const { to: end, movement } of movements) {
+        if (via[end] < 0) continue;
+        arriving[end] += movement.flow;
+        if (!onPath) continue;
+        const path: number[] = [];
+        for (let at = end; at !== origin; at = from[via[at]]) path.push(via[at]);
+        onPath(movement, path.reverse(), best[end]);
+      }
+      // Furthest first, so all that passes through a place has reached it.
+      for (let i = settled.length - 1; i > 0; i--) {
+        const link = via[settled[i]];
+        volumes[link] += arriving[settled[i]];
+        arriving[from[link]] += arriving[settled[i]];
       }
     }
-    if (current === null) break;
-    settled.add(current);
-
-    for (const link of adjacency.get(current) ?? []) {
-      const cost = currentCost + (times.get(link.id) ?? Infinity);
-      if (cost < (best.get(link.to) ?? Infinity)) {
-        best.set(link.to, cost);
-        previous.set(link.to, { node: current, link });
-      }
-    }
-  }
-
-  const paths = new Map<string, LinkPath>();
-  for (const [node, time] of best) {
-    if (node === from) continue;
-
-    const linkIds: string[] = [];
-    let at = node;
-    while (at !== from) {
-      const step = previous.get(at);
-      if (!step) break;
-      linkIds.unshift(step.link.id);
-      at = step.node;
-    }
-    if (linkIds.length > 0) paths.set(node, { linkIds, time });
-  }
-
-  return paths;
-}
-
-/** Load every trip onto its quickest path at the current times. */
-function allOrNothing(
-  adjacency: Map<string, Link[]>,
-  times: Map<string, number>,
-  demand: Demand[]
-): { volumes: Map<string, number>; paths: Map<string, LinkPath> } {
-  const volumes = new Map<string, number>();
-  const paths = new Map<string, LinkPath>();
-
-  const byOrigin = new Map<string, Demand[]>();
-  for (const d of demand) {
-    const list = byOrigin.get(d.fromId);
-    if (list) list.push(d);
-    else byOrigin.set(d.fromId, [d]);
-  }
-
-  for (const [origin, movements] of byOrigin) {
-    const trees = quickestPaths(adjacency, times, origin);
-    for (const movement of movements) {
-      const path = trees.get(movement.toId);
-      if (!path) continue;
-      paths.set(`${movement.fromId}>${movement.toId}`, path);
-      for (const id of path.linkIds) {
-        volumes.set(id, (volumes.get(id) ?? 0) + movement.flow);
-      }
-    }
-  }
-
-  return { volumes, paths };
+    return volumes;
+  };
 }
 
 export interface LinkFlow {
@@ -398,23 +386,11 @@ export function assignTraffic(
   const tolerance = options.tolerance ?? CONVERGENCE_GAP;
 
   const links = buildLinks(network, options.weather ?? 'clear');
-  const byId = new Map(links.map(l => [l.id, l]));
-
-  const adjacency = new Map<string, Link[]>();
-  for (const link of links) {
-    const list = adjacency.get(link.from);
-    if (list) list.push(link);
-    else adjacency.set(link.from, [link]);
-  }
-
-  const timesAt = (volumes: Map<string, number>) => {
-    const times = new Map<string, number>();
-    for (const link of links) times.set(link.id, linkTime(link, volumes.get(link.id) ?? 0));
-    return times;
-  };
+  const load = loader(links, demand);
+  const timesAt = (volumes: number[]) => links.map((link, i) => linkTime(link, volumes[i]));
 
   // Start from an empty network: everyone on their free-flow quickest path.
-  let volumes = allOrNothing(adjacency, timesAt(new Map()), demand).volumes;
+  let volumes = load(timesAt(links.map(() => 0)));
 
   let relativeGap = Infinity;
   let iterations = 0;
@@ -423,7 +399,7 @@ export function assignTraffic(
     iterations = i + 1;
 
     const times = timesAt(volumes);
-    const target = allOrNothing(adjacency, times, demand).volumes;
+    const target = load(times);
 
     /*
       Relative gap: how much travel time everyone would save by all switching to
@@ -432,24 +408,20 @@ export function assignTraffic(
     */
     let current = 0;
     let ideal = 0;
-    for (const link of links) {
-      const t = times.get(link.id)!;
-      current += t * (volumes.get(link.id) ?? 0);
-      ideal += t * (target.get(link.id) ?? 0);
-    }
+    times.forEach((t, i) => {
+      current += t * volumes[i];
+      ideal += t * target[i];
+    });
     relativeGap = current > 0 ? (current - ideal) / current : 0;
     if (relativeGap <= tolerance) break;
 
     // Directional derivative of the Beckmann objective at step size `step`.
     const slopeAt = (step: number) => {
       let slope = 0;
-      for (const link of links) {
-        const x = volumes.get(link.id) ?? 0;
-        const y = target.get(link.id) ?? 0;
-        const direction = y - x;
-        if (direction === 0) continue;
-        slope += linkTime(link, x + step * direction) * direction;
-      }
+      links.forEach((link, i) => {
+        const direction = target[i] - volumes[i];
+        if (direction !== 0) slope += linkTime(link, volumes[i] + step * direction) * direction;
+      });
       return slope;
     };
 
@@ -465,47 +437,32 @@ export function assignTraffic(
       step = (low + high) / 2;
     }
 
-    const moved = new Map<string, number>();
-    for (const link of links) {
-      const x = volumes.get(link.id) ?? 0;
-      const y = target.get(link.id) ?? 0;
-      moved.set(link.id, x + step * (y - x));
-    }
-    volumes = moved;
+    volumes = volumes.map((x, i) => x + step * (target[i] - x));
   }
 
   // Representative routes at the converged times, for anything that needs to
   // draw a journey. Frank-Wolfe converges on link flows, not on a single route
   // per movement, so this is a reasonable stand-in rather than the real split.
   const finalTimes = timesAt(volumes);
-  const { paths } = allOrNothing(adjacency, finalTimes, demand);
-
   const trips: Trip[] = [];
-  for (const movement of demand) {
-    const path = paths.get(`${movement.fromId}>${movement.toId}`);
-    if (!path) continue;
-
-    let length = 0;
-    const legs = path.linkIds.map(id => {
-      const link = byId.get(id)!;
-      length += link.length;
-      return { linkId: id.slice(0, -2), roadId: link.roadId, reversed: link.reversed };
-    });
-
-    const nodes = [movement.fromId];
-    for (const id of path.linkIds) nodes.push(byId.get(id)!.to);
-
+  load(finalTimes, (movement, path, time) => {
+    const taken = path.map(i => links[i]);
     trips.push({
       fromId: movement.fromId,
       toId: movement.toId,
-      route: { legs, nodes, length, time: path.time },
+      route: {
+        legs: taken.map(l => ({ linkId: l.id.slice(0, -2), roadId: l.roadId, reversed: l.reversed })),
+        nodes: [movement.fromId, ...taken.map(l => l.to)],
+        length: taken.reduce((sum, l) => sum + l.length, 0),
+        time
+      },
       flow: movement.flow
     });
-  }
+  });
 
-  const flows: LinkFlow[] = links.map(link => {
-    const volume = volumes.get(link.id) ?? 0;
-    const time = finalTimes.get(link.id)!;
+  const flows: LinkFlow[] = links.map((link, i) => {
+    const volume = volumes[i];
+    const time = finalTimes[i];
     return {
       linkId: link.id,
       roadId: link.roadId,
@@ -545,7 +502,7 @@ export function demandForHour(
   rate = 1
 ): Demand[] {
   const graph = buildTripGraph(network);
-  const trips = buildTrips(graph, tripEnds(locations, hour), occupantsPerVehicle);
+  const trips = buildTrips(graph, zonesOf(tripEnds(locations, hour), locations, graph), occupantsPerVehicle);
   return trips.map(t => ({
     fromId: t.fromId,
     toId: t.toId,

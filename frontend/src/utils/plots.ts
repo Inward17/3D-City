@@ -1,7 +1,7 @@
 import type { Location, Road } from '../types/city';
 import { corridorSection } from './corridor';
-import { getBuildingDimensions } from './buildingDimensions';
-import { distanceToFootprint, footprintOf, KeepOut, MIN_BUILDING_GAP } from './buildingCollision';
+import { getBuildingDimensions, turned } from './buildingDimensions';
+import { distanceToFootprint, footprintCorners, footprintOf, KeepOut, MIN_BUILDING_GAP } from './buildingCollision';
 import { roundaboutRadii } from './roadCrossings';
 import type { RoadNetwork } from './roadNetwork';
 import { nearestOnStreet, PlanPoint, streetKeepOuts } from './streets';
@@ -273,9 +273,8 @@ function divide(ring: Corner[], buildings: Location[]): Plot[] {
   for (const { nx, nz, low, high } of axes) {
     if (buildings.length < 2 && high - low <= MAX_SIDE) continue;
     const taken = buildings.map(b => {
-      const box = footprintOf(b);
       const gap = MIN_BUILDING_GAP / 2 - 0.5;
-      const [from, to] = span([box.minX, box.maxX].flatMap(x => [box.minZ, box.maxZ].map(z => nx * x + nz * z)));
+      const [from, to] = span(footprintCorners(footprintOf(b)).map(([x, z]) => nx * x + nz * z));
       return [from - gap, to + gap];
     });
     const middle = (low + high) / 2;
@@ -324,14 +323,11 @@ export const plotAt = (plots: Plot[], x: number, z: number): Plot | undefined =>
 
 // --- Buildings on them -----------------------------------------------------------
 
-/** Quarter turns from facing south (+Z), as the facade counts them. */
+/** Quarter turns from facing south (+Z), in the building's own axes, as the facade counts them. */
 export type Turn = 0 | 1 | 2 | 3;
 
 /**
  * Which way a building faces: its nearest street, through the nearest wall.
- *
- * ponytail: quarter turns only. Footprints are square to the map everywhere in
- * the app, so on a diagonal street a building faces it as nearly as it can.
  */
 export function facing(location: Location, roads: Array<Pick<Road, 'path'>>): Turn {
   const box = footprintOf(location);
@@ -343,19 +339,25 @@ export function facing(location: Location, roads: Array<Pick<Road, 'path'>>): Tu
     const distance = distanceToFootprint(on.x, on.z, box);
     if (distance >= best) continue;
     best = distance;
-    const [dx, dz] = [on.x - x, on.z - z];
+    const [dx, dz] = turned(-box.angle, on.x - x, on.z - z);
     // How far past its own wall the street lies, one axis against the other.
-    turn = Math.abs(dx) - (box.maxX - box.minX) / 2 > Math.abs(dz) - (box.maxZ - box.minZ) / 2
+    turn = Math.abs(dx) - box.width / 2 > Math.abs(dz) - box.depth / 2
       ? (dx > 0 ? 1 : 3) : (dz > 0 ? 0 : 2);
   }
   return turn;
 }
 
-export interface Site { position: [number, number, number]; width: number; depth: number }
+/** Degrees to turn a building to stand square to a line, by the shorter way. */
+export function squareTo(dx: number, dz: number): number {
+  const degrees = (Math.atan2(-dz, dx) * 180) / Math.PI;
+  return Math.round((degrees - Math.round(degrees / 90) * 90) * 10) / 10 || 0;
+}
+
+export interface Site { position: [number, number, number]; width: number; depth: number; /** Degrees, as in a design. */ angle?: number }
 
 /**
- * Where a new building goes on a plot: centred on its longest street side, at
- * the building line, made smaller if the plot is. Null if nothing would fit.
+ * Where a new building goes on a plot: centred on its longest street side, square
+ * to it at the building line, made smaller if the plot is. Null if nothing would fit.
  */
 export function siteOn(plot: Plot, type: Location['type']): Site | null {
   const fronts = plot.ring.flatMap((p, i) => {
@@ -367,16 +369,17 @@ export function siteOn(plot: Plot, type: Location['type']): Site | null {
   const [nx, nz] = [-(q.z - p.z) / length, (q.x - p.x) / length];
   const full = getBuildingDimensions(type);
   const margin = MIN_BUILDING_GAP / 2;
+  const angle = squareTo(q.x - p.x, q.z - p.z);
 
   for (let scale = 1; Math.min(full.width, full.depth) * scale >= 8; scale -= 0.05) {
     const width = Math.floor(full.width * scale);
     const depth = Math.floor(full.depth * scale);
-    const back = FRONT_GARDEN + (Math.abs(nx) * width + Math.abs(nz) * depth) / 2;
+    const back = FRONT_GARDEN + depth / 2;
     const x = Math.round(((p.x + q.x) / 2 + nx * back) * 10) / 10;
     const z = Math.round(((p.z + q.z) / 2 + nz * back) * 10) / 10;
-    const fits = [-1, 1].every(i => [-1, 1].every(j =>
-      insideRing(plot.ring, x + i * (width / 2 + margin), z + j * (depth / 2 + margin))));
-    if (fits) return { position: [x, 0, z], width, depth };
+    const fits = footprintCorners({ x, z, width, depth, angle: (angle * Math.PI) / 180 }, margin)
+      .every(([cx, cz]) => insideRing(plot.ring, cx, cz));
+    if (fits) return { position: [x, 0, z], width, depth, angle };
   }
   return null;
 }

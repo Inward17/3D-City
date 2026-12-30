@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { cityPlanningData } from '../data/cityPlanningData';
 import { corporateCampusData } from '../data/corporateCampusData';
 import { corridorSection } from './corridor';
-import { footprintOf } from './buildingCollision';
+import { footprintCorners, footprintOf } from './buildingCollision';
 import { blocksOf, Corner, cutRing, facing, insideRing, plotAt, plotsOf, ringArea, siteOn } from './plots';
 import { gridStreets, nearestOnStreet } from './streets';
 import { at, link } from './testStreets';
@@ -60,8 +60,7 @@ describe.each([['planning', cityPlanningData], ['campus', corporateCampusData]] 
       const own = plotAt(plots, l.position[0], l.position[2]);
       expect(own?.building?.id, l.name).toBe(l.id);
       if (l.type === 'Park') continue;
-      const box = footprintOf(l);
-      for (const x of [box.minX, box.maxX]) for (const z of [box.minZ, box.maxZ]) {
+      for (const [x, z] of footprintCorners(footprintOf(l))) {
         expect(insideRing(own!.ring, x, z), `${l.name} stands over its boundary`).toBe(true);
       }
     }
@@ -89,7 +88,7 @@ describe('a new building', () => {
     for (const plot of empty) {
       const site = siteOn(plot, 'Building')!;
       expect(site).not.toBeNull();
-      const built = at('new', site.position[0], site.position[2], { design: { width: site.width, depth: site.depth } });
+      const built = at('new', site.position[0], site.position[2], { design: { width: site.width, depth: site.depth, angle: site.angle } });
       const turn = facing(built, roads);
       const [fx, fz] = [[0, 1], [1, 0], [0, -1], [-1, 0]][turn];
       const reach = (turn % 2 ? site.width : site.depth) / 2;
@@ -118,7 +117,10 @@ describe('a new building', () => {
     expect(plots.length).toBeGreaterThan(5);
     for (const plot of plots) {
       const site = siteOn(plot, 'Shop');
-      if (site) expect(insideRing(plot.ring, site.position[0], site.position[2])).toBe(true);
+      if (!site) continue;
+      expect(insideRing(plot.ring, site.position[0], site.position[2])).toBe(true);
+      // Square to its street, whichever way that runs.
+      expect([36.9, -36.9]).toContain(site.angle);
     }
   });
 });

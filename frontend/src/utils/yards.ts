@@ -1,6 +1,6 @@
 import type { Location } from '../types/city';
 import type { FacadePart } from './facade';
-import { getEffectiveDimensions, hashUnit } from './buildingDimensions';
+import { getEffectiveDimensions, hashUnit, turned } from './buildingDimensions';
 import type { Plot, Turn } from './plots';
 import { elevationAt } from './terrain';
 
@@ -22,7 +22,8 @@ export function yardKind(building: Location): YardKind {
 }
 
 /** Unit vector out of the front door, as [x, z]. */
-export const OUTWARD: Array<[number, number]> = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+export const outwardOf = (building: Location, turn: Turn): [number, number] =>
+  turned(getEffectiveDimensions(building).angle + (turn * Math.PI) / 2, 0, 1);
 
 export const PATH_WIDTH = 5;
 const WALL = { height: 1.05, thickness: 0.3, run: 3 };
@@ -30,7 +31,7 @@ const WALL = { height: 1.05, thickness: 0.3, run: 3 };
 /** The middle of the front wall, where the door is. */
 export function doorOf(building: Location, turn: Turn): [number, number] {
   const { width, depth } = getEffectiveDimensions(building);
-  const [fx, fz] = OUTWARD[turn];
+  const [fx, fz] = outwardOf(building, turn);
   const out = (turn % 2 ? width : depth) / 2;
   return [building.position[0] + fx * out, building.position[2] + fz * out];
 }
@@ -40,7 +41,7 @@ export function gardenWall(plot: Plot, turn: Turn): FacadePart[] {
   const { building, ring } = plot;
   if (!building || yardKind(building) !== 'garden') return [];
   const [doorX, doorZ] = doorOf(building, turn);
-  const [fx, fz] = OUTWARD[turn];
+  const [fx, fz] = outwardOf(building, turn);
   const colour = ['#b9b0a0', '#a8745a', '#c9c3b5'][Math.floor(hashUnit(`${building.id}:wall`) * 3)];
   const out: FacadePart[] = [];
 

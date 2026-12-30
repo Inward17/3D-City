@@ -3,8 +3,8 @@ import { Scale, AlertTriangle } from 'lucide-react';
 import { Location } from '../types/city';
 import { useCityStore } from '../store/cityStore';
 import { useRoadNetwork } from '../hooks/useRoadNetwork';
-import { roadKeepOuts } from '../utils/roadNetwork';
-import { parcelFor, parcelsFor } from '../utils/parcels';
+import { usePlots } from '../hooks/usePlots';
+import { parcelOf } from '../utils/parcels';
 import { checkCompliance, ruleFor, parcelArea, permittedFloors } from '../utils/zoning';
 
 /**
@@ -19,10 +19,11 @@ export function ZoningNotice({ location }: { location: Location }) {
   const locations = useCityStore(s => s.locations);
   const roads = useCityStore(s => s.roads);
   const network = useRoadNetwork(locations, roads);
+  const plots = usePlots(locations, roads);
 
   const parcel = useMemo(
-    () => parcelsFor(locations, network).get(location.id) ?? parcelFor(location, locations, roadKeepOuts(network)),
-    [location, locations, network]
+    () => parcelOf(location, locations, network, plots),
+    [location, locations, network, plots]
   );
 
   const rule = ruleFor(location);

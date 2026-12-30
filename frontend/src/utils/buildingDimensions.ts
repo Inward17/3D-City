@@ -13,6 +13,7 @@ export const STOREY_HEIGHT = 3.5;
 export const DESIGN_LIMITS = {
   width: { min: 8, max: 80 },
   depth: { min: 8, max: 80 },
+  angle: { min: -45, max: 45 },
   floors: { min: 1, max: 60 }
 } as const;
 
@@ -67,6 +68,12 @@ export function getBuildingHeight(location: Pick<Location, 'id' | 'type' | 'desi
   return getEffectiveDimensions(location).height;
 }
 
+/** An offset in a building's own axes, as one on the map: x east, z south. */
+export function turned(angle: number, x: number, z: number): [number, number] {
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  return [x * cos + z * sin, z * cos - x * sin];
+}
+
 /**
  * Dimensions a building is actually drawn at.
  *
@@ -77,7 +84,7 @@ export function getBuildingHeight(location: Pick<Location, 'id' | 'type' | 'desi
  */
 export function getEffectiveDimensions(
   location: Pick<Location, 'id' | 'type' | 'design'>
-): Dimensions & { floors: number } {
+): Dimensions & { floors: number; /** Radians about Y. */ angle: number } {
   const base = getBuildingDimensions(location.type);
   const design = location.design;
 
@@ -99,6 +106,7 @@ export function getEffectiveDimensions(
     width,
     height,
     depth,
-    floors: Math.max(1, Math.round(height / STOREY_HEIGHT))
+    floors: Math.max(1, Math.round(height / STOREY_HEIGHT)),
+    angle: (clamp(design?.angle ?? 0, DESIGN_LIMITS.angle.min, DESIGN_LIMITS.angle.max) * Math.PI) / 180
   };
 }

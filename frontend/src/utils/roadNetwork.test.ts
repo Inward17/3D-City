@@ -447,7 +447,7 @@ describe('maxBuildableSize', () => {
 
   it('fills the room there is, up to the footway and no further', () => {
     const { a, roads } = beside();
-    const { depth } = maxBuildableSize(a, [a], roads, {});
+    const { depth } = maxBuildableSize(a, [a], buildRoadNetwork([a], roads, {}));
     const room = 2 * (30 - corridorSection('main').edge);
 
     expect(depth).toBeLessThanOrEqual(room);
@@ -457,7 +457,7 @@ describe('maxBuildableSize', () => {
   it('still refuses to overlap a neighbouring building', () => {
     const a = at('a', 0, 0);
     const near = at('near', 40, 0);
-    const solved = maxBuildableSize(a, [a, near], [], {});
+    const solved = maxBuildableSize(a, [a, near], buildRoadNetwork([a, near], [], {}));
 
     const grown = at('a', 0, 0, { design: { width: solved.width } });
     expect(footprintsIntersect(footprintOf(grown), footprintOf(near), 0)).toBe(false);
@@ -465,7 +465,7 @@ describe('maxBuildableSize', () => {
 
   it('leaves an unobstructed building at the design cap', () => {
     const a = at('a', 0, 0);
-    expect(maxBuildableSize(a, [a], [], {})).toEqual({
+    expect(maxBuildableSize(a, [a], buildRoadNetwork([a], [], {}))).toEqual({
       width: DESIGN_LIMITS.width.max,
       depth: DESIGN_LIMITS.depth.max
     });
@@ -480,7 +480,7 @@ describe('maxBuildableSize never reports a ceiling below the current size', () =
     const locations = [a, at('hub', 0, 0), at('ne', 150, 150), at('east', 250, 0)];
     const roads = [link('r1', 'hub', 'ne', 'main'), link('r2', 'hub', 'east', 'main')];
 
-    const solved = maxBuildableSize(a, locations, roads, {});
+    const solved = maxBuildableSize(a, locations, buildRoadNetwork(locations, roads, {}));
     const current = getEffectiveDimensions(a);
 
     expect(solved.width).toBeGreaterThanOrEqual(current.width);
@@ -493,7 +493,7 @@ describe('maxBuildableSize never reports a ceiling below the current size', () =
       const locations = [a, at('hub', 0, 0), at('ne', 150, 150), at('east', 250, 0)];
       const roads = [link('r1', 'hub', 'ne', 'main'), link('r2', 'hub', 'east', 'main')];
 
-      const solved = maxBuildableSize(a, locations, roads, {});
+      const solved = maxBuildableSize(a, locations, buildRoadNetwork(locations, roads, {}));
       expect(solved.width, `width cap under handle at ${width}`)
         .toBeGreaterThanOrEqual(width);
       expect(solved.depth, `depth cap under handle at width ${width}`)

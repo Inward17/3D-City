@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  footprintOf, footprintsIntersect, isPlacementClear,
+  distanceToFootprint, footprintCorners, footprintOf, footprintsIntersect, isPlacementClear,
   maxDimensionsFor, clampDesignToNeighbours, MIN_BUILDING_GAP, KeepOut
 } from './buildingCollision';
 import { getEffectiveDimensions, DESIGN_LIMITS } from './buildingDimensions';
@@ -25,16 +25,14 @@ describe('footprintOf', () => {
   it('is centred on the building and matches its effective size', () => {
     const b = at('b', 100, -40, { design: { width: 30, depth: 18 } });
     const f = footprintOf(b);
-    expect(f.maxX - f.minX).toBeCloseTo(30, 6);
-    expect(f.maxZ - f.minZ).toBeCloseTo(18, 6);
-    expect((f.minX + f.maxX) / 2).toBeCloseTo(100, 6);
-    expect((f.minZ + f.maxZ) / 2).toBeCloseTo(-40, 6);
+    expect(f).toEqual({ x: 100, z: -40, width: 30, depth: 18, angle: 0 });
+    expect(footprintCorners(f)).toEqual([[85, -49], [115, -49], [115, -31], [85, -31]]);
   });
 
   it('tracks design resizes', () => {
     const before = footprintOf(at('b', 0, 0));
     const after = footprintOf(at('b', 0, 0, { design: { width: 60 } }));
-    expect(after.maxX - after.minX).toBeGreaterThan(before.maxX - before.minX);
+    expect(after.width).toBeGreaterThan(before.width);
   });
 });
 
@@ -60,6 +58,45 @@ describe('footprintsIntersect', () => {
     const a = footprintOf(at('a', 0, 0));
     const b = footprintOf(at('b', 12, 4));
     expect(footprintsIntersect(a, b)).toBe(footprintsIntersect(b, a));
+  });
+});
+
+describe('buildings at an angle', () => {
+  const slanted = (id: string, x: number, z: number, angle: number) =>
+    at(id, x, z, { design: { width: 40, depth: 10, angle } });
+
+  it('turns anticlockwise from above, as the scene does', () => {
+    // Its east end swings north, which is negative z.
+    const [, eastNorth, eastSouth] = footprintCorners(footprintOf(slanted('a', 0, 0, 45)));
+    expect((eastNorth[0] + eastSouth[0]) / 2).toBeCloseTo(20 * Math.SQRT1_2, 6);
+    expect((eastNorth[1] + eastSouth[1]) / 2).toBeCloseTo(-20 * Math.SQRT1_2, 6);
+  });
+
+  it('lets two stand side by side on a slant, where upright boxes round them would meet', () => {
+    const a = footprintOf(slanted('a', 0, 0, 45));
+    // 17 m apart, square to the walls: 7 m clear.
+    const off = 17 * Math.SQRT1_2;
+    expect(footprintsIntersect(a, footprintOf(slanted('b', off, off, 45)))).toBe(false);
+    expect(footprintsIntersect(a, footprintOf(slanted('b', off * 0.9, off * 0.9, 45)))).toBe(true);
+    // End to end is where it is long.
+    expect(footprintsIntersect(a, footprintOf(slanted('b', off, -off, 45)))).toBe(true);
+  });
+
+  it('measures distance to the turned walls', () => {
+    const box = footprintOf(slanted('a', 0, 0, 45));
+    expect(distanceToFootprint(10, -10, box)).toBe(0);
+    expect(distanceToFootprint(10, 10, box)).toBeCloseTo(10 * Math.SQRT2 - 5, 6);
+  });
+
+  it('grows until it would touch, at any angle', () => {
+    for (const angle of [-45, -20, 0, 13, 45]) {
+      const a = slanted('a', 0, 0, angle);
+      const b = slanted('b', 40, 25, -angle / 2);
+      const { depth } = maxDimensionsFor(a, [a, b]);
+      const sized = (d: number) => footprintOf({ ...a, design: { ...a.design, depth: d } });
+      expect(footprintsIntersect(sized(depth), footprintOf(b))).toBe(false);
+      if (depth < DESIGN_LIMITS.depth.max) expect(footprintsIntersect(sized(depth + 1), footprintOf(b))).toBe(true);
+    }
   });
 });
 
@@ -132,7 +169,7 @@ describe('maxDimensionsFor', () => {
     const fit = maxDimensionsFor(a, [a, b]);
     const grown = at('a', 0, 0, { design: { width: fit.width } });
 
-    const gap = footprintOf(b).minX - footprintOf(grown).maxX;
+    const gap = footprintCorners(footprintOf(b))[0][0] - footprintCorners(footprintOf(grown))[1][0];
     expect(gap).toBeGreaterThanOrEqual(MIN_BUILDING_GAP - 1);
   });
 
@@ -215,7 +252,7 @@ describe('maxDimensionsFor with keep-out obstacles', () => {
   it('clampDesignToNeighbours honours the same obstacles', () => {
     const a = at('a', 0, 0);
     const clamped = clampDesignToNeighbours(
-      a, [a], { width: DESIGN_LIMITS.width.max }, [road(30, 0)]
+      a, [a], { width: DESIGN_LIMITS.width.max, depth: 20 }, [road(30, 0)]
     );
     expect(clamped.width).toBeLessThan(DESIGN_LIMITS.width.max);
   });
@@ -225,26 +262,27 @@ describe('clampDesignToNeighbours', () => {
   it('caps an oversized request', () => {
     const a = at('a', 0, 0);
     const b = at('b', 40, 0);
-    const clamped = clampDesignToNeighbours(a, [a, b], { width: DESIGN_LIMITS.width.max });
+    const clamped = clampDesignToNeighbours(a, [a, b], { width: DESIGN_LIMITS.width.max, depth: 20 });
     expect(clamped.width).toBeLessThan(DESIGN_LIMITS.width.max);
   });
 
   it('leaves a request that already fits alone', () => {
     const a = at('a', 0, 0);
-    const clamped = clampDesignToNeighbours(a, [a], { width: 24 });
+    const clamped = clampDesignToNeighbours(a, [a], { width: 24, depth: 20 });
     expect(clamped.width).toBe(24);
   });
 
-  it('only returns the fields it was asked about', () => {
+  it('never cuts one that already stands too close below the size it is', () => {
     const a = at('a', 0, 0);
-    const clamped = clampDesignToNeighbours(a, [a], { width: 24 });
-    expect(clamped.depth).toBeUndefined();
+    const terrace = [a, at('b', 21, 0)];
+    expect(clampDesignToNeighbours(a, terrace, { width: 20, depth: 20 }).width).toBe(20);
+    expect(clampDesignToNeighbours(a, terrace, { width: 40, depth: 20 }).width).toBe(20);
   });
 
   it('prevents an overlap when applied', () => {
     const a = at('a', 0, 0);
     const b = at('b', 45, 0);
-    const clamped = clampDesignToNeighbours(a, [a, b], { width: 80 });
+    const clamped = clampDesignToNeighbours(a, [a, b], { width: 80, depth: 20 });
     const grown = at('a', 0, 0, { design: { width: clamped.width } });
     expect(physicallyOverlap(grown, b)).toBe(false);
   });

@@ -497,6 +497,16 @@ const TYPE_RANK: Record<Road['type'], number> = { main: 3, secondary: 2, residen
 export function roadGaps(network: RoadNetwork): Map<string, RoadGaps> {
   const sectionOf = (entry: NetworkRoad) => corridorSection(entry.road.type);
   const atGrade = network.crossings.filter(c => c.overId === null);
+  const corridorRuns = network.roads.flatMap(entry => shortRuns(entry.path).map(path => {
+    const xs = path.map(p => p.x);
+    const zs = path.map(p => p.z);
+    const edge = sectionOf(entry).edge;
+    return {
+      entry, path, edge,
+      minX: Math.min(...xs) - edge, maxX: Math.max(...xs) + edge,
+      minZ: Math.min(...zs) - edge, maxZ: Math.max(...zs) + edge
+    };
+  }));
 
   return new Map(network.roads.map(entry => {
     const own = sectionOf(entry);
@@ -551,16 +561,7 @@ export function roadGaps(network: RoadNetwork): Map<string, RoadGaps> {
     const above = meeting.filter(outranks).map(other => ({ path: other.path, reach: sectionOf(other).kerb }));
     const sides = across(own.edge);
 
-    const others = network.roads.filter(other => other !== entry).map(other => {
-      const xs = other.path.map(p => p.x);
-      const zs = other.path.map(p => p.z);
-      const edge = sectionOf(other).edge;
-      return {
-        path: other.path, edge,
-        minX: Math.min(...xs) - edge, maxX: Math.max(...xs) + edge,
-        minZ: Math.min(...zs) - edge, maxZ: Math.max(...zs) + edge
-      };
-    });
+    const others = corridorRuns.filter(run => run.entry !== entry);
     const toeLimit = (x: number, z: number, nx: number, nz: number, reach: number) => {
       // Within reach of the bank on any side, not only under it: at a corner
       // the other street runs beside the bank and never crosses its line.
@@ -652,6 +653,17 @@ function across(half: number): number[] {
 }
 
 /**
+ * A path in pieces of a few points, end to end. The box round a whole street
+ * that runs on a slant takes in half the city; the boxes round its pieces only
+ * the street, so most of them are ruled out without measuring.
+ */
+function shortRuns(path: THREE.Vector3[]): THREE.Vector3[][] {
+  const runs: THREE.Vector3[][] = [];
+  for (let i = 0; i < path.length - 1; i += 6) runs.push(path.slice(i, i + 7));
+  return runs;
+}
+
+/**
  * Segments of `path` whose cross-section lies within `reach` of another path:
  * any of the offsets for 'any', every one of them for 'all'. Each segment is
  * tested at both ends and its middle.
@@ -670,9 +682,9 @@ function overlapGaps(
 
   // Most streets are nowhere near most of the others, and measuring to them all
   // cost a second on every edit to the demo city.
-  const boxed = others.map(other => ({
-    ...other, box: new THREE.Box3().setFromPoints(other.path).expandByScalar(other.reach)
-  }));
+  const boxed = others.flatMap(({ path: other, reach }) => shortRuns(other).map(run => ({
+    path: run, reach, box: new THREE.Box3().setFromPoints(run).expandByScalar(reach)
+  })));
   const inside = (x: number, z: number) => boxed.some(({ path: other, reach, box }) => {
     if (x < box.min.x || x > box.max.x || z < box.min.z || z > box.max.z) return false;
     const near = nearestCentre([other], x, z);
@@ -730,13 +742,10 @@ export function roadKeepOuts(network: RoadNetwork): KeepOut[] {
 export function maxBuildableSize(
   location: Location,
   locations: Location[],
-  roads: Road[],
-  crossingStyles: Record<string, CrossingStyle>
+  network: RoadNetwork
 ): { width: number; depth: number } {
   const current = getEffectiveDimensions(location);
-  const room = maxDimensionsFor(
-    location, locations, roadKeepOuts(buildRoadNetwork(locations, roads, crossingStyles))
-  );
+  const room = maxDimensionsFor(location, locations, roadKeepOuts(network));
   return {
     width: Math.max(Math.round(current.width), room.width),
     depth: Math.max(Math.round(current.depth), room.depth)

@@ -64,10 +64,15 @@ export type RoofStyle = 'flat' | 'pitched' | 'stepped';
  * footprint, so existing data keeps rendering exactly as before.
  */
 export interface BuildingDesign {
-  /** Footprint across X, in metres. */
+  /** Footprint across X, in metres, before it is turned. */
   width?: number;
-  /** Footprint across Z, in metres. */
+  /** Footprint across Z, in metres, before it is turned. */
   depth?: number;
+  /**
+   * Degrees it is turned from square to the map, anticlockwise from above.
+   * 45 either way is every way a rectangle can stand.
+   */
+  angle?: number;
   /** Storey count; drives height at STOREY_HEIGHT metres each. */
   floors?: number;
   /** Overrides the facade colour. */

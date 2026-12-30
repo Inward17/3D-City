@@ -10,7 +10,7 @@ import { gardenWall } from '../../utils/yards';
 import { facadeOf, FacadePart, FacadeWindow, litShare } from '../../utils/facade';
 import { surface, surfaceUniforms } from '../../render/surface';
 
-const QUARTERS = [0, 1, 2, 3].map(q => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (q * Math.PI) / 2));
+const UP = new THREE.Vector3(0, 1, 0);
 
 /**
  * A window's frame, one unit wide and high, standing proud of the wall with a
@@ -77,12 +77,13 @@ function Windows({ windows, locations }: { windows: FacadeWindow[][]; locations:
   useLayoutEffect(() => {
     const matrix = new THREE.Matrix4();
     const position = new THREE.Vector3();
+    const facing = new THREE.Quaternion();
     const scale = new THREE.Vector3();
     for (const mesh of [glass.current, frame.current]) {
       if (!mesh) continue;
       windows.flat().forEach((w, i) => {
         // The frame's depth is in metres whatever the size of the opening.
-        matrix.compose(position.set(w.x, w.y, w.z), QUARTERS[w.turn], scale.set(w.width, w.height, 1));
+        matrix.compose(position.set(w.x, w.y, w.z), facing.setFromAxisAngle(UP, w.angle), scale.set(w.width, w.height, 1));
         mesh.setMatrixAt(i, matrix);
       });
       mesh.instanceMatrix.needsUpdate = true;
@@ -119,7 +120,7 @@ function Windows({ windows, locations }: { windows: FacadeWindow[][]; locations:
         />
       </instancedMesh>
       {graphics === 'high' && (
-        <instancedMesh key={`frame-${count}`} ref={frame} args={[FRAME, undefined, count]} castShadow receiveShadow dispose={null}>
+        <instancedMesh key={`frame-${count}`} ref={frame} args={[FRAME, undefined, count]} receiveShadow dispose={null}>
           <meshStandardMaterial color="#d8d5cd" roughness={0.6} metalness={0.1} />
         </instancedMesh>
       )}
@@ -138,7 +139,8 @@ function Parts({ parts, shape }: { parts: FacadePart[]; shape: FacadePart['shape
     const position = new THREE.Vector3();
     const turn = new THREE.Quaternion();
     const scale = new THREE.Vector3();
-    const angles = new THREE.Euler();
+    // Tilted first, then turned, so a panel leans the way its building faces.
+    const angles = new THREE.Euler(0, 0, 0, 'YXZ');
     const colour = new THREE.Color();
     own.forEach((p, i) => {
       turn.setFromEuler(angles.set(p.tilt ?? 0, p.turn ?? 0, 0));

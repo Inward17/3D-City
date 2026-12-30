@@ -226,6 +226,27 @@ describe('editing a street', () => {
   });
 });
 
+describe('turning a building', () => {
+  const turn = (neighbourX: number, angle: number) => {
+    useCityStore.setState({
+      locations: [
+        loc({ design: { width: 20, depth: 20 } }),
+        loc({ id: 'l2', position: [neighbourX, 0, 0], design: { width: 20, depth: 20 } })
+      ]
+    });
+    useCityStore.getState().updateLocationDesign('l1', { angle });
+    return useCityStore.getState().locations[0].design?.angle;
+  };
+
+  it('turns where there is room', () => expect(turn(60, 45)).toBe(45));
+  it('keeps the gap to a neighbour it was clear of', () => expect(turn(27, 45)).toBeUndefined());
+  // Real buildings stand closer than the gap; that is no leave to overlap them.
+  it('never turns into a neighbour already inside the gap', () => {
+    expect(turn(22, 5)).toBe(5);
+    expect(turn(22, 45)).toBeUndefined();
+  });
+});
+
 describe('removeLocation', () => {
   const a = loc({ id: 'a' });
   const b = loc({ id: 'b', position: [100, 0, 0] });

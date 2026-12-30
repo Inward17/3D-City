@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import seedrandom from 'seedrandom';
 import { useCityStore } from '../store/cityStore';
 import { Location } from '../types/city';
-import { getEffectiveDimensions } from '../utils/buildingDimensions';
+import { getEffectiveDimensions, turned } from '../utils/buildingDimensions';
 import { groundLevelFor } from '../utils/terrain';
 import { useSun } from '../hooks/useSun';
 import { surfaceUniforms } from '../render/surface';
@@ -274,10 +274,9 @@ export function Weather({ locations }: { locations: Location[] }) {
   // Kitchens and plant rooms that run all day.
   const vents = useMemo(
     () => locations.filter(l => ['Restaurant', 'Cafe', 'Hotel', 'Hospital'].includes(l.type)).map(l => {
-      const { width, depth, height } = getEffectiveDimensions(l);
-      return new THREE.Vector3(
-        l.position[0] + width * 0.22, groundLevelFor(l) + height + 2.2, l.position[2] + depth * 0.18
-      );
+      const { width, depth, height, angle } = getEffectiveDimensions(l);
+      const [x, z] = turned(angle, width * 0.22, depth * 0.18);
+      return new THREE.Vector3(l.position[0] + x, groundLevelFor(l) + height + 2.2, l.position[2] + z);
     }),
     /* eslint-disable-next-line react-hooks/exhaustive-deps -- as above. */
     [locations, groundEpoch]

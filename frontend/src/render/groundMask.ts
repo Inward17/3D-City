@@ -6,7 +6,7 @@ import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { roundaboutRadii } from '../utils/roadCrossings';
 import { waterDepthAt } from '../utils/terrain';
 import { facing, Plot } from '../utils/plots';
-import { doorOf, OUTWARD, PATH_WIDTH, yardKind } from '../utils/yards';
+import { doorOf, outwardOf, PATH_WIDTH, yardKind } from '../utils/yards';
 
 /**
  * Where something is built, as a picture: red where nothing grows, green where
@@ -48,13 +48,14 @@ export function paintGroundMask(network: RoadNetwork, locations: Location[], plo
     if (yardKind(building) !== 'garden') continue;
     const turn = facing(building, streets);
     const [x, z] = doorOf(building, turn);
+    const [fx, fz] = outwardOf(building, turn);
     ctx.save();
     ctx.clip(outline);
     ctx.lineWidth = PATH_WIDTH;
     ctx.strokeStyle = '#ff0';
     ctx.beginPath();
     ctx.moveTo(x, z);
-    ctx.lineTo(x + OUTWARD[turn][0] * 60, z + OUTWARD[turn][1] * 60);
+    ctx.lineTo(x + fx * 60, z + fz * 60);
     ctx.stroke();
     ctx.restore();
   }
@@ -82,8 +83,12 @@ export function paintGroundMask(network: RoadNetwork, locations: Location[], plo
       ctx.fill();
       continue;
     }
-    const { width, depth } = getEffectiveDimensions(location);
-    ctx.fillRect(x - width / 2 - 2, z - depth / 2 - 2, width + 4, depth + 4);
+    const { width, depth, angle } = getEffectiveDimensions(location);
+    ctx.save();
+    ctx.translate(x, z);
+    ctx.rotate(-angle);
+    ctx.fillRect(-width / 2 - 2, -depth / 2 - 2, width + 4, depth + 4);
+    ctx.restore();
   }
 
   const { data } = ctx.getImageData(0, 0, PIXELS, PIXELS);

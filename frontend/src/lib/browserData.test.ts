@@ -8,7 +8,8 @@ import { naturalElevationAt, elevationAt, setGeneratedSite, setHeightfield, setW
 import { GENERATED_RIVER } from '../utils/water';
 import { cityPlanningData } from '../data/cityPlanningData';
 import { formatSite, parseSite } from '../utils/formatSite';
-import { getEffectiveDimensions } from '../utils/buildingDimensions';
+import { getEffectiveDimensions, turned } from '../utils/buildingDimensions';
+import { findCollision, footprintOf } from '../utils/buildingCollision';
 
 /** A PNG of one filter per row, enough to be read back. */
 async function png(width: number, height: number, rgb: (x: number, y: number) => number[]): Promise<ArrayBuffer> {
@@ -160,6 +161,45 @@ describe('a city from the map', () => {
     expect(
       Math.abs(a.at[0] - b.at[0]) >= (a.width + b.width) / 2 || Math.abs(a.at[2] - b.at[2]) >= (a.depth + b.depth) / 2
     ).toBe(true);
+  });
+});
+
+describe('imported buildings', () => {
+  /** A rectangle turned anticlockwise from above, as the map would give it. */
+  const outline = (id: number, x: number, z: number, width: number, depth: number, degrees: number): MapWay => {
+    const angle = (degrees * Math.PI) / 180;
+    const ring = [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([i, j]) => {
+      const [dx, dz] = turned(angle, (i * width) / 2, (j * depth) / 2);
+      return { lat: PUNE.lat - (z + dz) / 111_320, lon: PUNE.lng + (x + dx) / (111_320 * Math.cos((PUNE.lat * Math.PI) / 180)) };
+    });
+    return { id, tags: { building: 'yes' }, geometry: ring };
+  };
+
+  it('stand at the angle and size they are on the map', () => {
+    for (const degrees of [0, 17, -30, 44]) {
+      const [b] = cityFromMap([outline(1, 40, -60, 36, 14, degrees)], PUNE).locations;
+      const { width, depth, angle } = getEffectiveDimensions(b);
+      expect(angle * 180 / Math.PI).toBeCloseTo(degrees, 0);
+      expect(width).toBeCloseTo(36, 0);
+      expect(depth).toBeCloseTo(14, 0);
+    }
+    // Past 45 degrees it is the same shape counted from its other side.
+    const [steep] = cityFromMap([outline(1, 40, -60, 36, 14, 70)], PUNE).locations;
+    expect(steep.design).toMatchObject({ angle: -20 });
+    expect(steep.design!.depth).toBeCloseTo(36, 0);
+  });
+
+  it('keep a terrace on a slant whole, wall to wall', () => {
+    const row = [0, 1, 2, 3, 4].map(i => {
+      const [dx, dz] = turned(Math.PI / 6, i * 12, 0);
+      return outline(i + 1, dx, dz, 12, 16, 30);
+    });
+    const { locations } = cityFromMap(row, PUNE);
+    expect(locations).toHaveLength(5);
+    for (const l of locations) {
+      expect(getEffectiveDimensions(l).depth).toBeCloseTo(16, 0);
+      expect(findCollision(footprintOf(l), locations.filter(o => o !== l), 0)).toBeNull();
+    }
   });
 });
 

@@ -1,7 +1,8 @@
 import type { Location, Road, ZoneType } from '../types/city';
 import { corridorSection } from '../utils/corridor';
-import { DESIGN_LIMITS } from '../utils/buildingDimensions';
+import { DESIGN_LIMITS, turned } from '../utils/buildingDimensions';
 import { findCollision, footprintOf, maxDimensionsFor } from '../utils/buildingCollision';
+import { squareTo } from '../utils/plots';
 import { DRAWN_ONLY, streetProblems } from '../utils/drawStreet';
 import { buildingOn, nearestOnStreet, PlanPoint, simplify, streetKeepOuts, streetLength } from '../utils/streets';
 import type { Site } from './terrainTiles';
@@ -22,8 +23,10 @@ export const OSM_CREDIT = '© OpenStreetMap contributors';
 /** Half the width of the square brought in, metres: about a walkable district. */
 export const IMPORT_HALF = 500;
 /** The viewer draws every building in detail, so the largest are kept. */
-const MAX_BUILDINGS = 220;
-const MAX_STREETS = 60;
+const MAX_BUILDINGS = 600;
+const MAX_STREETS = 100;
+/** Houses in a terrace share a wall. This much between them keeps the two from flickering. */
+const PARTY_GAP = 1;
 /** A building further than this from any street kept belongs to one that was not. */
 const NEAR_STREET = 45;
 /** Metres of street worth keeping on their own. */
@@ -371,7 +374,7 @@ function buildingsFrom(shapes: Array<{ way: MapWay; outline: PlanPoint[] }>, roa
   const heights = sized.map(s => storeys(s.way.tags ?? {})).filter((n): n is number => n !== null).sort((a, b) => a - b);
   const typical = heights.length >= 5 ? heights[heights.length >> 1] : 2;
 
-  for (const { way, x, z, width, depth } of sized) {
+  for (const { way, x, z, width, depth, angle } of sized) {
     if (out.length >= MAX_BUILDINGS) break;
     if (width < min && depth < min) continue;
     const tags = way.tags ?? {};
@@ -379,15 +382,24 @@ function buildingsFrom(shapes: Array<{ way: MapWay; outline: PlanPoint[] }>, roa
     const location: Location = {
       id: `osm-w${way.id}`, name: tags.name || tags['addr:housename'] || `${type} ${out.length + 1}`,
       type, position: [round(x), 0, round(z)], description: '', zone: ZONE[type], color: COLOUR[type],
-      design: { width: clampSize(width), depth: clampSize(depth), floors: storeys(tags) ?? typical }
+      design: { width: clampSize(width), depth: clampSize(depth), angle, floors: storeys(tags) ?? typical }
     };
-    // Pull the walls in where it meets a street or a neighbour; what still
-    // does not fit is a building somebody has already been given the land of.
-    const limits = maxDimensionsFor(location, out, taken);
-    location.design!.width = Math.min(location.design!.width!, limits.width);
-    location.design!.depth = Math.min(location.design!.depth!, limits.depth);
-    if (buildingOn(taken, [location]) || findCollision(footprintOf(location), out)) continue;
-    out.push(location);
+    /*
+      Pull the walls in where it meets a street or a neighbour, by whichever of
+      width and depth leaves more of it; what still does not fit is a building
+      somebody has already been given the land of.
+    */
+    const reach = Math.hypot(DESIGN_LIMITS.width.max, DESIGN_LIMITS.depth.max);
+    const land = taken.filter(k => Math.abs(k.x - x) < reach && Math.abs(k.z - z) < reach);
+    const beside = out.filter(l => Math.abs(l.position[0] - x) < reach && Math.abs(l.position[2] - z) < reach);
+    const cut = (...axes: Array<'width' | 'depth'>) => axes.reduce((l, axis) => ({
+      ...l, design: { ...l.design, [axis]: Math.min(l.design![axis]!, maxDimensionsFor(l, beside, land, PARTY_GAP)[axis]) }
+    }), location);
+    const area = ({ design }: Location) => design!.width! * design!.depth!;
+    const fitted = [cut('width', 'depth'), cut('depth', 'width')]
+      .filter(l => !buildingOn(land, [l]) && !findCollision(footprintOf(l), beside, PARTY_GAP))
+      .sort((a, b) => area(b) - area(a))[0];
+    if (fitted) out.push(fitted);
   }
   return out;
 }
@@ -397,29 +409,33 @@ const clampSize = (n: number) =>
   round(Math.max(DESIGN_LIMITS.width.min, Math.min(DESIGN_LIMITS.width.max, n)));
 
 /**
- * The upright rectangle with the same middle and area as an outline.
+ * The rectangle that stands for an outline: turned as it is, with the same
+ * middle and area.
  *
- * Buildings here stand square to the map, so a slanted one's bounding box would
- * be up to twice its real size; it is scaled back to the ground it covers.
+ * The tightest box round a shape always lies along one of its sides, so each
+ * side is tried. An L or a courtyard fills only part of its box, which is then
+ * scaled back to the ground really covered.
  */
-function blockOf(outline: PlanPoint[]): { x: number; z: number; width: number; depth: number } {
+function blockOf(outline: PlanPoint[]): { x: number; z: number; width: number; depth: number; angle: number } {
   let twice = 0, cx = 0, cz = 0;
+  let best = { width: Infinity, depth: Infinity, angle: 0 };
   outline.forEach(([x0, z0], i) => {
     const [x1, z1] = outline[(i + 1) % outline.length];
     const cross = x0 * z1 - x1 * z0;
     twice += cross; cx += (x0 + x1) * cross; cz += (z0 + z1) * cross;
+    if (x0 === x1 && z0 === z1) return;
+    const angle = squareTo(x1 - x0, z1 - z0);
+    const own = outline.map(([x, z]) => turned((-angle * Math.PI) / 180, x, z));
+    const [width, depth] = [0, 1].map(axis => Math.max(...own.map(p => p[axis])) - Math.min(...own.map(p => p[axis])));
+    if (width * depth < best.width * best.depth - 0.01) best = { width, depth, angle };
   });
-  const xs = outline.map(p => p[0]);
-  const zs = outline.map(p => p[1]);
-  const width = Math.max(...xs) - Math.min(...xs);
-  const depth = Math.max(...zs) - Math.min(...zs);
-  const box = width * depth;
+  const box = best.width * best.depth;
   const shrink = box > 0 ? Math.sqrt(Math.min(1, Math.abs(twice) / 2 / box)) : 1;
   const middle = Math.abs(twice) < 1e-6;
+  const mean = (axis: 0 | 1) => outline.reduce((n, p) => n + p[axis], 0) / outline.length;
   return {
-    x: middle ? xs.reduce((a, b) => a + b, 0) / xs.length : cx / (3 * twice),
-    z: middle ? zs.reduce((a, b) => a + b, 0) / zs.length : cz / (3 * twice),
-    width: width * shrink, depth: depth * shrink
+    x: middle ? mean(0) : cx / (3 * twice), z: middle ? mean(1) : cz / (3 * twice),
+    width: best.width * shrink, depth: best.depth * shrink, angle: best.angle
   };
 }
 

@@ -4,7 +4,7 @@ import {
   buildTripGraph, shortestRoute, shortestRoutesFrom, tripEnds, buildTrips,
   toDrivablePath, buildDrivablePaths, sampleByFlow, pathLength, advanceAlongTrip,
   nextTripFrom, BACKGROUND_CHURN, DETERRENCE_HALF_DISTANCE, DrivablePath,
-  tripsToDrivablePaths, legAt
+  tripsToDrivablePaths, legAt, zonesOf
 } from './tripModel';
 import { buildRoadNetwork } from './roadNetwork';
 import { buildingCapacity } from './cityMetrics';
@@ -18,6 +18,25 @@ const chain = () => {
   const roads = [link('ab', 'a', 'b'), link('bc', 'b', 'c')];
   return { locations, roads, network: buildRoadNetwork(locations, roads, {}) };
 };
+
+describe('zonesOf', () => {
+  it('leaves a small city as it is', () => {
+    const { locations, network } = chain();
+    const ends = tripEnds(locations, 8);
+    expect(zonesOf(ends, locations, buildTripGraph(network))).toBe(ends);
+  });
+
+  it('gathers a large one without losing a trip', () => {
+    const locations = Array.from({ length: 600 }, (_, i) => at(`l${i}`, (i % 30) * 25, Math.floor(i / 30) * 25));
+    const ends = locations.map((l, i) => ({ id: l.id, production: 1 + (i % 7), attraction: 1 + (i % 5) }));
+    const graph = new Map(locations.map(l => [l.id, []]));
+    const zones = zonesOf(ends, locations, graph);
+    const total = (list: typeof ends) => list.reduce((n, e) => [n[0] + e.production, n[1] + e.attraction], [0, 0]);
+
+    expect(zones.length).toBeLessThanOrEqual(150);
+    expect(total(zones)).toEqual(total(ends));
+  });
+});
 
 describe('pathLength', () => {
   it('sums the segments', () => {

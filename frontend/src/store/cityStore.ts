@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import { Location, Road, ZoneType, BuildingDesign } from '../types/city';
 import { localRepo, newId } from '../lib/localRepo';
-import { clampDesignToNeighbours, isPlacementClear } from '../utils/buildingCollision';
-import { PlanPoint, streetKeepOuts, streetLength } from '../utils/streets';
+import { clampDesignToNeighbours, footprintOf, footprintsIntersect, isPlacementClear } from '../utils/buildingCollision';
+import { buildingOn, PlanPoint, streetKeepOuts, streetLength } from '../utils/streets';
 import { editProblem, streetProblem, streetProblems, TOO_SHORT } from '../utils/drawStreet';
 import { carryStyles, cornersOf, reshapeStreet, roundCorners, splitStreet } from '../utils/editStreet';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
@@ -186,7 +186,7 @@ interface CityStore {
   buildingTypeToPlace: Location['type'] | null;
   setBuildingTypeToPlace: (type: Location['type'] | null) => void;
   /** `size` when it is built smaller than its type usually is. */
-  addBuilding: (position: [number, number, number], name: string, size?: { width: number; depth: number }) => Promise<void>;
+  addBuilding: (position: [number, number, number], name: string, size?: { width: number; depth: number; angle?: number }) => Promise<void>;
   removeLocation: (locationId: string) => Promise<void>;
   /** Apply design edits (footprint, floors, colour, roof) to a building. */
   updateLocationDesign: (locationId: string, design: Partial<BuildingDesign>) => void;
@@ -504,7 +504,7 @@ export const useCityStore = create<CityStore>((set, get) => ({
       description: `New ${buildingTypeToPlace.toLowerCase()} in the city.`,
       color: BUILDING_TYPE_COLORS[buildingTypeToPlace] ?? '#60a5fa',
       zone,
-      ...(size ? { design: { width: size.width, depth: size.depth } } : {})
+      ...(size ? { design: { width: size.width, depth: size.depth, ...(size.angle ? { angle: size.angle } : {}) } } : {})
     };
 
     // Clear placement mode straight away so a double-click can't place twice
@@ -548,21 +548,32 @@ export const useCityStore = create<CityStore>((set, get) => ({
     const target = locations.find(l => l.id === locationId);
     if (!target) return;
 
-    // Backstop against overlap. The editor already caps its sliders, but the
-    // store is the source of truth and must not be drivable into a state where
-    // two buildings, or a building and a street, occupy the same ground.
-    const fitted = clampDesignToNeighbours(target, locations, {
-      width: design.width,
-      depth: design.depth
-    }, streetKeepOuts(roads));
-
-    const nextDesign = {
-      ...target.design,
-      ...design,
-      ...(design.width != null ? { width: fitted.width } : {}),
-      ...(design.depth != null ? { depth: fitted.depth } : {})
-    };
+    /*
+      Backstop against overlap. The editor already caps its sliders, but the
+      store is the source of truth and must not be drivable into a state where
+      two buildings, or a building and a street, occupy the same ground.
+      Buildings off a real map may stand closer than that already, so one is
+      never cut below the size it has, and may turn where it stands as long as
+      it comes no closer than the gap to anything it was clear of, and into
+      nothing it was not already in.
+    */
+    const nextDesign = { ...target.design, ...design };
     const updated = { ...target, design: nextDesign };
+    const land = streetKeepOuts(roads);
+    if ('width' in design || 'depth' in design) {
+      // Of the size it will be drawn: clearing a size goes back to the type's own.
+      const wanted = getEffectiveDimensions(updated);
+      const fitted = clampDesignToNeighbours(target, locations, wanted, land);
+      for (const axis of ['width', 'depth'] as const) {
+        if (axis in design && fitted[axis] < wanted[axis]) nextDesign[axis] = fitted[axis];
+      }
+    }
+    if (design.angle != null) {
+      const [before, after] = [footprintOf(target), footprintOf(updated)];
+      const runsInto = locations.some(l => l.id !== locationId && [undefined, 0].some(gap =>
+        footprintsIntersect(after, footprintOf(l), gap) && !footprintsIntersect(before, footprintOf(l), gap)));
+      if (runsInto || (buildingOn(land, [updated]) && !buildingOn(land, [target]))) return;
+    }
 
     // Update state synchronously so the scene and the analytics respond as the
     // user drags a slider.

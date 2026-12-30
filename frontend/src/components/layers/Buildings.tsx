@@ -41,24 +41,24 @@ function Buildings({ buildings }: { buildings: Location[] }) {
     const hips: Placed[] = [];
 
     for (const location of buildings) {
-      const { width, height, depth } = getEffectiveDimensions(location);
+      const { width, height, depth, angle } = getEffectiveDimensions(location);
       const [x, , z] = location.position;
       const ground = groundLevelFor(location);
       const top = ground + PLINTH + height;
       const colour = wallColour(location);
       const wall = (y: number, sx: number, sy: number, sz: number) => {
-        walls.push({ matrix: place([x, y, z], 0, [sx, sy, sz]), colour });
+        walls.push({ matrix: place([x, y, z], angle, [sx, sy, sz]), colour });
         owners.push(location);
       };
 
       // Slightly wider than the walls, so the building is seated in the grass.
-      plinths.push({ matrix: place([x, ground + PLINTH / 2, z], 0, [width + 2.5, PLINTH, depth + 2.5]) });
+      plinths.push({ matrix: place([x, ground + PLINTH / 2, z], angle, [width + 2.5, PLINTH, depth + 2.5]) });
       wall(ground + PLINTH + height / 2, width, height, depth);
 
       const roof = location.design?.roof;
       if (roof === 'pitched') {
         const spread = Math.max(width, depth) * 0.72;
-        hips.push({ matrix: place([x, top + width * 0.22, z], 0, [spread, width * 0.45, spread]) });
+        hips.push({ matrix: place([x, top + width * 0.22, z], angle, [spread, width * 0.45, spread]) });
       } else if (roof === 'stepped') {
         // Two setbacks, the classic tiered silhouette.
         wall(top + 1.6, width * 0.78, 3.2, depth * 0.78);
@@ -118,9 +118,9 @@ function Buildings({ buildings }: { buildings: Location[] }) {
 
 /** Light added over one building's walls, and a ring round it once selected. */
 function Highlight({ location, selected }: { location: Location; selected: boolean }) {
-  const { width, height, depth } = getEffectiveDimensions(location);
+  const { width, height, depth, angle } = getEffectiveDimensions(location);
   return (
-    <group position={[location.position[0], groundLevelFor(location), location.position[2]]}>
+    <group position={[location.position[0], groundLevelFor(location), location.position[2]]} rotation={[0, angle, 0]}>
       <mesh geometry={BOX} position={[0, height / 2 + PLINTH, 0]} scale={[width, height, depth]} raycast={() => null} dispose={null}>
         <meshBasicMaterial
           color={selected ? '#38bdf8' : '#7dd3fc'} opacity={selected ? 0.55 : 0.25}

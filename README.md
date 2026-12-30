@@ -59,7 +59,7 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 - Rain and snow cut road capacity by Highway Capacity Manual adjustment factors.
 
 **Buildings, land and sun**
-- Design buildings: floors, footprint, facade and roof. Collision checks keep footprints and road corridors clear, and a solver finds the largest building that fits a plot.
+- Design buildings: floors, footprint, angle, facade and roof. Collision checks keep footprints and road corridors clear, and a solver finds the largest building that fits a plot.
 - Each building is checked against a zoning code for floor area, height, cover and setbacks on its own plot.
 - The sun sits where it really is for the site, date and hour, so shadows are the ones a building would cast.
 
@@ -276,7 +276,7 @@ Notable suites:
 - The map says where water is, not how deep. River depth, bank height and bridge clearance are assumed, so this is not a flood model.
 - The zoning rules are a generic code, not any city's regulations.
 - Projects live in the browser's storage. Clearing site data clears them too, so export the ones that matter.
-- A map import is a starting point: streets that would put two junctions within 30 m are left out, at most 60 streets and 220 buildings are kept, and slanted buildings are drawn square to the map.
+- A map import is a starting point: streets that would put two junctions within 30 m are left out, which costs an old town about a quarter of its street length and a grid city next to nothing. At most 100 streets and the 600 largest buildings are kept, and each building is drawn as the rectangle that fits it best, turned the way it really stands.
 
 ---
 

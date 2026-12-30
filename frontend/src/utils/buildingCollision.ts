@@ -1,52 +1,39 @@
 import { Location } from '../types/city';
-import { getEffectiveDimensions, getBuildingDimensions, DESIGN_LIMITS } from './buildingDimensions';
+import { getEffectiveDimensions, getBuildingDimensions, DESIGN_LIMITS, turned } from './buildingDimensions';
 import { waterDepthAt } from './terrain';
 
 /**
  * Footprint collision.
  *
- * Buildings are axis-aligned boxes centred on their position, so overlap is a
- * plain rectangle intersection test. Nothing enforced this before: the design
- * editor let width and depth grow to their absolute limits regardless of what
- * stood next door, and placement would happily drop a new building on top of an
- * existing one.
+ * Buildings are rectangles centred on their position and turned to any angle.
+ * Two are apart if a line square to one of their sides passes between them.
  */
 
 /** Minimum space left between two buildings, for access and daylight. */
 export const MIN_BUILDING_GAP = 6;
 
 export interface Footprint {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  /** Radians about Y. */
+  angle: number;
 }
 
 export function footprintOf(
   location: Pick<Location, 'id' | 'type' | 'design' | 'position'>
 ): Footprint {
-  const { width, depth } = getEffectiveDimensions(location);
-  const [x, , z] = location.position;
-  return {
-    minX: x - width / 2,
-    maxX: x + width / 2,
-    minZ: z - depth / 2,
-    maxZ: z + depth / 2
-  };
+  const { width, depth, angle } = getEffectiveDimensions(location);
+  return { x: location.position[0], z: location.position[2], width, depth, angle };
 }
 
-/** Footprint for a hypothetical building of `type` at `position`. */
-export function footprintAt(
-  position: [number, number, number],
-  width: number,
-  depth: number
-): Footprint {
-  return {
-    minX: position[0] - width / 2,
-    maxX: position[0] + width / 2,
-    minZ: position[2] - depth / 2,
-    maxZ: position[2] + depth / 2
-  };
+/** The four corners of a footprint, `margin` outside it, in order round it. */
+export function footprintCorners({ x, z, width, depth, angle }: Footprint, margin = 0): Array<[number, number]> {
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => {
+    const [dx, dz] = turned(angle, i * (width / 2 + margin), j * (depth / 2 + margin));
+    return [x + dx, z + dz];
+  });
 }
 
 /**
@@ -54,9 +41,8 @@ export function footprintAt(
  * plane. Zero when the point is inside it.
  */
 export function distanceToFootprint(x: number, z: number, box: Footprint): number {
-  const dx = Math.max(box.minX - x, 0, x - box.maxX);
-  const dz = Math.max(box.minZ - z, 0, z - box.maxZ);
-  return Math.hypot(dx, dz);
+  const [dx, dz] = turned(-box.angle, x - box.x, z - box.z);
+  return Math.hypot(Math.max(Math.abs(dx) - box.width / 2, 0), Math.max(Math.abs(dz) - box.depth / 2, 0));
 }
 
 /** Distance from a point to the closest building, or Infinity if there are none. */
@@ -73,12 +59,13 @@ export function distanceToNearestBuilding(
 }
 
 export function footprintsIntersect(a: Footprint, b: Footprint, gap = MIN_BUILDING_GAP): boolean {
-  return (
-    a.minX - gap < b.maxX &&
-    a.maxX + gap > b.minX &&
-    a.minZ - gap < b.maxZ &&
-    a.maxZ + gap > b.minZ
-  );
+  /** How far a footprint reaches from its middle along a direction. */
+  const reach = ({ width, depth, angle }: Footprint, nx: number, nz: number) => {
+    const [across, along] = turned(-angle, nx, nz);
+    return (Math.abs(across) * width + Math.abs(along) * depth) / 2;
+  };
+  return [a, b].every(({ angle }) => [turned(angle, 1, 0), turned(angle, 0, 1)].every(([nx, nz]) =>
+    Math.abs((b.x - a.x) * nx + (b.z - a.z) * nz) < reach(a, nx, nz) + reach(b, nx, nz) + gap - 1e-9));
 }
 
 /** The first building `footprint` collides with, or null if the spot is clear. */
@@ -100,15 +87,13 @@ export function isPlacementClear(
   others: Location[],
   /** Land taken by streets, from `streetKeepOuts`. */
   keepOut: KeepOut[] = [],
-  /** The type's own footprint unless it is built smaller. */
-  { width, depth }: { width: number; depth: number } = getBuildingDimensions(type)
+  /** The type's own footprint unless it is built smaller, and its angle in degrees. */
+  { width, depth, angle = 0 }: { width: number; depth: number; angle?: number } = getBuildingDimensions(type)
 ): boolean {
   // Nor in the river: the corners and the middle all have to be on dry land.
   const [x, , z] = position;
-  const wet = [[0, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]]
-    .some(([i, j]) => waterDepthAt(x + (i * width) / 2, z + (j * depth) / 2) > 0);
-  if (wet) return false;
-  const box = footprintAt(position, width, depth);
+  const box: Footprint = { x, z, width, depth, angle: (angle * Math.PI) / 180 };
+  if ([[x, z], ...footprintCorners(box)].some(([px, pz]) => waterDepthAt(px, pz) > 0)) return false;
   if (keepOut.some(k => distanceToFootprint(k.x, k.z, box) < k.radius)) return false;
   return findCollision(box, others) === null;
 }
@@ -137,6 +122,9 @@ export interface KeepOut {
  * you depends on your own extent — so each is solved against the *current*
  * value of the other. That matches how the editor is used: one slider at a time.
  *
+ * Found by trying sizes, halving the range each time: a wall only ever gets
+ * nearer to what it will hit, and one test then serves every angle.
+ *
  * @param keepOut road corridors and roundabouts, from `roadKeepOuts`.
  */
 export function maxDimensionsFor(
@@ -145,87 +133,45 @@ export function maxDimensionsFor(
   keepOut: KeepOut[] = [],
   gap = MIN_BUILDING_GAP
 ): { width: number; depth: number } {
-  const current = getEffectiveDimensions(location);
-  const [x, , z] = location.position;
+  const current = footprintOf(location);
+  const furthest = Math.hypot(DESIGN_LIMITS.width.max, DESIGN_LIMITS.depth.max) / 2;
+  const near = (x: number, z: number, reach: number) =>
+    Math.hypot(x - current.x, z - current.z) < furthest + reach;
+  const boxes = others.filter(o => o.id !== location.id).map(footprintOf)
+    .filter(b => near(b.x, b.z, Math.hypot(b.width, b.depth) / 2 + gap * 2));
+  const circles = keepOut.filter(k => near(k.x, k.z, k.radius));
 
-  const neighbours = others.filter(o => o.id !== location.id);
-
-  let maxHalfWidth = DESIGN_LIMITS.width.max / 2;
-  let maxHalfDepth = DESIGN_LIMITS.depth.max / 2;
-
-  for (const other of neighbours) {
-    const box = footprintOf(other);
-    const otherHalfWidth = (box.maxX - box.minX) / 2;
-    const otherHalfDepth = (box.maxZ - box.minZ) / 2;
-    const otherX = (box.minX + box.maxX) / 2;
-    const otherZ = (box.minZ + box.maxZ) / 2;
-
-    const dx = Math.abs(x - otherX);
-    const dz = Math.abs(z - otherZ);
-
-    // Widening only hits this neighbour if we already overlap it in Z.
-    const overlapsInZ = dz < current.depth / 2 + otherHalfDepth + gap;
-    if (overlapsInZ) {
-      maxHalfWidth = Math.min(maxHalfWidth, dx - otherHalfWidth - gap);
+  const largest = (axis: 'width' | 'depth') => {
+    let fits: number = DESIGN_LIMITS[axis].min;
+    let tooBig = DESIGN_LIMITS[axis].max + 1;
+    while (tooBig - fits > 1) {
+      const size = (fits + tooBig) >> 1;
+      const box = { ...current, [axis]: size };
+      const clear = !boxes.some(b => footprintsIntersect(box, b, gap)) &&
+        !circles.some(k => distanceToFootprint(k.x, k.z, box) < k.radius - 1e-9);
+      if (clear) fits = size; else tooBig = size;
     }
-
-    const overlapsInX = dx < current.width / 2 + otherHalfWidth + gap;
-    if (overlapsInX) {
-      maxHalfDepth = Math.min(maxHalfDepth, dz - otherHalfDepth - gap);
-    }
-  }
-
-  /*
-    Road circles are solved exactly rather than approximated by a box either
-    way round: the nearest point of the footprint must stay `radius` from the
-    circle's centre. Inverting `distanceToFootprint` for one axis at a time
-    gives the limit directly, with no slack lost on a diagonal road and none
-    wrongly taken from a long thin building.
-  */
-  for (const o of keepOut) {
-    const dx = Math.abs(x - o.x);
-    const dz = Math.abs(z - o.z);
-
-    // How far the footprint already sticks out past the circle on the *other*
-    // axis; if that alone clears the radius, this axis is unconstrained.
-    const beyondZ = Math.max(dz - current.depth / 2, 0);
-    if (beyondZ < o.radius) {
-      maxHalfWidth = Math.min(
-        maxHalfWidth, dx - Math.sqrt(o.radius ** 2 - beyondZ ** 2)
-      );
-    }
-
-    const beyondX = Math.max(dx - current.width / 2, 0);
-    if (beyondX < o.radius) {
-      maxHalfDepth = Math.min(
-        maxHalfDepth, dz - Math.sqrt(o.radius ** 2 - beyondX ** 2)
-      );
-    }
-  }
-
-  return {
-    width: Math.max(DESIGN_LIMITS.width.min, Math.floor(maxHalfWidth * 2)),
-    depth: Math.max(DESIGN_LIMITS.depth.min, Math.floor(maxHalfDepth * 2))
+    return fits;
   };
+  return { width: largest('width'), depth: largest('depth') };
 }
 
 /**
- * Nudge a proposed footprint size down until it fits.
+ * Nudge a proposed footprint size down until it fits, though never below the
+ * size the building already is.
  * Used as a backstop in the store so state can't be driven into an overlap even
  * if a caller ignores the limits the UI advertises.
  */
 export function clampDesignToNeighbours(
   location: Location,
   others: Location[],
-  proposed: { width?: number; depth?: number },
-  keepOut: KeepOut[] = [],
-  gap = MIN_BUILDING_GAP
-): { width?: number; depth?: number } {
-  const limits = maxDimensionsFor(location, others, keepOut, gap);
-  const out: { width?: number; depth?: number } = {};
-
-  if (proposed.width != null) out.width = Math.min(proposed.width, limits.width);
-  if (proposed.depth != null) out.depth = Math.min(proposed.depth, limits.depth);
-
-  return out;
+  proposed: { width: number; depth: number },
+  keepOut: KeepOut[] = []
+): { width: number; depth: number } {
+  const limits = maxDimensionsFor(location, others, keepOut);
+  const now = getEffectiveDimensions(location);
+  return {
+    width: Math.min(proposed.width, Math.max(now.width, limits.width)),
+    depth: Math.min(proposed.depth, Math.max(now.depth, limits.depth))
+  };
 }

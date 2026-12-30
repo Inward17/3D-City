@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { RotateCcw, AlertTriangle } from 'lucide-react';
 import { useCityStore } from '../store/cityStore';
+import { useRoadNetwork } from '../hooks/useRoadNetwork';
 import { maxDimensionsFor, MIN_BUILDING_GAP } from '../utils/buildingCollision';
 import { maxBuildableSize } from '../utils/roadNetwork';
 import { Location, RoofStyle } from '../types/city';
@@ -41,12 +42,29 @@ function Slider({
   suffix: string;
   onChange: (v: number) => void;
 }) {
+  /*
+    The handle moves at once and the city follows when the browser is next
+    free. Rebuilding a city of 600 buildings takes longer than the gap between
+    two steps, and doing it for every step left the slider seconds behind.
+  */
+  const [moved, setMoved] = useState<number | null>(null);
+  const waiting = useRef(0);
+  const shown = moved ?? value;
+  const move = (v: number) => {
+    setMoved(v);
+    window.clearTimeout(waiting.current);
+    waiting.current = window.setTimeout(() => {
+      onChange(v);
+      setMoved(null);
+    });
+  };
+
   return (
     <div>
       <div className="mb-1 flex items-baseline justify-between">
         <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{label}</span>
         <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
-          {value}{suffix}
+          {shown}{suffix}
         </span>
       </div>
       <input
@@ -54,8 +72,8 @@ function Slider({
         min={min}
         max={max}
         step={step}
-        value={value}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
+        value={shown}
+        onChange={(e) => move(parseFloat(e.target.value))}
         className="slider w-full cursor-pointer"
         aria-label={label}
       />
@@ -69,6 +87,7 @@ export function BuildingDesigner({ location }: { location: Location }) {
   const roads = useCityStore(s => s.roads);
 
   const crossingStyles = useCityStore(s => s.crossingStyles);
+  const network = useRoadNetwork(locations, roads);
   const dims = getEffectiveDimensions(location);
 
   /*
@@ -79,26 +98,26 @@ export function BuildingDesigner({ location }: { location: Location }) {
   const othersKey = useMemo(
     () => locations
       .filter(l => l.id !== location.id)
-      .map(l => `${l.id}@${l.position[0]},${l.position[2]}:${l.design?.width ?? ''}x${l.design?.depth ?? ''}`)
+      .map(l => `${l.id}@${l.position[0]},${l.position[2]}:${l.design?.width ?? ''}x${l.design?.depth ?? ''}/${l.design?.angle ?? ''}`)
       .join('|'),
     [locations, location.id]
   );
 
   /*
-    Solving the buildable size lays out the whole street network, so it is
-    kept off the drag path. Each axis' cap depends on the *other* axis and never
+    Solving the buildable size measures against every street, so it is kept
+    off the drag path. Each axis' cap depends on the *other* axis and never
     on itself, so dragging Width re-solves only Depth's cap — the slider you are
     holding never moves underneath you.
   */
   /* eslint-disable react-hooks/exhaustive-deps -- deps are deliberately narrower
      than the closure: see the two comments above. */
   const maxWidth = useMemo(
-    () => maxBuildableSize(location, locations, roads, crossingStyles).width,
-    [location.id, dims.depth, othersKey, roads, crossingStyles]
+    () => maxBuildableSize(location, locations, network).width,
+    [location.id, dims.depth, dims.angle, othersKey, roads, crossingStyles]
   );
   const maxDepth = useMemo(
-    () => maxBuildableSize(location, locations, roads, crossingStyles).depth,
-    [location.id, dims.width, othersKey, roads, crossingStyles]
+    () => maxBuildableSize(location, locations, network).depth,
+    [location.id, dims.width, dims.angle, othersKey, roads, crossingStyles]
   );
   /* eslint-enable react-hooks/exhaustive-deps */
 
@@ -158,6 +177,15 @@ export function BuildingDesigner({ location }: { location: Location }) {
         max={fit.depth}
         suffix=" m"
         onChange={(depth) => updateLocationDesign(location.id, { depth })}
+      />
+
+      <Slider
+        label="Angle"
+        value={Math.round(design.angle ?? 0)}
+        min={DESIGN_LIMITS.angle.min}
+        max={DESIGN_LIMITS.angle.max}
+        suffix="°"
+        onChange={(angle) => updateLocationDesign(location.id, { angle })}
       />
 
       {/* Say why the sliders stop short, rather than just feeling stuck. */}

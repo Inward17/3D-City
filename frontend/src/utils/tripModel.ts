@@ -7,6 +7,7 @@ import { FREE_FLOW_SPEED } from './scale';
 import { corridorSection, levelAtNearest } from './corridor';
 import { streetLength } from './streets';
 import { DriveOn } from './drivingSide';
+import { Heap } from './heap';
 
 /**
  * Trips.
@@ -122,23 +123,20 @@ export function shortestRoute(graph: TripGraph, from: string, to: string): Route
  * Building an OD matrix needs one of these per origin rather than one search
  * per pair, which is the difference between O(n · E log V) and O(n² · E log V).
  */
-export function shortestRoutesFrom(graph: TripGraph, from: string): Map<string, Route> {
+export function shortestRoutesFrom(
+  graph: TripGraph, from: string,
+  /** The only places a route is wanted to, if not everywhere. */
+  wanted?: { has(node: string): boolean }
+): Map<string, Route> {
   const best = new Map<string, number>([[from, 0]]);
   const previous = new Map<string, { node: string; edge: GraphEdge }>();
   const settled = new Set<string>();
 
-  // Linear scan for the nearest unsettled node. A binary heap would be faster,
-  // but city graphs here are tens of nodes, not thousands.
-  for (;;) {
-    let current: string | null = null;
-    let currentCost = Infinity;
-    for (const [node, cost] of best) {
-      if (!settled.has(node) && cost < currentCost) {
-        current = node;
-        currentCost = cost;
-      }
-    }
-    if (current === null) break;
+  const waiting = new Heap<string>();
+  waiting.push(0, from);
+  while (waiting.size > 0) {
+    const { cost: currentCost, item: current } = waiting.pop();
+    if (settled.has(current)) continue;
     settled.add(current);
 
     for (const edge of graph.get(current) ?? []) {
@@ -146,6 +144,7 @@ export function shortestRoutesFrom(graph: TripGraph, from: string): Map<string, 
       if (cost < (best.get(edge.to) ?? Infinity)) {
         best.set(edge.to, cost);
         previous.set(edge.to, { node: current, edge });
+        waiting.push(cost, edge.to);
       }
     }
   }
@@ -153,7 +152,7 @@ export function shortestRoutesFrom(graph: TripGraph, from: string): Map<string, 
   const routes = new Map<string, Route>();
 
   for (const [node, time] of best) {
-    if (node === from) continue;
+    if (node === from || (wanted && !wanted.has(node))) continue;
 
     const legs: Route['legs'] = [];
     const nodes: string[] = [node];
@@ -203,6 +202,44 @@ export function tripEnds(locations: Location[], hour: number): TripEnd[] {
   });
 }
 
+/** Buildings a city may have before neighbours start to share their trips. */
+const MAX_ZONES = 150;
+
+/**
+ * Trip ends gathered into zones, as traffic models do with a district.
+ *
+ * Every pair of ends is a journey to route, so an imported town of 600
+ * buildings would have 360,000. Past `MAX_ZONES`, each building's trips are
+ * counted at the busiest one close by. None are lost; they join the street a
+ * few doors along.
+ */
+export function zonesOf(ends: TripEnd[], locations: Location[], graph: TripGraph): TripEnd[] {
+  if (ends.length <= MAX_ZONES) return ends;
+  const at = new Map(locations.map(l => [l.id, l.position]));
+  // Only somewhere on a street can stand for its neighbours.
+  const byWeight = ends.filter(e => graph.has(e.id))
+    .sort((a, b) => b.production + b.attraction - a.production - a.attraction);
+
+  for (let reach = 30; ; reach *= 1.25) {
+    const zones: TripEnd[] = [];
+    for (const end of byWeight) {
+      const [x, , z] = at.get(end.id)!;
+      let nearest: TripEnd | null = null;
+      let distance = reach;
+      for (const zone of zones) {
+        const [zx, , zz] = at.get(zone.id)!;
+        const d = Math.hypot(zx - x, zz - z);
+        if (d < distance) { nearest = zone; distance = d; }
+      }
+      if (nearest) {
+        nearest.production += end.production;
+        nearest.attraction += end.attraction;
+      } else zones.push({ ...end });
+    }
+    if (zones.length <= MAX_ZONES) return zones;
+  }
+}
+
 export interface Trip {
   fromId: string;
   toId: string;
@@ -232,7 +269,7 @@ export function buildTrips(
   for (const origin of ends) {
     if (origin.production <= 0) continue;
 
-    const routes = shortestRoutesFrom(graph, origin.id);
+    const routes = shortestRoutesFrom(graph, origin.id, attractionOf);
     if (routes.size === 0) continue;
 
     // Deterrence: halves at DETERRENCE_HALF_DISTANCE, so nearby destinations

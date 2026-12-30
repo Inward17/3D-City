@@ -251,9 +251,9 @@ export function Terrain() {
       {isPlacingBuilding && ghost && (
         <group position={[
           ghost.position[0],
-          groundLevelFor({ position: ghost.position, design: { width: dims.w, depth: dims.d } }),
+          groundLevelFor({ position: ghost.position, design: { width: dims.w, depth: dims.d, angle: ghost.angle } }),
           ghost.position[2]
-        ]}>
+        ]} rotation={[0, ((ghost.angle ?? 0) * Math.PI) / 180, 0]}>
           <mesh position={[0, dims.h / 2, 0]}>
             <boxGeometry args={[dims.w, dims.h, dims.d]} />
             <meshStandardMaterial

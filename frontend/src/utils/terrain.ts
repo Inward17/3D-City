@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createNoise2D } from 'simplex-noise';
 import seedrandom from 'seedrandom';
+import { turned } from './buildingDimensions';
 import { carveWater, Waterscape, WaterBody } from './water';
 
 /**
@@ -693,13 +694,13 @@ export function placeOnGround(
  * air.
  */
 export function groundLevelFor(
-  location: { position: [number, number, number]; design?: { width?: number; depth?: number } },
+  location: { position: [number, number, number]; design?: { width?: number; depth?: number; angle?: number } },
   fallbackSize = 20
 ): number {
   const [x, , z] = location.position;
   const width = location.design?.width ?? fallbackSize;
   const depth = location.design?.depth ?? fallbackSize;
-  return earthworksFor(x, z, width, depth).level;
+  return earthworksFor(x, z, width, depth, ((location.design?.angle ?? 0) * Math.PI) / 180).level;
 }
 
 export function earthworksFor(
@@ -707,15 +708,16 @@ export function earthworksFor(
   z: number,
   width: number,
   depth: number,
+  /** Radians about Y. */
+  angle = 0,
   samples = 5
 ): Earthworks {
   const heights: number[] = [];
 
   for (let i = 0; i < samples; i++) {
     for (let j = 0; j < samples; j++) {
-      const sx = x - width / 2 + (width * i) / (samples - 1);
-      const sz = z - depth / 2 + (depth * j) / (samples - 1);
-      heights.push(elevationAt(sx, sz));
+      const [dx, dz] = turned(angle, width * (i / (samples - 1) - 0.5), depth * (j / (samples - 1) - 0.5));
+      heights.push(elevationAt(x + dx, z + dz));
     }
   }
 
