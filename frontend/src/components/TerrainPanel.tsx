@@ -1,7 +1,7 @@
 import { streetName } from '../utils/streets';
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
-  Loader2, AlertTriangle, Download, RotateCcw, Waves, Wrench
+  Loader2, AlertTriangle, Download, RotateCcw, Trash2, Upload, Waves, Wrench
 } from 'lucide-react';
 import { TerrainStatus, WaterStatus, useCityStore } from '../store/cityStore';
 import { WATER_CREDIT } from '../lib/waterTiles';
@@ -36,11 +36,15 @@ const volume = (cubicMetres: number) =>
 export function TerrainPanel({
   status,
   onFetch,
-  onUseSynthetic
+  onUseSynthetic,
+  onUpload,
+  onRemoveUpload
 }: {
   status: TerrainStatus;
   onFetch: () => void;
   onUseSynthetic: () => void;
+  onUpload: (file: File) => Promise<void>;
+  onRemoveUpload: () => Promise<void>;
 }) {
   const locations = useCityStore(s => s.locations);
   const roads = useCityStore(s => s.roads);
@@ -85,6 +89,18 @@ export function TerrainPanel({
     return { roadIds: [...steepIds], cut, fill };
   }, [network, tooSteep]);
 
+  const picker = useRef<HTMLInputElement>(null);
+  const [reading, setReading] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const attempt = async (work: () => Promise<void>) => {
+    setProblem(null);
+    setReading(true);
+    try { await work(); } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'That did not work.');
+    } finally { setReading(false); }
+  };
+  const uploaded = status.state === 'measured' ? status.file : undefined;
+
   const applyGrading = () => {
     // Union, so fixing a second batch later does not un-grade the first.
     setGradedRoads([...new Set([...gradedRoads, ...suggestion.roadIds])]);
@@ -108,7 +124,7 @@ export function TerrainPanel({
             {Math.round(status.datum)} m
           </dd>
           <dt className="text-slate-500 dark:text-slate-400">Source</dt>
-          <dd className="text-right font-medium text-slate-700 dark:text-slate-200">
+          <dd className="break-words text-right font-medium text-slate-700 dark:text-slate-200">
             {status.source}
           </dd>
         </dl>
@@ -249,6 +265,46 @@ export function TerrainPanel({
             ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Fetching</>
             : <><Download className="h-3.5 w-3.5" /> {status.state === 'error' ? 'Try again' : 'Use measured ground'}</>}
         </button>
+      )}
+
+      <input
+        ref={picker} type="file" accept=".tif,.tiff,image/tiff" className="hidden" aria-label="Elevation file"
+        onChange={e => {
+          const file = e.target.files?.[0];
+          // Cleared so that picking the same file again still counts.
+          e.target.value = '';
+          if (file) void attempt(() => onUpload(file));
+        }}
+      />
+      <div className="mt-2 flex gap-2">
+        <button
+          type="button" onClick={() => picker.current?.click()}
+          disabled={reading || status.state === 'loading'} className="btn-small min-w-0 flex-1"
+        >
+          {reading
+            ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Reading</>
+            : <><Upload className="h-3.5 w-3.5" /> {uploaded ? 'Replace elevation file' : 'Upload elevation file'}</>}
+        </button>
+        {uploaded && (
+          <button
+            type="button" onClick={() => void attempt(onRemoveUpload)} disabled={reading}
+            className="btn-small" aria-label={`Remove ${uploaded}`} title={`Remove ${uploaded}`}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      {problem ? (
+        <p role="alert" className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-relaxed text-red-600 dark:text-red-400">
+          <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+          <span>{problem}</span>
+        </p>
+      ) : (
+        <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+          {uploaded
+            ? 'The file stays in this browser. An exported plan does not include it.'
+            : 'A GeoTIFF of bare ground (DTM). It stays in this browser.'}
+        </p>
       )}
     </div>
   );

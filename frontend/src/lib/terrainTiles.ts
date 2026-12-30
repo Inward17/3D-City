@@ -59,15 +59,31 @@ async function fetchTile(x: number, y: number, signal: AbortSignal): Promise<Flo
   return heights;
 }
 
-/** Fetch the ground around a site. Rejects if the service cannot be reached. */
-export async function fetchGround(site: Site): Promise<MeasuredGround> {
+const shrink = (site: Site) => Math.max(0.01, Math.cos((site.lat * Math.PI) / 180));
+
+/** The place `x` metres east and `z` south of a site. */
+const offset = (site: Site, x: number, z: number): Site => ({
+  lat: site.lat - z / METRES_PER_DEGREE,
+  lng: site.lng + x / (METRES_PER_DEGREE * shrink(site))
+});
+
+/** Where a corner of the drawn ground is, counting east and south from its north-west one. */
+export const nodeSite = (site: Site, column: number, row: number): Site =>
+  offset(site, column * GROUND_SAMPLE - GROUND_EXTENT / 2, row * GROUND_SAMPLE - GROUND_EXTENT / 2);
+
+/** What the heights are worth, for the person reading a gradient off them. */
+export const TERRAIN_NOTE = (site: Site) =>
+  `One height about every ${Math.round((156_543.03 * shrink(site)) / 2 ** ZOOM)} m, blended between. ` +
+  'The surveys behind it are often coarser, about 30 m apart.';
+
+/**
+ * Heights above sea level around a site, one for every corner of the drawn
+ * ground, so it is drawn as measured. Rejects if the service cannot be reached.
+ */
+export async function fetchHeights(site: Site): Promise<Float32Array> {
   const half = GROUND_EXTENT / 2;
-  const cos = Math.max(0.01, Math.cos((site.lat * Math.PI) / 180));
   // World pixel under a point `x` metres east and `z` south of the site.
-  const pixelAt = (x: number, z: number) => worldPixel({
-    lat: site.lat - z / METRES_PER_DEGREE,
-    lng: site.lng + x / (METRES_PER_DEGREE * cos)
-  });
+  const pixelAt = (x: number, z: number) => worldPixel(offset(site, x, z));
 
   const [west, north] = pixelAt(-half, -half);
   const [east, south] = pixelAt(half, half);
@@ -91,13 +107,8 @@ export async function fetchGround(site: Site): Promise<MeasuredGround> {
     return tile ? tile[(y % TILE) * TILE + (((px % TILE) + TILE) % TILE)] : 0;
   };
 
-  // One height for every corner of the drawn ground, so it is drawn as measured.
   const size = GROUND_EXTENT / GROUND_SAMPLE + 1;
   const heights = new Float32Array(size * size);
-  let lowest = Infinity;
-  let highest = -Infinity;
-  let sum = 0;
-  let counted = 0;
   for (let row = 0; row < size; row++) {
     for (let column = 0; column < size; column++) {
       const x = -half + column * GROUND_SAMPLE;
@@ -108,15 +119,29 @@ export async function fetchGround(site: Site): Promise<MeasuredGround> {
       const top = Math.floor(py - 0.5);
       const fx = px - 0.5 - left;
       const fy = py - 0.5 - top;
-      const h =
+      heights[row * size + column] =
         (pixel(left, top) * (1 - fx) + pixel(left + 1, top) * fx) * (1 - fy) +
         (pixel(left, top + 1) * (1 - fx) + pixel(left + 1, top + 1) * fx) * fy;
-      heights[row * size + column] = h;
-      lowest = Math.min(lowest, h);
-      highest = Math.max(highest, h);
-      if (Math.hypot(x, z) < 600) { sum += h; counted++; }
     }
   }
+  return heights;
+}
+
+/** Heights made ready to stand a city on. */
+export function levelGround(absolute: Float32Array, note: string): MeasuredGround {
+  const half = GROUND_EXTENT / 2;
+  const size = GROUND_EXTENT / GROUND_SAMPLE + 1;
+  let lowest = Infinity;
+  let highest = -Infinity;
+  let sum = 0;
+  let counted = 0;
+  absolute.forEach((h, i) => {
+    lowest = Math.min(lowest, h);
+    highest = Math.max(highest, h);
+    const x = (i % size) * GROUND_SAMPLE - half;
+    const z = Math.floor(i / size) * GROUND_SAMPLE - half;
+    if (Math.hypot(x, z) < 600) { sum += h; counted++; }
+  });
 
   /*
     Bring the ground to the viewer's datum. The scene is built around y = 0 and
@@ -125,14 +150,10 @@ export async function fetchGround(site: Site): Promise<MeasuredGround> {
     taken where the city goes, so a mountain at the edge does not sink it.
   */
   const datum = sum / counted;
-  for (let i = 0; i < heights.length; i++) heights[i] -= datum;
-
-  const metresPerPixel = (156_543.03 * cos) / across;
   return {
-    field: { extentM: half, size, spacingM: GROUND_SAMPLE, heights },
+    field: { extentM: half, size, spacingM: GROUND_SAMPLE, heights: absolute.map(h => h - datum) },
     relief: highest - lowest,
     datum,
-    note: `One height about every ${Math.round(metresPerPixel)} m, blended between. ` +
-      'The surveys behind it are often coarser, about 30 m apart.'
+    note
   };
 }

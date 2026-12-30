@@ -19,6 +19,7 @@ import { findCollision, footprintOf } from '../utils/buildingCollision';
 import { buildingOn, streetKeepOuts, validStreet } from '../utils/streets';
 import type { CrossingStyle } from '../utils/roadCrossings';
 import type { PlanVersion, StoredCity } from './planFile';
+import { demStore } from './demStore';
 
 /**
  * v2: roads became streets with lines of their own. A v1 city's roads ran
@@ -259,6 +260,8 @@ export const localRepo = {
     db.projects = db.projects.filter(p => p.id !== id);
     dropCity(db, id);
     write(db);
+    // Kept apart from the rest; a browser without that storage has none to remove.
+    await demStore.remove(id).catch(() => {});
   },
 
   /** A project that starts as a finished city, from a file or a copy, not a template. */

@@ -36,6 +36,7 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 **Site and ground**
 - Pick the site on a map. Its latitude and longitude set the sun path, which side of the road traffic keeps to, and which terrain to fetch.
 - Measured elevation loads with the project (AWS Terrarium tiles, about 30 m between samples over India). If it cannot be reached, the city stands on generated ground, different for every site.
+- Upload your own elevation file, such as a drone survey, as a GeoTIFF in WGS 84 or UTM. The free data fills the ground around it, moved to match its heights.
 - Rivers and lakes come with it, from the map: real ones on measured ground, a generated river on generated ground. Roads bridge them, and buildings cannot be placed in them.
 - Turn on the street map to see the plan over the real place, to scale.
 - Import the real streets and largest buildings within 500 m from OpenStreetMap, or start from a city or campus template laid out on a street grid.
@@ -259,6 +260,7 @@ Notable suites:
 | `groundStack.test.ts` | Every ground surface against every other: wrong-order and coplanar overlaps, for signals, roundabouts and bridges. Set `REAL_TERRAIN=<heightfield.f32>` to run it on measured ground. |
 | `water.test.ts` | Shorelines, river beds and banks, bridges over water, no building in a river |
 | `plots.test.ts` | Blocks, division into plots, siting and facing |
+| `demFile.test.ts` | Elevation files: position, orientation, gaps, refusals, joining the ground around |
 | `streets.test.ts` | Template grids, driving lines, T-junctions, rules for drawing a street |
 | `editStreet.test.ts` | Rounded bends, reshaping, splitting, junction choices carried over |
 | `roadNetwork.test.ts` | Network build, junction levelling, bridges, roundabouts, gradients |
@@ -272,7 +274,7 @@ Notable suites:
 ## Limits
 
 - The numbers are estimates for comparing options. They do not replace a survey, a traffic count or an engineer's sign-off.
-- Free elevation has about 30 m between samples over India: right for the slope across a site, too coarse for a kerb or a drain.
+- Free elevation has about 30 m between samples over India: right for the slope across a site, too coarse for a kerb or a drain. An uploaded survey is averaged to the 10 m the ground is drawn at, so it gives true slopes and levels, not kerbs. It stays in the browser: an exported or copied plan does not carry it.
 - The map says where water is, not how deep. River depth, bank height and bridge clearance are assumed, so this is not a flood model.
 - The zoning rules are a generic code, not any city's regulations.
 - Projects live in the browser's storage. Clearing site data clears them too, so export the ones that matter.
@@ -289,7 +291,17 @@ cd frontend
 npm run build      # output in frontend/dist/
 ```
 
-Deployed on Cloudflare Pages with root directory `frontend`, build command `npm run build` and output directory `dist`. `public/_redirects` sends every path to `index.html` so client-side routes load directly. Set `VITE_API_BASE` at build time only if you host the assistant's server.
+It runs on Cloudflare as a Worker that only serves files; `wrangler.jsonc` sends every path that is not a file to `index.html`, so client-side routes load directly. To set it up, create a Worker from the repository in the Cloudflare dashboard with:
+
+| Setting | Value |
+|---|---|
+| Worker name | `3d-city-planner`, as in `wrangler.jsonc` |
+| Root directory | `frontend` |
+| Build command | `npm run typecheck && npm run lint && npm test && npm run build` |
+| Deploy command | `npx wrangler deploy` |
+| Build variable | `NODE_VERSION` = `22` |
+
+Every push to `main` is then checked, and goes live only if everything passes. Set `VITE_API_BASE` as a build variable only if you host the assistant's server.
 
 ---
 

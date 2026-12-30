@@ -18,7 +18,11 @@ import type { OrbitControls } from 'three-stdlib';
 export type TerrainStatus =
   | { state: 'synthetic' }
   | { state: 'loading' }
-  | { state: 'measured'; source: string; relief: number; datum: number; note: string }
+  | {
+      state: 'measured'; source: string; relief: number; datum: number; note: string;
+      /** Name of the elevation file given to this project, if it has one. */
+      file?: string;
+    }
   | { state: 'error'; message: string };
 
 

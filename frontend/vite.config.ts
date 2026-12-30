@@ -9,6 +9,8 @@ export default defineConfig({
   css: {
     postcss: { plugins: [tailwindcss(), autoprefixer()] },
   },
+  // The file reader loads its unpackers as it needs them, which only modules can.
+  worker: { format: 'es' },
   optimizeDeps: {
     exclude: ['lucide-react'],
   },

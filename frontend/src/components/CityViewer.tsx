@@ -92,7 +92,7 @@ export function CityViewer() {
     [project?.center_lat, project?.center_lng]
   );
   const streetSelected = useCityStore(s => s.selectedRoad !== null);
-  const terrain = useTerrainLoader(site);
+  const terrain = useTerrainLoader(site, project?.id);
   useWater(site);
 
   // The sun's path and the side traffic drives on follow from where this is.
@@ -273,6 +273,8 @@ export function CityViewer() {
                   status={terrain.status}
                   onFetch={terrain.fetchTerrain}
                   onUseSynthetic={terrain.useSynthetic}
+                  onUpload={terrain.uploadTerrain}
+                  onRemoveUpload={terrain.removeUpload}
                 />
                 <ScenarioPanel />
               </AddMenu>

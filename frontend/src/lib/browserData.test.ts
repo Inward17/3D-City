@@ -3,7 +3,7 @@ import { localRepo } from './localRepo';
 import { cityFromMap, IMPORT_HALF, MapWay } from './osm';
 import { planFileName, readPlanFile, toPlanFile } from './planFile';
 import { decodePng } from './png';
-import { fetchGround, terrariumHeight, worldPixel } from './terrainTiles';
+import { fetchHeights, levelGround, terrariumHeight, worldPixel } from './terrainTiles';
 import { naturalElevationAt, elevationAt, setGeneratedSite, setHeightfield, setWater } from '../utils/terrain';
 import { GENERATED_RIVER } from '../utils/water';
 import { cityPlanningData } from '../data/cityPlanningData';
@@ -75,7 +75,7 @@ describe('elevation tiles', () => {
       });
       return { ok: true, arrayBuffer: async () => file };
     });
-    const { field, datum, relief } = await fetchGround(PUNE);
+    const { field, datum, relief } = levelGround(await fetchHeights(PUNE), '');
     expect(datum).toBeCloseTo(557.5, 0);
     const row = Math.floor(field.size / 2) * field.size;
     const [west, middle, east] = [0, (field.size - 1) / 2, field.size - 1].map(i => field.heights[row + i]);
