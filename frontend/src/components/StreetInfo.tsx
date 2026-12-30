@@ -2,6 +2,7 @@ import { Route, Scissors, Trash2, X } from 'lucide-react';
 import { useCityStore } from '../store/cityStore';
 import { cornersOf } from '../utils/editStreet';
 import { streetName } from '../utils/streets';
+import { RoadFindings } from './RoadFindings';
 import { ROAD_TYPES } from './roadTypes';
 
 /** The selected street: its name and class, and what can be done to it. */
@@ -56,6 +57,8 @@ export function StreetInfo() {
           <p role="alert" className="mt-2 text-xs font-medium text-rose-600 dark:text-rose-400">{roadProblem}</p>
         )}
       </div>
+
+      <RoadFindings roadId={road.id} />
 
       <div className="flex items-center justify-between border-t border-slate-900/[0.07] px-4 py-2.5 dark:border-white/[0.08]">
         <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400">{road.distance} m</span>

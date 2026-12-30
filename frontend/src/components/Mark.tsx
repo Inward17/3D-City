@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 
 /** The app's mark: three blocks of a skyline, as in the favicon. */
 function Mark() {

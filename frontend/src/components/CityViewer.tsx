@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router';
 import { CityScene } from './CityScene';
 import { CityControls } from './CityControls';
 import { AddMenu } from './AddMenu';
@@ -12,12 +12,13 @@ import { DarkModeToggle } from './DarkModeToggle';
 import { MapBackground } from './MapBackground';
 import { CameraUIControls } from './CameraUIControls';
 import {
-  ArrowLeft, Loader2, Layers, BarChart3, MessageCircle, GitFork, SlidersHorizontal, MessagesSquare
+  ArrowLeft, Loader2, Layers, BarChart3, MessageCircle, GitFork, SlidersHorizontal, MessagesSquare, ClipboardCheck
 } from 'lucide-react';
 import { AssistantPanel } from './AssistantPanel';
 import { useAssistant } from '../hooks/useAssistant';
 import { IntersectionPanel } from './IntersectionPanel';
 import { IntersectionInfo } from './IntersectionInfo';
+import { RoadChecksPanel } from './RoadChecksPanel';
 import { StreetInfo } from './StreetInfo';
 import { useProjectStore } from '../store/projectStore';
 import { useTerrainLoader } from '../hooks/useTerrainLoader';
@@ -47,6 +48,7 @@ export function CityViewer() {
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [mobileControls, setMobileControls] = useState(false);
   const [showAssistant, setShowAssistant] = useState(false);
+  const [showChecks, setShowChecks] = useState(false);
   /*
     Owned here rather than by the panel, so closing the panel does not end
     the conversation - and a turn already running finishes in the background.
@@ -178,11 +180,12 @@ export function CityViewer() {
               </p>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 [&>button]:max-sm:!px-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 [&>button]:max-lg:!px-2.5">
             <DarkModeToggle />
             <button
               onClick={() => {
                 setShowAssistant(!showAssistant);
+                setShowChecks(false);
                 setShowIntersections(false);
                 setShowSectorPanel(false);
                 // On a phone the column is folded away; open it with the panel.
@@ -192,14 +195,14 @@ export function CityViewer() {
               aria-pressed={showAssistant}
             >
               <MessagesSquare className="h-4 w-4" />
-              <span className="sr-only sm:not-sr-only">Assistant</span>
+              <span className="sr-only lg:not-sr-only">Assistant</span>
             </button>
             <button
               onClick={() => setShowAnalytics(!showAnalytics)}
               className={`btn-ghost ${showAnalytics ? 'btn-ghost-active' : ''}`}
             >
               <BarChart3 className="h-4 w-4" />
-              <span className="sr-only sm:not-sr-only">Analytics</span>
+              <span className="sr-only lg:not-sr-only">Analytics</span>
             </button>
             {selectedLocation && (
               <button
@@ -207,22 +210,36 @@ export function CityViewer() {
                 className="btn-ghost"
               >
                 <MessageCircle className="h-4 w-4" />
-                <span className="sr-only sm:not-sr-only">Comments</span>
+                <span className="sr-only lg:not-sr-only">Comments</span>
               </button>
             )}
             <button
-              onClick={() => { setShowIntersections(!showIntersections); setShowSectorPanel(false); setShowAssistant(false); }}
+              onClick={() => { setShowIntersections(!showIntersections); setShowSectorPanel(false); setShowAssistant(false); setShowChecks(false); }}
               className={`btn-ghost ${showIntersections ? 'btn-ghost-active' : ''}`}
             >
               <GitFork className="h-4 w-4" />
-              <span className="sr-only sm:not-sr-only">Intersections</span>
+              <span className="sr-only lg:not-sr-only">Intersections</span>
             </button>
             <button
-              onClick={() => { setShowSectorPanel(!showSectorPanel); setShowIntersections(false); setShowAssistant(false); }}
+              onClick={() => {
+                setShowChecks(!showChecks);
+                setShowIntersections(false);
+                setShowSectorPanel(false);
+                setShowAssistant(false);
+                if (!showChecks) setMobileControls(true);
+              }}
+              className={`btn-ghost ${showChecks ? 'btn-ghost-active' : ''}`}
+              aria-pressed={showChecks}
+            >
+              <ClipboardCheck className="h-4 w-4" />
+              <span className="sr-only lg:not-sr-only">Road checks</span>
+            </button>
+            <button
+              onClick={() => { setShowSectorPanel(!showSectorPanel); setShowIntersections(false); setShowAssistant(false); setShowChecks(false); }}
               className={`btn-ghost ${showSectorPanel ? 'btn-ghost-active' : ''}`}
             >
               <Layers className="h-4 w-4" />
-              <span className="sr-only sm:not-sr-only">Sectors</span>
+              <span className="sr-only lg:not-sr-only">Sectors</span>
             </button>
           </div>
         </div>
@@ -265,8 +282,8 @@ export function CityViewer() {
           >
             <aside
               aria-label="Build"
-              className="col-start-1 row-start-1 flex min-h-0 flex-col items-start gap-3
-                         xl:row-span-2 [&>*]:pointer-events-auto"
+              className={`col-start-1 row-start-1 flex min-h-0 flex-col items-start gap-3
+                          xl:row-span-2 [&>*]:pointer-events-auto ${mobileControls ? 'max-sm:hidden' : ''}`}
             >
               <AddMenu>
                 <TerrainPanel
@@ -301,6 +318,8 @@ export function CityViewer() {
               */}
               {showAssistant ? (
                 <AssistantPanel assistant={assistant} onClose={() => setShowAssistant(false)} />
+              ) : showChecks ? (
+                <RoadChecksPanel onClose={() => setShowChecks(false)} />
               ) : showIntersections ? (
                 <IntersectionPanel onClose={() => setShowIntersections(false)} />
               ) : showSectorPanel ? (

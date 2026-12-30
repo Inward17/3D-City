@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
 import { Dashboard } from './features/dashboard/Dashboard';
 import { Landing } from './features/landing/Landing';
 import { ProjectCreation } from './components/ProjectCreation';

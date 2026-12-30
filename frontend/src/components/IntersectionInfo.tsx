@@ -8,6 +8,7 @@ import {
 } from '../utils/roadCrossings';
 import { busiestThrough, compareCrossingStyles } from '../utils/assignment';
 import { useAssignment } from '../hooks/useAssignment';
+import { RoadFindings } from './RoadFindings';
 
 /**
  * Details for the intersection currently selected in the 3D view.
@@ -176,6 +177,8 @@ export function IntersectionInfo() {
           </p>
         )}
       </div>
+
+      <RoadFindings crossingKey={crossing.key} />
     </div>
   );
 }

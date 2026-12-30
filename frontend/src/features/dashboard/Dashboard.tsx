@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { FolderOpen, LayoutGrid, List, Loader2, Plus, Search, X } from 'lucide-react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { PageShell } from '../../components/PageShell';

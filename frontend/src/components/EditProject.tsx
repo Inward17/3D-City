@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'react-router';
 import { Loader2 } from 'lucide-react';
 import { useProjectStore } from '../store/projectStore';
 import { ProjectForm } from '../features/projects/ProjectForm';

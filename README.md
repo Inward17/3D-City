@@ -59,6 +59,10 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 - Vehicles on screen follow the car in front (Intelligent Driver Model), so queues grow back from the stop line. The signal lamps and the vehicles obey one controller.
 - Rain and snow cut road capacity by Highway Capacity Manual adjustment factors.
 
+**Indian road design checks**
+- *Road checks* lists the streets and junctions outside the Indian Roads Congress codes, rule by rule, and takes you to each: steepness and bends (IRC:86-2018), bridge ramps (IRC:SP:90-2023), junction slope, angle and spacing (IRC:SP:41-1994), roundabout size (IRC:65-2017) and footpath width (IRC:103-2022).
+- A selected street or junction shows its own findings. Nothing is blocked.
+
 **Buildings, land and sun**
 - Design buildings: floors, footprint, angle, facade and roof. Collision checks keep footprints and road corridors clear, and a solver finds the largest building that fits a plot.
 - Each building is checked against a zoning code for floor area, height, cover and setbacks on its own plot.
@@ -100,7 +104,7 @@ To turn on the planning assistant, put `ANTHROPIC_API_KEY=...` in a `.env` file 
 
 ### Without Docker
 
-Requirements: **Node.js 18+**. For the planning assistant, **Python 3.11+** as well.
+Requirements: **Node.js 22.13+**. For the planning assistant, **Python 3.11+** as well.
 
 ```bash
 git clone https://github.com/Inward17/3D-City.git
@@ -227,7 +231,7 @@ Design notes worth knowing:
 │   │   ├── store/            Zustand state
 │   │   └── utils/            The models: roads, junctions, grading, traffic,
 │   │                         signals, solar, zoning, terrain
-│   ├── public/               Static files and SPA redirects
+│   ├── public/               Static files
 │   ├── Dockerfile            Build, then serve with nginx
 │   └── nginx.conf            SPA routing and the /api proxy
 ├── backend/                  FastAPI service
@@ -264,6 +268,7 @@ Notable suites:
 | `streets.test.ts` | Template grids, driving lines, T-junctions, rules for drawing a street |
 | `editStreet.test.ts` | Rounded bends, reshaping, splitting, junction choices carried over |
 | `roadNetwork.test.ts` | Network build, junction levelling, bridges, roundabouts, gradients |
+| `irc.test.ts` | Indian road code limits: slopes, bends, junctions, roundabouts, footpaths |
 | `assignment.test.ts` | Equilibrium convergence, junction delay, weather |
 | `roadGrading.test.ts` | Slope-limited profiles and earthworks |
 | `signalController.test.ts` | One controller for lamps and vehicles |
@@ -277,6 +282,7 @@ Notable suites:
 - Free elevation has about 30 m between samples over India: right for the slope across a site, too coarse for a kerb or a drain. An uploaded survey is averaged to the 10 m the ground is drawn at, so it gives true slopes and levels, not kerbs. It stays in the browser: an exported or copied plan does not carry it.
 - The map says where water is, not how deep. River depth, bank height and bridge clearance are assumed, so this is not a flood model.
 - The zoning rules are a generic code, not any city's regulations.
+- The road checks use the codes' limits for flat ground and treat Main as a sub-arterial, Secondary as a collector and Local as a local street. Slopes are averaged over 40 m. Medians, camber, banking, sight distance, crests and dips, and cycle tracks are not checked.
 - Projects live in the browser's storage. Clearing site data clears them too, so export the ones that matter.
 - A map import is a starting point: streets that would put two junctions within 30 m are left out, which costs an old town about a quarter of its street length and a grid city next to nothing. At most 100 streets and the 600 largest buildings are kept, and each building is drawn as the rectangle that fits it best, turned the way it really stands.
 
