@@ -1,8 +1,10 @@
-import { ChevronRight, ClipboardCheck, X } from 'lucide-react';
+import { ChevronRight, ClipboardCheck, Wrench, X } from 'lucide-react';
+import { useRegrade, volume } from '../hooks/useRegrade';
 import { useRoadChecks } from '../hooks/useRoadChecks';
 import { useCityStore } from '../store/cityStore';
 import { Finding, RuleId, RULES } from '../utils/irc';
 import { streetName } from '../utils/streets';
+import { DESIGN_GRADE } from '../utils/terrain';
 
 /** Every street and junction outside the Indian road codes, rule by rule. */
 export function RoadChecksPanel({ onClose }: { onClose: () => void }) {
@@ -12,6 +14,10 @@ export function RoadChecksPanel({ onClose }: { onClose: () => void }) {
   const streetOf = (id: string) => streetName(roads.find(r => r.id === id));
   const nameOf = ({ roadId, crossingKey }: Finding) =>
     roadId ? streetOf(roadId) : crossingKey!.split('~').slice(0, 2).map(streetOf).join(' and ');
+
+  // Regrading is the cure for a steep street and for a junction on a slope.
+  const regrade = useRegrade(findings.flatMap(f =>
+    f.rule === 'gradient' ? [f.roadId!] : f.rule === 'junctionSlope' ? f.crossingKey!.split('~').slice(0, 2) : []));
 
   const show = (f: Finding) => {
     if (f.roadId) setSelectedRoad(f.roadId);
@@ -74,6 +80,18 @@ export function RoadChecksPanel({ onClose }: { onClose: () => void }) {
             </details>
           );
         })}
+
+        {regrade && (
+          <div className="mt-3 rounded-md bg-slate-900/[0.04] p-2.5 dark:bg-white/[0.05]">
+            <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+              Regrading {regrade.streets === 1 ? 'one street' : `${regrade.streets} streets`} to {DESIGN_GRADE.street * 100}% takes{' '}
+              <span className="font-medium tabular-nums">{volume(regrade.fill)}</span> of fill.
+            </p>
+            <button type="button" onClick={regrade.apply} className="btn-small btn-small-strong mt-2 w-full">
+              <Wrench className="h-3 w-3" /> Regrade
+            </button>
+          </div>
+        )}
 
         <p className="mt-3 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
           Limits are for flat ground, with Main as a sub-arterial, Secondary as a collector and Local as a local street.

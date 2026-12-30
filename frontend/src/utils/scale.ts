@@ -75,17 +75,14 @@ export const PARK_TREE = {
 /**
  * Footway width beside a carriageway, in metres.
  *
- * Proportional to the road rather than one figure for every street, because
- * that is how streets are built: the footway is a share of the highway
- * reserve, and a road is wide precisely because more traffic — of every kind,
- * walking included — passes along it.
- *
- * Bounded at both ends. Below about 1.8 m two people cannot pass, which is the
- * usual statutory minimum; past about 4 m the space stops being a footway and
- * becomes a plaza, and its width no longer follows from the road.
+ * The clear walking width IRC:103-2022 (Table 2) asks for, plus its half-metre
+ * strip for lamps and signs: 2 m to walk in beside homes, 2.5 m where there are
+ * shops, and more on a main street.
  */
+const FOOTWAY = { main: 4, secondary: 3, residential: 2.5 } as const;
+
 export function pavementWidthFor(type: keyof typeof ROAD_WIDTH): number {
-  return Math.min(4, Math.max(1.8, ROAD_WIDTH[type] * 0.3));
+  return FOOTWAY[type];
 }
 
 /**

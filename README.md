@@ -1,6 +1,6 @@
 # 3D City Planner
 
-Plan a district on the ground it stands on. Lay out buildings and streets on real terrain, grade the steep ones to a drivable 8%, choose how each junction works, and watch traffic settle into the routes people would actually take. Everything runs and saves in your browser.
+Plan a district on the ground it stands on. Lay out buildings and streets on real terrain, grade the steep ones to a gentle 4%, choose how each junction works, and watch traffic settle into the routes people would actually take. Everything runs and saves in your browser.
 
 **Live demo:** [3d-city.pages.dev](https://3d-city.pages.dev/) (front end only; see [What runs where](#what-runs-where))
 
@@ -45,7 +45,7 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 - Streets come first and buildings stand in the blocks between them. Draw one by clicking its start, its bends and its end. It snaps to existing streets, forms a junction wherever it meets one, and is refused if a building is in the way, a bend is too sharp or two junctions would be too close.
 - Click a street to change it: drag its points, add or remove bends, rename it, change its class, split it in two or delete it. Side streets that end on it follow, and junction choices are kept. Undo with Ctrl+Z.
 - Streets follow the ground, with carriageway, kerbed footways and embankments.
-- Streets steeper than 8% are flagged. Regrading puts them on fill at just inside 8%, with 1-in-3 embankments, and reports cut and fill per street.
+- Streets steeper than 8% are flagged. Regrading puts them on fill at 4%, the most IRC:86-2018 allows in a city, with 3% at junctions and 2% at roundabouts. Bridge ramps count towards it. Banks are 1 in 3, or a retaining wall beside a building, and the fill is priced before you agree.
 - Each crossing can run on signals, as a roundabout, as a bridge or as an underpass. Bridge spans lengthen with the crossing's skew; roundabouts size themselves to the buildings and junctions around them.
 
 **Blocks and plots**
@@ -60,7 +60,7 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 - Rain and snow cut road capacity by Highway Capacity Manual adjustment factors.
 
 **Indian road design checks**
-- *Road checks* lists the streets and junctions outside the Indian Roads Congress codes, rule by rule, and takes you to each: steepness and bends (IRC:86-2018), bridge ramps (IRC:SP:90-2023), junction slope, angle and spacing (IRC:SP:41-1994), roundabout size (IRC:65-2017) and footpath width (IRC:103-2022).
+- *Road checks* lists the streets and junctions outside the Indian Roads Congress codes, rule by rule, and takes you to each: steepness and bends (IRC:86-2018), bridge ramps (IRC:SP:90-2023), junction slope, angle and spacing (IRC:SP:41-1994), roundabout size (IRC:65-2017) and footpath width (IRC:103-2022). Steep streets can be regraded from the same panel.
 - A selected street or junction shows its own findings. Nothing is blocked.
 
 **Buildings, land and sun**

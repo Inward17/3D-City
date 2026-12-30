@@ -10,7 +10,7 @@ import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { checkCompliance } from '../utils/zoning';
 import { parcelsFor } from '../utils/parcels';
 import { cityPlots, siteFor } from '../utils/plots';
-import { gradingEstimate } from '../utils/roadGrading';
+import { earthworksBetween } from '../utils/roadGrading';
 import { PlanPoint, streetName } from '../utils/streets';
 import { snapToStreets } from '../utils/drawStreet';
 import { CrossingStyle } from '../utils/roadCrossings';
@@ -320,13 +320,16 @@ function regradeRoads(input: Record<string, unknown>): ToolOutcome {
   const unknown = ids.filter(id => !network.roads.some(r => r.road.id === id));
   if (unknown.length) return fail(`Unknown road ids: ${unknown.join(', ')}.`);
 
-  const earthworks = ids.map(id => {
-    const entry = network.roads.find(r => r.road.id === id)!;
-    const { cut, fill } = gradingEstimate(entry.path, entry.road.type);
-    return { roadId: id, cutM3: round(cut), fillM3: round(fill) };
-  });
+  const next = [...new Set([...s.gradedRoads, ...(ids as string[])])];
+  const works = earthworksBetween(
+    network.roads, buildRoadNetwork(visibleCity().locations, visibleCity().roads, s.crossingStyles, next).roads
+  );
+  // The streets asked for, and any that had to rise with them.
+  const earthworks = [...works]
+    .filter(([id, { cut, fill }]) => ids.includes(id) || cut + fill > 0.5)
+    .map(([id, { cut, fill }]) => ({ roadId: id, cutM3: round(cut), fillM3: round(fill) }));
 
-  s.setGradedRoads([...new Set([...s.gradedRoads, ...(ids as string[])])]);
+  s.setGradedRoads(next);
   return ok({ regraded: ids, earthworks }, `Regraded ${ids.length} road${ids.length > 1 ? 's' : ''}`);
 }
 

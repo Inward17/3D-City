@@ -1,8 +1,8 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import * as THREE from 'three';
-import { regradeProfile, roadEarthworks, gradingEstimate } from './roadGrading';
+import { regradeProfile, roadEarthworks, earthworksBetween } from './roadGrading';
 import {
-  MAX_ROAD_GRADE, gradeOf, setHeightfield, Heightfield, setEarthworks,
+  DESIGN_GRADE, gradeOf, setHeightfield, Heightfield, setEarthworks,
   elevationAt, naturalElevationAt, hasEarthworks
 } from './terrain';
 import { buildRoadNetwork, steepRoads } from './roadNetwork';
@@ -33,12 +33,12 @@ const steepestOf = (path: THREE.Vector3[]) => gradeOf(path).steepestAbsolute;
 describe('regradeProfile', () => {
   it('brings a road that is too steep inside the limit', () => {
     const graded = regradeProfile(ramp(0.2));
-    expect(steepestOf(graded)).toBeLessThanOrEqual(MAX_ROAD_GRADE + 1e-6);
+    expect(steepestOf(graded)).toBeLessThanOrEqual(DESIGN_GRADE.street + 1e-6);
   });
 
   it('leaves a road that is already buildable alone', () => {
     // Regrading a road that does not need it would move earth for nothing.
-    const gentle = ramp(0.04);
+    const gentle = ramp(0.035);
     const graded = regradeProfile(gentle);
 
     for (let i = 0; i < gentle.length; i++) {
@@ -54,11 +54,11 @@ describe('regradeProfile', () => {
     */
     // Sampled every 8 m, as roads are.
     const groundAt = (x: number) =>
-      x <= 200 ? x * 0.02 : x <= 240 ? 4 + (x - 200) * 0.3 : 16 + (x - 240) * 0.02;
+      x <= 200 ? x * 0.02 : x <= 208 ? 4 + (x - 200) * 0.3 : 6.4 + (x - 208) * 0.02;
     const path = Array.from({ length: 56 }, (_, i) => new THREE.Vector3(i * 8, groundAt(i * 8), 0));
 
     const graded = regradeProfile(path);
-    expect(steepestOf(graded)).toBeLessThanOrEqual(MAX_ROAD_GRADE + 1e-6);
+    expect(steepestOf(graded)).toBeLessThanOrEqual(DESIGN_GRADE.street + 1e-6);
 
     // The gentle stretches away from the pitch keep the gradient and the level
     // the ground gave them; only the approach to the pitch was touched.
@@ -73,7 +73,7 @@ describe('regradeProfile', () => {
   });
 
   it('handles a descent as readily as a climb', () => {
-    expect(steepestOf(regradeProfile(ramp(-0.2)))).toBeLessThanOrEqual(MAX_ROAD_GRADE + 1e-6);
+    expect(steepestOf(regradeProfile(ramp(-0.2)))).toBeLessThanOrEqual(DESIGN_GRADE.street + 1e-6);
   });
 
   it('keeps the road where it is in plan', () => {
@@ -92,7 +92,7 @@ describe('regradeProfile', () => {
     // The relaxation is capped, so a road it cannot finish would come back
     // quietly still too steep.
     expect(steepestOf(regradeProfile(ramp(0.35, 2000)))).toBeLessThanOrEqual(
-      MAX_ROAD_GRADE + 1e-6
+      DESIGN_GRADE.street + 1e-6
     );
   });
 
@@ -200,7 +200,7 @@ describe('roadEarthworks', () => {
 
   it('sits on the ground where the ground is already gentle enough', () => {
     // Lifting a road that needs no regrade would be fill for nothing.
-    const gentle = ramp(0.04);
+    const gentle = ramp(0.035);
     const graded = regradeProfile(gentle);
 
     for (let i = 0; i < gentle.length; i++) {
@@ -210,7 +210,7 @@ describe('roadEarthworks', () => {
 
   it('charges nothing for a road that needed no work', () => {
     const gentle = ramp(0.03);
-    const { cut, fill } = gradingEstimate(gentle, 'main');
+    const { cut, fill } = roadEarthworks(gentle, regradeProfile(gentle), 14);
     expect(cut).toBeCloseTo(0, 6);
     expect(fill).toBeCloseTo(0, 6);
   });
@@ -248,6 +248,49 @@ describe('regrading through the network', () => {
 
     expect(steepRoads(buildRoadNetwork(locations, roads, {}))).toHaveLength(1);
     expect(steepRoads(buildRoadNetwork(locations, roads, {}, ['r']))).toEqual([]);
+  });
+
+  it('leaves streets that meet gentle right through the junction, and flatter there', () => {
+    // Each regraded alone, the lower was lifted to the other and steepened.
+    setHeightfield(slope(0.09));
+    const cross: Road[] = [
+      { id: 'up', type: 'main', path: [[-300, 0], [300, 0]], distance: 600 },
+      { id: 'slant', type: 'secondary', path: [[-250, -200], [250, 200]], distance: 640 },
+      { id: 'over', type: 'secondary', path: [[120, -300], [120, 300]], distance: 600 }
+    ];
+    const plain = buildRoadNetwork([], cross, {});
+    const { roads: built, crossings } = buildRoadNetwork([], cross, {}, ['up', 'slant', 'over']);
+    for (const { path } of built) expect(gradeOf(path).steepestAbsolute).toBeLessThanOrEqual(DESIGN_GRADE.street + 1e-3);
+    for (const { point } of crossings) for (const { path } of built) {
+      const near = path.filter(p => Math.hypot(p.x - point.x, p.z - point.y) < 16);
+      if (near.length > 1) expect(gradeOf(near).steepestAbsolute).toBeLessThanOrEqual(DESIGN_GRADE.junction + 1e-3);
+    }
+    expect(earthworksBetween(plain.roads, built).get('up')!.fill).toBeGreaterThan(0);
+  });
+
+  describe('with bridges', () => {
+    const line = (id: string, a: [number, number], b: [number, number]): Road =>
+      ({ id, type: 'secondary', path: [a, b], distance: 600 });
+    const pair = [line('a', [-300, 0], [300, 0]), line('b', [0, -300], [0, 300])];
+
+    it('counts the ramps in the gradient instead of adding them to it', () => {
+      setHeightfield(slope(0.09));
+      const { roads: [a, b] } = buildRoadNetwork([], pair, { 'a~b': 'bridge' }, ['a', 'b']);
+      expect(gradeOf(a.path).steepestAbsolute).toBeLessThanOrEqual(DESIGN_GRADE.street + 1e-3);
+      const mid = (path: THREE.Vector3[]) => Math.min(...path.filter(p => Math.hypot(p.x, p.z) < 8).map(p => p.y));
+      expect(mid(a.path) - mid(b.path)).toBeGreaterThanOrEqual(5.5 - 0.3);
+    });
+
+    it('does not let two streets that bridge each other climb for ever', () => {
+      setHeightfield(slope(0.02));
+      // Meets the first street twice, 60 m apart, going over it once and under it once.
+      const loop: Road = { ...pair[1], id: 'b', path: [[-30, -200], [-30, 60], [30, 60], [30, -200]] };
+      const keys = buildRoadNetwork([], [pair[0], loop], {}).crossings.map(c => c.key);
+      expect(keys).toHaveLength(2);
+      const { roads: built } = buildRoadNetwork(
+        [], [pair[0], loop], { [keys[0]]: 'bridge', [keys[1]]: 'underpass' }, ['a', 'b']);
+      for (const { path } of built) for (const p of path) expect(p.y).toBeLessThan(45);
+    });
   });
 
   it('grades only the roads it was asked to', () => {

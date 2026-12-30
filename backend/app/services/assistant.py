@@ -39,8 +39,8 @@ and routed to user equilibrium. Saturation is volume over capacity for one \
 direction of a road; above 0.85 queues form, above 1.0 the road is over \
 capacity.
 - Terrain can be real measured elevation. Roads steeper than 8% are flagged as \
-unbuildable; regrading builds them on fill to a buildable gradient, at the cost \
-of earthworks.
+unbuildable; regrading builds them on fill at 4% or gentler, at the cost of \
+earthworks.
 - Each sector has zoning limits: floor-area ratio, site coverage, setbacks and \
 height.
 

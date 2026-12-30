@@ -389,7 +389,7 @@ export function createEmbankment(
   let travelled = 0;
   let anyHeight = false;
 
-  for (let i = 0; i < points.length; i++) {
+  const profile = points.map((p, i) => {
     const previous = points[Math.max(0, i - 1)];
     const next = points[Math.min(points.length - 1, i + 1)];
 
@@ -400,7 +400,6 @@ export function createEmbankment(
 
     const nx = -dir.z;
     const nz = dir.x;
-    const p = points[i];
 
     const topX = p.x + nx * inner;
     const topZ = p.z + nz * inner;
@@ -427,6 +426,22 @@ export function createEmbankment(
       const limit = toeLimit(p.x, p.z, nx * side, nz * side, Math.abs(toe));
       toe = side * Math.max(Math.abs(inner) + 0.05, Math.min(Math.abs(toe), limit));
     }
+    return { nx, nz, topX, topY, topZ, toe: Math.abs(toe) };
+  });
+
+  // Drawn in towards a building at 45 degrees. Jumping straight to its wall
+  // stretched the bank across ground that then showed through it.
+  const reach = (i: number, from: number) => {
+    const step = Math.hypot(points[i].x - points[from].x, points[i].z - points[from].z);
+    profile[i].toe = Math.min(profile[i].toe, profile[from].toe + step);
+  };
+  for (let i = 1; i < points.length; i++) reach(i, i - 1);
+  for (let i = points.length - 2; i >= 0; i--) reach(i, i + 1);
+
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const { nx, nz, topX, topY, topZ } = profile[i];
+    const toe = Math.sign(inner) * profile[i].toe;
     const toeX = p.x + nx * toe;
     const toeZ = p.z + nz * toe;
 

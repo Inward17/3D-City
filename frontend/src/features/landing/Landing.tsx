@@ -42,8 +42,8 @@ const MODELS: Array<{ term: string; figure: string; body: string; contact?: bool
   },
   {
     term: 'Earthworks',
-    figure: '8% max · 1 in 3 banks',
-    body: 'A street too steep to drive is regraded on fill to just inside 8%, with embankments at 1 in 3. Cut and fill are reported per street, so a route choice comes with its cost in earth moved.'
+    figure: '4% · 1 in 3 banks',
+    body: 'A street too steep to drive is regraded on fill to the 4% Indian codes allow, with embankments at 1 in 3. Cut and fill are reported per street, so a route choice comes with its cost in earth moved.'
   },
   {
     term: 'Sun and shadow',
@@ -106,7 +106,7 @@ export function Landing() {
               Plan a district on the ground it stands on.
             </h1>
             <p className="max-w-[34rem] text-lg leading-relaxed text-[var(--muted)]">
-              Lay out buildings and streets on real terrain, grade the steep ones to a drivable 8%, choose how each junction works, and watch traffic settle into the routes people would actually take.
+              Lay out buildings and streets on real terrain, grade the steep ones to a gentle 4%, choose how each junction works, and watch traffic settle into the routes people would actually take.
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link to="/create" className="landing-btn">

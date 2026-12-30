@@ -14,6 +14,8 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ['lucide-react'],
   },
+  // The assistant's tests read the backend's list of tools, the one file they need outside this folder.
+  server: { fs: { allow: ['.', '../backend/app/services/assistant.py'] } },
   test: {
     // jsdom because the stores and localRepo touch localStorage and
     // crypto.randomUUID; none of the tests render React components.

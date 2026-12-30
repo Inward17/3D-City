@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import * as THREE from 'three';
-import { buildRoadNetwork, steepRoads, RoadNetwork, roadGaps } from './roadNetwork';
+import { buildRoadNetwork, RoadNetwork, roadGaps } from './roadNetwork';
 import { bridgeSpans, roundaboutRadii, CrossingStyle } from './roadCrossings';
 import {
   createRoadRibbon, createCentreLine, createSideRibbon, createEmbankment, createTerrainDisc,
@@ -121,7 +121,7 @@ function sceneGround(net: RoadNetwork) {
   const cells = new Map<string, Sample[]>();
   let mesh = 0;
   const byId = new Map(net.roads.map(e => [e.road.id, e]));
-  const gapsOf = roadGaps(net);
+  const gapsOf = roadGaps(net, cityPlanningData.locations);
 
 
   for (const e of net.roads) {
@@ -262,8 +262,8 @@ describe.each([
     const { locations } = cityPlanningData;
     const roads = streets();
     const flat = buildRoadNetwork(locations, roads, {}, []);
-    // As after "Fix these roads": the graded network is the hard case.
-    const graded = steepRoads(flat).map(r => r.roadId);
+    // As after regrading them all: the graded network is the hard case.
+    const graded = flat.roads.map(r => r.road.id);
     const styles = Object.fromEntries(flat.crossings.map(c => [c.key, style]));
     result = audit(sceneGround(buildRoadNetwork(locations, roads, styles, graded)));
   });

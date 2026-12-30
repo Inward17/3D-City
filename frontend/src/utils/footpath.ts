@@ -4,7 +4,7 @@ import { pavementWidthFor } from './scale';
 
 export { pavementWidthFor };
 import { RoadNetwork } from './roadNetwork';
-import { BRIDGE_RAMP, bridgeSpans, roundaboutRadii, slicePath } from './roadCrossings';
+import { bridgeSpans, roundaboutRadii, slicePath } from './roadCrossings';
 import { streetLength } from './streets';
 import { buildingCapacity, occupancyFactor } from './cityMetrics';
 import { elevationAt } from './terrain';
@@ -139,8 +139,8 @@ export function footwaysFor(
     const stretches: Array<[number, number]> = [];
     let from = 0;
     for (const span of bridgeSpans(entry.path, entry.bridges)) {
-      stretches.push([from, span.from - BRIDGE_RAMP]);
-      from = span.to + BRIDGE_RAMP;
+      stretches.push([from, span.from - span.ramps[0]]);
+      from = span.to + span.ramps[1];
     }
     stretches.push([from, total]);
 

@@ -1,17 +1,17 @@
 import * as THREE from 'three';
 import { Location, Road } from '../types/city';
 import {
-  findCrossings, elevatePath, roundaboutRadii, slicePath, BRIDGE_CLEARANCE,
+  findCrossings, bridgeSpans, elevatePath, roundaboutRadii, slicePath, BRIDGE_CLEARANCE,
   Crossing, RoutedRoad, CrossingStyle
 } from './roadCrossings';
 import { ROAD_SURFACE_Y } from './scale';
 import { corridorSection, nearestCentre } from './corridor';
 import {
-  naturalElevationAt, elevationAt, gradeOf, MAX_ROAD_GRADE, Earthwork
+  naturalElevationAt, elevationAt, gradeOf, MAX_ROAD_GRADE, DESIGN_GRADE, QUEUE, Earthwork
 } from './terrain';
 import { regradeProfile } from './roadGrading';
 import { refine } from './roadGeometry';
-import { KeepOut, maxDimensionsFor } from './buildingCollision';
+import { distanceToFootprint, footprintOf, KeepOut, maxDimensionsFor } from './buildingCollision';
 import { getEffectiveDimensions } from './buildingDimensions';
 import { Frontage, frontagesOf, nearestOnStreet, streetKeepOuts, streetLength } from './streets';
 
@@ -133,18 +133,9 @@ export function buildRoadNetwork(
     const plan = densify(
       road.path.map(([x, z]) => new THREE.Vector3(x, 0, z)), TERRAIN_SAMPLE
     );
-    const natural = plan.map(p => new THREE.Vector3(
+    const path = plan.map(p => new THREE.Vector3(
       p.x, naturalElevationAt(p.x, p.z) + ROAD_SURFACE_Y, p.z
     ));
-
-    /*
-      Regrading happens here, before anything else looks at the road, so a
-      graded road is graded for every purpose at once: its ribbon, the vehicles
-      driving it, the gradient the traffic model charges them, the earthworks
-      reported, and the steepness warning. Applying it later would have left
-      each of those to remember on its own.
-    */
-    const path = graded.has(road.id) ? regradeProfile(natural) : natural;
 
     base.push({
       road, path, fromId: endNode(road.path[0]), toId: endNode(road.path[road.path.length - 1])
@@ -154,20 +145,24 @@ export function buildRoadNetwork(
   // Buildings are passed in so a roundabout can be sized to fit the space
   // available, or refused where there is none.
   const crossings = findCrossings(base, crossingStyles, locations);
+  giveRampsRoom(roads, crossings);
 
   /*
     Bring the roads at each at-grade crossing to one level before anything else
     looks at them, so the junction furniture and the carriageways cannot
     disagree — see levelAtCrossings.
   */
-  const levelled = levelAtCrossings(base, crossings);
+  // Bridges are part of the regraded level where they can be, else ramped on top like any other.
+  const designed = gradeTogether(base, graded, crossings, true);
+  const levelled = levelAtCrossings(designed ?? gradeTogether(base, graded, crossings, false) ?? base, crossings);
 
   const withBridges: NetworkRoad[] = levelled.map(entry => {
     // Only the road that goes *over* gets lifted; the one underneath and both
     // roads at an at-grade crossing stay on the ground.
     const bridges = crossings.filter(c => c.overId === entry.road.id);
 
-    const path = bridges.length > 0 ? elevatePath(entry.path, bridges) : entry.path;
+    const ramped = bridges.length > 0 && !(designed && graded.has(entry.road.id));
+    const path = ramped ? elevatePath(entry.path, bridges) : entry.path;
 
     return { ...entry, bridges, path };
   });
@@ -225,6 +220,91 @@ export function buildRoadNetwork(
     }));
 
   return { roads: withBridges, crossings, earthworks, ...linksOf(withBridges, crossings, locations) };
+}
+
+/** Clear of the junction's own tarmac and crossings, metres. */
+const JUNCTION_CLEAR = 10;
+
+/** Tell each bridge how long its ramps may be: they must land before the next junction or the street's end. */
+function giveRampsRoom(roads: Road[], crossings: Crossing[]): void {
+  for (const bridge of crossings) {
+    const road = roads.find(r => r.id === bridge.overId);
+    if (!road) continue;
+    const along = (c: Crossing) => nearestOnStreet(road.path, c.point.x, c.point.y).along;
+    const at = along(bridge);
+    const stops = crossings
+      .filter(c => c.overId === null && (c.primaryId === road.id || c.secondaryId === road.id))
+      .map(c => ({ at: along(c), clear: c.junctionWidth / 2 + JUNCTION_CLEAR }));
+    const room = (gap: (stop: number) => number, end: number) => Math.min(
+      end, ...stops.filter(s => gap(s.at) > 0).map(s => gap(s.at) - s.clear)
+    );
+    bridge.room = [room(s => at - s, at), room(s => s - at, streetLength(road.path) - at)];
+  }
+}
+
+/**
+ * Regrade the chosen streets, all at once.
+ *
+ * Each by itself could be made gentle, but where two meet the lower one was then
+ * lifted to the other, which steepened it again right at the junction. So the
+ * junction's level is part of the design: raise each street to it, regrade, and
+ * repeat until nothing has to move. Every step only raises, and by no more than
+ * the hill calls for, so it settles.
+ *
+ * With `bridges`, a deck is one more level to reach, so its ramps come out at
+ * the same gentle slope. Two streets that each bridge the other within a block
+ * would push one another up for ever; null then.
+ */
+function gradeTogether(
+  base: RoutedRoad[], graded: Set<string>, crossings: Crossing[], bridges: boolean
+): RoutedRoad[] | null {
+  if (!base.some(r => graded.has(r.road.id))) return base;
+  const decks = base.filter(r => bridges && graded.has(r.road.id)).flatMap(({ road, path }) => {
+    const mine = crossings.filter(c => c.overId === road.id);
+    const along = [0];
+    for (let i = 1; i < path.length; i++) {
+      along.push(along[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z));
+    }
+    return mine.map(c => {
+      const { from, to } = bridgeSpans(path, [c])[0];
+      return { c, points: along.flatMap((d, i) => (d >= from - TERRAIN_SAMPLE && d <= to + TERRAIN_SAMPLE ? [i] : [])) };
+    });
+  });
+  const level = crossings.filter(c => c.overId === null);
+  const limits = new Map(base.filter(r => graded.has(r.road.id)).map(({ road, path }) => {
+    const mine = level.filter(c => c.primaryId === road.id || c.secondaryId === road.id);
+    return [road.id, path.slice(1).map((b, i) => Math.min(DESIGN_GRADE.street, ...mine
+      .filter(c => Math.min(
+        Math.hypot(b.x - c.point.x, b.z - c.point.y), Math.hypot(path[i].x - c.point.x, path[i].z - c.point.y)
+      ) <= QUEUE)
+      .map(c => DESIGN_GRADE[c.style === 'roundabout' ? 'roundabout' : 'junction'])))];
+  }));
+
+  const meetings = [...platformsOf(crossings), ...joinsOf(base)];
+  let roads = base;
+  for (let round = 0; round < 40; round++) {
+    roads = roads.map(r => (graded.has(r.road.id) ? { ...r, path: regradeProfile(r.path, limits.get(r.road.id)) } : r));
+    let settled = true;
+    for (const { x, z, roads: ids } of meetings) {
+      const arms = roads.filter(r => ids.has(r.road.id));
+      const top = Math.max(...arms.map(r => nearestCentre([r.path], x, z)?.y ?? -Infinity));
+      for (const { road, path } of arms) {
+        if (!graded.has(road.id) || top - (nearestCentre([path], x, z)?.y ?? top) < 0.01) continue;
+        settled = false;
+        // The point falls between two samples; hold both at its level.
+        const near = path.map((p, i) => ({ i, d: Math.hypot(p.x - x, p.z - z) })).sort((a, b) => a.d - b.d).slice(0, 2);
+        for (const { i } of near) path[i].y = Math.max(path[i].y, top);
+      }
+    }
+    for (const { c, points } of decks) {
+      const over = roads.find(r => r.road.id === c.overId)!.path;
+      const under = roads.find(r => r.road.id === c.underId);
+      const deck = (under ? nearestCentre([under.path], c.point.x, c.point.y)?.y ?? 0 : 0) + BRIDGE_CLEARANCE;
+      for (const i of points) if (deck - over[i].y > 0.01) { over[i].y = deck; settled = false; }
+    }
+    if (settled) return roads;
+  }
+  return bridges ? null : roads;
 }
 
 /** A street's end as a place, so two streets drawn from one point join there. */
@@ -473,6 +553,9 @@ export interface RoadGaps {
   raised: Array<{ from: number; to: number; over: THREE.Vector3[]; tier: number }>;
 }
 
+/** Clear space kept between a building and the foot of a bank, metres. */
+const LIGHT_WELL = 1.5;
+
 const TYPE_RANK: Record<Road['type'], number> = { main: 3, secondary: 2, residential: 1 };
 
 /**
@@ -494,7 +577,8 @@ const TYPE_RANK: Record<Road['type'], number> = { main: 3, secondary: 2, residen
  * its junction surface. So the lesser road gives way: its carriageway stops
  * wherever the other's covers it.
  */
-export function roadGaps(network: RoadNetwork): Map<string, RoadGaps> {
+export function roadGaps(network: RoadNetwork, buildings: Location[] = []): Map<string, RoadGaps> {
+  const walls = buildings.map(footprintOf);
   const sectionOf = (entry: NetworkRoad) => corridorSection(entry.road.type);
   const atGrade = network.crossings.filter(c => c.overId === null);
   const corridorRuns = network.roads.flatMap(entry => shortRuns(entry.path).map(path => {
@@ -568,10 +652,14 @@ export function roadGaps(network: RoadNetwork): Map<string, RoadGaps> {
       const near = others.filter(o =>
         Math.min(x, x + nx * reach) - reach <= o.maxX && Math.max(x, x + nx * reach) + reach >= o.minX &&
         Math.min(z, z + nz * reach) - reach <= o.maxZ && Math.max(z, z + nz * reach) + reach >= o.minZ);
-      if (near.length === 0) return reach;
+      // A bank run into a building buried its ground floor. It stops short, on
+      // a retaining wall, and leaves daylight at the windows.
+      const beside = walls.filter(w => distanceToFootprint(x, z, w) <= reach + LIGHT_WELL);
+      if (near.length === 0 && beside.length === 0) return reach;
       for (let d = own.edge; d <= reach; d += 0.5) {
         const px = x + nx * d;
         const pz = z + nz * d;
+        if (beside.some(w => distanceToFootprint(px, pz, w) < LIGHT_WELL)) return Math.max(own.edge, d - 0.5);
         for (const o of near) {
           const c = nearestCentre([o.path], px, pz);
           // Halfway to the other corridor, so a bank of its own coming the

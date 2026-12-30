@@ -47,6 +47,15 @@ export const TERRAIN_SCALE = 600;
 export const MAX_ROAD_GRADE = 0.08;
 
 /**
+ * What a street is regraded to: the steepest IRC:86-2018 (9.2) allows in a
+ * city. Flatter where traffic queues for a junction (IRC:SP:41-1994, 2.4), and
+ * flatter still round a roundabout (IRC:65-2017, 6.12).
+ */
+export const DESIGN_GRADE = { street: 0.04, junction: 0.03, roundabout: 0.02 } as const;
+/** Metres either side of a junction where vehicles queue. */
+export const QUEUE = 20;
+
+/**
  * A measured heightfield covering the site; see lib/terrainTiles.
  *
  * `size * size` metres, row-major, rows running north to south and columns

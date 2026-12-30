@@ -1,9 +1,10 @@
 import type * as THREE from 'three';
 import type { Location, Road, ZoneType } from '../types/city';
 import { pavementWidthFor } from './scale';
-import { BRIDGE_RAMP, bridgeSpans, Crossing, distanceOffStructure } from './roadCrossings';
+import { bridgeSpans, Crossing, riseAt } from './roadCrossings';
 import type { RoadNetwork } from './roadNetwork';
 import { nearestOnStreet, PlanPoint, simplify } from './streets';
+import { DESIGN_GRADE, QUEUE } from './terrain';
 
 /**
  * The streets against the Indian Roads Congress's urban design codes.
@@ -41,18 +42,12 @@ export interface Finding {
   limit: string;
 }
 
-const MAX_GRADE = 0.04;
-/** Slopes to avoid across a junction, and across a roundabout. */
-const JUNCTION_GRADE = 0.03;
-const ROUNDABOUT_GRADE = 0.02;
 /**
  * Length a slope is judged over, metres: the shortest crest or dip IRC:86
  * (Table 9.2) allows at 60 km/h. Anything shorter is a bump to smooth out, and
  * free elevation, with 30 m between samples, cannot be trusted on it anyway.
  */
 const SLOPE_RUN = 40;
-/** Metres either side of a junction where vehicles queue. */
-const QUEUE = 20;
 
 /**
  * Tightest bend at 60, 40 and 30 km/h, metres, with the road banked as steeply
@@ -67,6 +62,8 @@ const ROUNDABOUT = { oneLane: 28, twoLane: 40 };
 
 /** Clear walking width, metres: beside homes, and beside places people gather. */
 const WALKING = { quiet: 2, busy: 2.5 };
+/** The least a footpath gives up to lamps, signs and bollards. */
+const UTILITIES = 0.5;
 const BUSY: ReadonlySet<ZoneType | undefined> = new Set<ZoneType>([
   'commercial', 'education', 'healthcare', 'clinic', 'green', 'transportation'
 ]);
@@ -135,14 +132,14 @@ export function checkRoads(network: RoadNetwork, locations: Location[]): Finding
     const worst = { gradient: { grade: 0, at: road.path[0] }, ramp: { grade: 0, at: road.path[0] } };
     for (let from = 0; run > 0 && from <= length - run + 1e-6; from += 4) {
       const grade = Math.abs(pointAt(from + run).y - pointAt(from).y) / run;
-      const part = worst[distanceOffStructure(spans, from + run / 2) < BRIDGE_RAMP ? 'ramp' : 'gradient'];
+      const part = worst[riseAt(spans, from + run / 2) > 0 ? 'ramp' : 'gradient'];
       if (grade <= part.grade) continue;
       const { x, z } = pointAt(from + run / 2);
       Object.assign(part, { grade, at: [x, z] });
     }
     for (const rule of ['gradient', 'ramp'] as const) {
       const { grade, at } = worst[rule];
-      if (over(grade, MAX_GRADE)) add(rule, at, `${percent(grade)} over ${Math.round(run)} m`, 'at most 4%');
+      if (over(grade, DESIGN_GRADE.street)) add(rule, at, `${percent(grade)} over ${Math.round(run)} m`, 'at most 4%');
     }
 
     const bend = tightestBend(road.path);
@@ -150,12 +147,11 @@ export function checkRoads(network: RoadNetwork, locations: Location[]): Finding
       add('bend', bend.at, `${metres(bend.radius)} radius`, `at least ${MIN_RADIUS[road.type]} m`);
     }
 
-    // The whole footpath, before any lamp or tree takes its share.
-    const width = pavementWidthFor(road.type);
+    const width = pavementWidthFor(road.type) - UTILITIES;
     const needed = busy.has(road.id) ? WALKING.busy : WALKING.quiet;
     if (served.has(road.id) && width < needed) {
       const middle = path[Math.floor(path.length / 2)];
-      add('footway', [middle.x, middle.z], metres(width), `at least ${metres(needed)}`);
+      add('footway', [middle.x, middle.z], `${metres(width)} to walk in`, `at least ${metres(needed)}`);
     }
 
     const stops = level
@@ -191,7 +187,7 @@ export function checkRoads(network: RoadNetwork, locations: Location[]): Finding
     const round = c.style === 'roundabout';
 
     const slope = slopeAt(c);
-    const flattest = round ? ROUNDABOUT_GRADE : JUNCTION_GRADE;
+    const flattest = DESIGN_GRADE[round ? 'roundabout' : 'junction'];
     if (over(slope, flattest)) add('junctionSlope', percent(slope), `at most ${flattest * 100}%`);
 
     const angle = Math.asin(Math.min(1, c.sin)) * 180 / Math.PI;

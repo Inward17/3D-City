@@ -19,14 +19,15 @@ import { distanceToNearestBuilding } from './buildingCollision';
 export const BRIDGE_CLEARANCE = 5.5;
 
 /**
- * Distance either side of the crossing used to ramp up and back down.
- *
- * 5.5 m of clearance over this distance is a gradient of about 6%, which is the
- * practical limit for an urban road that buses and lorries have to climb. It was
- * 45 m, i.e. 12% average and steeper still at the midpoint of the smoothstep —
- * buildable as geometry, not as a road.
+ * A bridge's ramps, in metres. One as long as LONG_RAMP climbs at just under the
+ * 4% Indian codes allow, crest and dip included. City blocks are often shorter
+ * than that, and a ramp has to be down before the next junction, so it may be
+ * squeezed to BRIDGE_RAMP, 9% at its steepest: the practical limit for a bus.
  */
 export const BRIDGE_RAMP = 92;
+export const LONG_RAMP = 180;
+/** Length of the crest and of the dip that ease a full ramp in and out, metres. */
+const RAMP_CURVE = 40;
 
 export type CrossingStyle = 'signals' | 'roundabout' | 'bridge' | 'underpass';
 
@@ -77,6 +78,11 @@ export interface Crossing {
   /** Corridor half-widths of the road above and the road below, at a bridge. */
   overEdge?: number;
   underEdge?: number;
+  /**
+   * How far the road above runs, before and after a bridge, until it has to be
+   * back on the ground. Absent: as far as it likes.
+   */
+  room?: [number, number];
   /** Outer radius a roundabout may occupy here without hitting a building. */
   roundaboutOuter: number;
   /**
@@ -372,6 +378,8 @@ export interface BridgeSpan {
   to: number;
   /** The crossings it carries: where each falls, and its half-opening. */
   crossings: Array<{ at: number; half: number }>;
+  /** Length of the ramp up to it and of the one down from it. */
+  ramps: [number, number];
 }
 
 /**
@@ -425,7 +433,10 @@ export function bridgeSpans(
     const under = crossing.underEdge ?? 0;
     const reach = (crossing.overEdge ?? 0) + BRIDGE_CLEARANCE * EARTHWORK_BATTER;
     const skewed = (under + 1) / sin + reach * cos / sin;
-    return { at, half: Math.max(crossing.junctionWidth * SPAN_CLEARANCE, skewed) };
+    const half = Math.max(crossing.junctionWidth * SPAN_CLEARANCE, skewed);
+    const ramps = (crossing.room ?? [Infinity, Infinity])
+      .map(room => Math.max(BRIDGE_RAMP, Math.min(LONG_RAMP, room - half))) as [number, number];
+    return { at, half, ramps };
   }).sort((a, b) => a.at - b.at);
 
   const spans: BridgeSpan[] = [];
@@ -436,8 +447,16 @@ export function bridgeSpans(
     if (last && mark.at - mark.half - last.to < BRIDGE_RAMP * 2) {
       last.to = Math.max(last.to, mark.at + mark.half);
       last.crossings.push(mark);
+      last.ramps[1] = mark.ramps[1];
     } else {
-      spans.push({ from: mark.at - mark.half, to: mark.at + mark.half, crossings: [mark] });
+      const span: BridgeSpan = { from: mark.at - mark.half, to: mark.at + mark.half, crossings: [mark], ramps: [...mark.ramps] };
+      // Two ramps between bridges share what there is.
+      if (last) {
+        const half = (span.from - last.to) / 2;
+        last.ramps[1] = Math.min(last.ramps[1], half);
+        span.ramps[0] = Math.min(span.ramps[0], half);
+      }
+      spans.push(span);
     }
   }
 
@@ -462,7 +481,7 @@ export function structureSpans(path: THREE.Vector3[], crossings: Crossing[]): Br
       const x = path[i].x + (path[i + 1].x - path[i].x) * t;
       const z = path[i].z + (path[i + 1].z - path[i].z) * t;
       if (waterDepthAt(x, z) > 0) {
-        spans.push({ from: travelled + d - ABUTMENT, to: travelled + d + ABUTMENT, crossings: [] });
+        spans.push({ from: travelled + d - ABUTMENT, to: travelled + d + ABUTMENT, crossings: [], ramps: [0, 0] });
       }
     }
     travelled += length;
@@ -480,26 +499,29 @@ export function structureSpans(path: THREE.Vector3[], crossings: Crossing[]): Br
   return merged;
 }
 
-/** How far a point along the path lies outside every span. Zero if on one. */
-export function distanceOffStructure(spans: BridgeSpan[], distance: number): number {
-  let outside = Infinity;
-
-  for (const span of spans) {
-    outside = Math.min(
-      outside,
-      distance < span.from ? span.from - distance
-        : distance > span.to ? distance - span.to
-        : 0
-    );
+/**
+ * How far up its ramps a road is at a point along it: 1 on a deck, 0 on the
+ * ground. A crest, a steady climb and a dip, so there is no kink at either end.
+ */
+export function riseAt(spans: BridgeSpan[], distance: number): number {
+  let rise = 0;
+  for (const { from, to, ramps } of spans) {
+    if (distance >= from && distance <= to) return 1;
+    const length = ramps[distance < from ? 0 : 1];
+    const t = 1 - (distance < from ? from - distance : distance - to) / length;
+    if (t <= 0) continue;
+    const curve = Math.min(RAMP_CURVE / length, 1 / 3);
+    const ease = (u: number) => (u * u) / (2 * curve * (1 - curve));
+    rise = Math.max(rise,
+      t < curve ? ease(t) : t > 1 - curve ? 1 - ease(1 - t) : (t - curve / 2) / (1 - curve));
   }
-
-  return outside;
+  return rise;
 }
 
 /**
  * Raise a road's centre-line over the crossings it bridges.
  *
- * Flat across each span, ramping down over `BRIDGE_RAMP` at either end. Roads
+ * Flat across each span, ramping down at either end; see riseAt. Roads
  * that stay at grade are returned untouched.
  */
 export function elevatePath(
@@ -516,8 +538,8 @@ export function elevatePath(
     const distance = travelled;
     if (i < path.length - 1) travelled += planarLength(p, path[i + 1]);
 
-    const outside = distanceOffStructure(spans, distance);
-    if (outside >= BRIDGE_RAMP) return p;
+    const rise = riseAt(spans, distance);
+    if (rise === 0) return p;
 
     /*
       The ramp is added to whatever height the road is already at, rather than
@@ -526,10 +548,7 @@ export function elevatePath(
       dragged every bridged road down to sea level and left it buried in the
       hillside either side of the span.
     */
-    // Smoothstep: flat where it meets the ground, flat on the deck, no kink.
-    const t = 1 - outside / BRIDGE_RAMP;
-
-    return new THREE.Vector3(p.x, p.y + clearance * t * t * (3 - 2 * t), p.z);
+    return new THREE.Vector3(p.x, p.y + clearance * rise, p.z);
   });
 }
 

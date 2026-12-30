@@ -96,7 +96,9 @@ function streetShapes({ road, path, bridges }: NetworkRoad, congestion: Stretch[
 const present = <T,>(value: T | null): value is T => value !== null;
 
 /** Every street in the city, one draw call for each material. */
-function Streets({ network, congestion }: { network: RoadNetwork; congestion: Map<string, Stretch[]> | null }) {
+function Streets({ network, locations, congestion }: {
+  network: RoadNetwork; locations: Location[]; congestion: Map<string, Stretch[]> | null
+}) {
   /*
     Which ground this geometry is standing on.
 
@@ -110,7 +112,7 @@ function Streets({ network, congestion }: { network: RoadNetwork; congestion: Ma
   const groundEpoch = useCityStore(s => s.groundEpoch);
 
   const { surfaces, markings, banks, footways, lanes } = useMemo(() => {
-    const gapsByRoad = roadGaps(network);
+    const gapsByRoad = roadGaps(network, locations);
     const built = network.roads
       .filter(entry => entry.path.length >= 2)
       .map(entry => ({
@@ -137,7 +139,7 @@ function Streets({ network, congestion }: { network: RoadNetwork; congestion: Ma
      groundEpoch is not read here: it is the version of the module-level
      terrain that `elevationAt` samples, which the linter cannot see. Without
      it this memo never notices the ground being excavated underneath it. */
-  }, [network, congestion, groundEpoch]);
+  }, [network, locations, congestion, groundEpoch]);
 
   return (
     <>
@@ -332,7 +334,7 @@ export function RoadsLayer({ locations, roads }: RoadsLayerProps) {
 
   return (
     <>
-      <Streets network={network} congestion={congestion} />
+      <Streets network={network} locations={locations} congestion={congestion} />
       <Bridges network={network} />
       <JunctionsLayer network={network} />
     </>

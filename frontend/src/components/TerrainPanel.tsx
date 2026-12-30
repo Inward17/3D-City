@@ -7,8 +7,8 @@ import { TerrainStatus, WaterStatus, useCityStore } from '../store/cityStore';
 import { WATER_CREDIT } from '../lib/waterTiles';
 import { useRoadNetwork } from '../hooks/useRoadNetwork';
 import { steepRoads } from '../utils/roadNetwork';
-import { gradingEstimate } from '../utils/roadGrading';
-import { MAX_ROAD_GRADE } from '../utils/terrain';
+import { useRegrade, volume } from '../hooks/useRegrade';
+import { DESIGN_GRADE, MAX_ROAD_GRADE } from '../utils/terrain';
 
 /** Where the rivers and lakes came from, said as plainly as the ground's. */
 const WATER_NOTE: Record<WaterStatus, string> = {
@@ -18,12 +18,6 @@ const WATER_NOTE: Record<WaterStatus, string> = {
   none: 'No rivers or lakes on the map here.',
   unreachable: 'Rivers and lakes could not be loaded; the map service did not answer.'
 };
-
-/** Cubic metres, abbreviated once the figure stops being worth reading exactly. */
-const volume = (cubicMetres: number) =>
-  cubicMetres >= 10_000
-    ? `${(cubicMetres / 1000).toFixed(1)}k m³`
-    : `${Math.round(cubicMetres).toLocaleString()} m³`;
 
 /**
  * What ground the model is standing on, and how to change it.
@@ -74,20 +68,7 @@ export function TerrainPanel({
     it. A road that needs ten thousand cubic metres moved is a different
     proposition from one that needs two hundred, and "fix it" alone hides that.
   */
-  const suggestion = useMemo(() => {
-    const steepIds = new Set(tooSteep.map(r => r.roadId));
-    let cut = 0;
-    let fill = 0;
-
-    for (const entry of network.roads) {
-      if (!steepIds.has(entry.road.id)) continue;
-      const works = gradingEstimate(entry.path, entry.road.type);
-      cut += works.cut;
-      fill += works.fill;
-    }
-
-    return { roadIds: [...steepIds], cut, fill };
-  }, [network, tooSteep]);
+  const regrade = useRegrade(tooSteep.map(r => r.roadId));
 
   const picker = useRef<HTMLInputElement>(null);
   const [reading, setReading] = useState(false);
@@ -100,11 +81,6 @@ export function TerrainPanel({
     } finally { setReading(false); }
   };
   const uploaded = status.state === 'measured' ? status.file : undefined;
-
-  const applyGrading = () => {
-    // Union, so fixing a second batch later does not un-grade the first.
-    setGradedRoads([...new Set([...gradedRoads, ...suggestion.roadIds])]);
-  };
 
   return (
     <div className="panel w-full shrink-0 p-3.5">
@@ -203,33 +179,31 @@ export function TerrainPanel({
         regrading is real construction, and the volume is the part a planner
         would argue about.
       */}
-      {tooSteep.length > 0 && (
+      {regrade && (
         <div className="mb-2.5 rounded-md border border-sky-500/25 bg-sky-500/[0.07] p-2">
           <p className="flex items-start gap-1.5 text-[11px] font-medium leading-relaxed text-sky-700 dark:text-sky-300">
             <Wrench className="mt-0.5 h-3 w-3 shrink-0" />
-            <span>Regrade to {Math.round(MAX_ROAD_GRADE * 100)}%</span>
+            <span>Regrade to {DESIGN_GRADE.street * 100}%</span>
           </p>
 
           <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-            Raises the street on fill until it is no steeper than that. The route stays; only its levels move.
+            Raises the street on fill until it is no steeper than that, and flatter at its junctions. The streets it meets come up with it.
           </p>
 
           <dl className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
             <dt className="text-slate-500 dark:text-slate-400">Cut</dt>
             <dd className="text-right font-medium tabular-nums text-slate-700 dark:text-slate-200">
-              {volume(suggestion.cut)}
+              {volume(regrade.cut)}
             </dd>
             <dt className="text-slate-500 dark:text-slate-400">Fill</dt>
             <dd className="text-right font-medium tabular-nums text-slate-700 dark:text-slate-200">
-              {volume(suggestion.fill)}
+              {volume(regrade.fill)}
             </dd>
           </dl>
 
-          <button type="button" onClick={applyGrading} className="btn-small btn-small-strong mt-2 w-full">
+          <button type="button" onClick={regrade.apply} className="btn-small btn-small-strong mt-2 w-full">
             <Wrench className="h-3 w-3" />
-            Fix {suggestion.roadIds.length === 1
-              ? 'this road'
-              : `these ${suggestion.roadIds.length} roads`}
+            Fix {regrade.streets === 1 ? 'this road' : `these ${regrade.streets} roads`}
           </button>
         </div>
       )}

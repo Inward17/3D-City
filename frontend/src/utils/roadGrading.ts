@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MAX_ROAD_GRADE } from './terrain';
+import { DESIGN_GRADE } from './terrain';
 import { ROAD_WIDTH } from './scale';
 import { Road } from '../types/city';
 
@@ -22,7 +22,7 @@ import { Road } from '../types/city';
  *
  * Building exactly to the maximum leaves a road that fails its own check the
  * moment anything is rounded, which is not how a gradient is specified in
- * practice either — 8% is the ceiling, so the drawing says 7.9%.
+ * practice either — 4% is the ceiling, so the drawing says 3.96%.
  */
 const DESIGN_MARGIN = 0.99;
 
@@ -41,14 +41,16 @@ const DESIGN_MARGIN = 0.99;
  * move here. Both ends are free to shift, because a road that has to descend
  * 11% overall cannot be fixed with both ends pinned, and its ends are
  * approaches to a building platform that is itself cut into the ground.
+ *
+ * @param limit one gradient for the whole road, or one for each piece of it.
  */
 export function regradeProfile(
   path: THREE.Vector3[],
-  limit = MAX_ROAD_GRADE
+  limit: number | number[] = DESIGN_GRADE.street
 ): THREE.Vector3[] {
   if (path.length < 2) return path;
 
-  const design = limit * DESIGN_MARGIN;
+  const design = (i: number) => (typeof limit === 'number' ? limit : limit[i]) * DESIGN_MARGIN;
 
   const run: number[] = [];
   for (let i = 0; i < path.length - 1; i++) {
@@ -76,10 +78,10 @@ export function regradeProfile(
   */
   const level = path.map(p => p.y);
   for (let i = 1; i < level.length; i++) {
-    level[i] = Math.max(level[i], level[i - 1] - design * run[i - 1]);
+    level[i] = Math.max(level[i], level[i - 1] - design(i - 1) * run[i - 1]);
   }
   for (let i = level.length - 2; i >= 0; i--) {
-    level[i] = Math.max(level[i], level[i + 1] - design * run[i]);
+    level[i] = Math.max(level[i], level[i + 1] - design(i) * run[i]);
   }
 
   return path.map((p, i) => new THREE.Vector3(p.x, level[i], p.z));
@@ -143,11 +145,16 @@ export function roadEarthworks(
   return { cut, fill };
 }
 
-/** What regrading one road would cost, without applying it. */
-export function gradingEstimate(
-  path: THREE.Vector3[],
-  roadType: Road['type'],
-  limit = MAX_ROAD_GRADE
-): Earthworks {
-  return roadEarthworks(path, regradeProfile(path, limit), ROAD_WIDTH[roadType]);
+/**
+ * What going from one road network to another would move, street by street.
+ *
+ * The whole network, because regrading one street lifts the ones it meets.
+ */
+export function earthworksBetween(
+  before: Array<{ road: Road; path: THREE.Vector3[] }>,
+  after: Array<{ road: Road; path: THREE.Vector3[] }>
+): Map<string, Earthworks> {
+  const old = new Map(before.map(r => [r.road.id, r.path]));
+  return new Map(after.map(({ road, path }) =>
+    [road.id, roadEarthworks(old.get(road.id) ?? path, path, ROAD_WIDTH[road.type])]));
 }

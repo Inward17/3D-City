@@ -65,7 +65,10 @@ describe('slopes', () => {
   it('are the ramp on a bridge and the ground elsewhere', () => {
     flat();
     const cross = [street('a', 'secondary', [-300, 0], [300, 0]), street('b', 'secondary', [0, -300], [0, 300])];
-    expect(check(cross, { 'a~b': 'bridge' })).toMatchObject([{ rule: 'ramp', roadId: 'a' }]);
+    expect(rules(cross, { 'a~b': 'bridge' })).toEqual([]);
+    // No room for a gentle ramp before the next junction.
+    const block = [...cross, street('c', 'residential', [150, -300], [150, 300])];
+    expect(check(block, { 'a~b': 'bridge' })).toMatchObject([{ rule: 'ramp', roadId: 'a' }]);
   });
 });
 
@@ -117,8 +120,8 @@ it('footpaths are held to the buildings that open onto them', () => {
   const shop = (zone: Location['zone']) =>
     [{ id: 's', name: 's', type: 'building', zone, position: [0, 0, 20], color: '#fff' } as unknown as Location];
   expect(check([street('a', 'residential', [-300, 0], [300, 0])], {}, shop('commercial')))
-    .toMatchObject([{ rule: 'footway', found: '1.8 m', limit: 'at least 2.5 m' }]);
-  expect(check([street('a', 'residential', [-300, 0], [300, 0])], {}, shop('residential'))[0].limit).toBe('at least 2.0 m');
+    .toMatchObject([{ rule: 'footway', found: '2.0 m to walk in', limit: 'at least 2.5 m' }]);
+  expect(rules([street('a', 'residential', [-300, 0], [300, 0])], {}, shop('residential'))).toEqual([]);
   expect(rules([street('a', 'secondary', [-300, 0], [300, 0])], {}, shop('commercial'))).toEqual([]);
   expect(rules([street('a', 'residential', [-300, 0], [300, 0])])).toEqual([]);
 });

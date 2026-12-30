@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import * as THREE from 'three';
 import {
-  buildRoadNetwork, roadKeepOuts, maxBuildableSize, steepRoads,
+  buildRoadNetwork, roadGaps, roadKeepOuts, maxBuildableSize, steepRoads,
   RoadNetwork
 } from './roadNetwork';
 import { levelAtNearest, corridorSection } from './corridor';
@@ -20,6 +20,7 @@ import { cityPlanningData } from '../data/cityPlanningData';
 import { ROAD_SURFACE_Y, PAVEMENT_WIDTH, ROAD_WIDTH } from './scale';
 import { elevationAt } from './terrain';
 import { at, link } from './testStreets';
+import type { Location, Road } from '../types/city';
 
 /** A crossing where road 'a' bridges over another, for elevatePath tests. */
 function crossingFixture(point: THREE.Vector2, other = 'b') {
@@ -315,9 +316,9 @@ describe('elevatePath', () => {
     expect(peak).toBeGreaterThan(ROAD_SURFACE_Y + BRIDGE_CLEARANCE * 0.9);
   });
 
-  it('returns to grade at both ends', () => {
+  it('returns to grade at both ends, its ramps as long as there is room for', () => {
     const out = elevatePath(straight, [{
-      ...crossingFixture(new THREE.Vector2(0, 0))
+      ...crossingFixture(new THREE.Vector2(0, 0)), room: [190, 190]
     }]);
 
     expect(out[0].y).toBeCloseTo(ROAD_SURFACE_Y, 5);
@@ -1092,4 +1093,13 @@ describe('a junction sits on its roads, not on the hillside', () => {
     expect(levelAtNearest([], 120, -80))
       .toBeCloseTo(elevationAt(120, -80) + ROAD_SURFACE_Y, 5);
   });
+});
+
+it('stops a street\'s bank short of a building beside it', () => {
+  const street: Road = { id: 'a', type: 'residential', path: [[-100, 0], [100, 0]], distance: 200 };
+  const network = buildRoadNetwork([], [street], {});
+  const shop = { id: 's', name: 's', type: 'Building', position: [0, 0, 18], design: { width: 20, depth: 12, floors: 3 } } as unknown as Location;
+  const { toeLimit } = roadGaps(network, [shop]).get('a')!;
+  expect(toeLimit(0, 0, 0, 1, 30)).toBeLessThanOrEqual(18 - 6 - 1.5);
+  expect(toeLimit(0, 0, 0, -1, 30)).toBe(30);
 });
