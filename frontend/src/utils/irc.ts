@@ -3,6 +3,7 @@ import type { Location, Road, ZoneType } from '../types/city';
 import { Footprint, footprintOf, footprintsIntersect } from './buildingCollision';
 import { pavementWidthFor, ROAD_WIDTH } from './scale';
 import { bridgeSpans, Crossing, riseAt } from './roadCrossings';
+import type { VerticalCurves } from './roadGrading';
 import type { RoadNetwork } from './roadNetwork';
 import { nearestOnStreet, PlanPoint, simplify } from './streets';
 import { DESIGN_GRADE, QUEUE, sourceElevationAt } from './terrain';
@@ -158,6 +159,22 @@ function designSpeed(type: Road['type'], length: number, pointAt: (along: number
 const [EYE, OBJECT, HEADLIGHT] = [1.2, 0.15, 0.75];
 /** Headlights throw one degree above the line of the road. */
 const BEAM = Math.tan(Math.PI / 180);
+
+/** Built a little gentler than needed, so that rounding does not fail it. */
+const CURVE_MARGIN = 1.05;
+
+/**
+ * The curves over crests and through dips that let a street be seen along for as
+ * far as it takes to stop on it: 9.3 of IRC:86, solved for the radius.
+ */
+export function curvesFor(type: Road['type'], path: THREE.Vector3[]): VerticalCurves {
+  const { length, pointAt } = measured(path);
+  const { sight } = BY_SPEED[designSpeed(type, length, pointAt)];
+  return {
+    crest: CURVE_MARGIN * sight ** 2 / (2 * (Math.sqrt(EYE) + Math.sqrt(OBJECT)) ** 2),
+    dip: CURVE_MARGIN * sight ** 2 / (2 * (HEADLIGHT + sight * BEAM))
+  };
+}
 
 type Look = 'crest' | 'dip' | 'view';
 

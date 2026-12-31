@@ -9,6 +9,7 @@ import { corridorSection, nearestCentre } from './corridor';
 import {
   naturalElevationAt, elevationAt, gradeOf, MAX_ROAD_GRADE, DESIGN_GRADE, QUEUE, Earthwork
 } from './terrain';
+import { curvesFor } from './irc';
 import { regradeProfile } from './roadGrading';
 import { refine } from './roadGeometry';
 import { distanceToFootprint, footprintOf, KeepOut, maxDimensionsFor } from './buildingCollision';
@@ -280,10 +281,12 @@ function gradeTogether(
       .map(c => DESIGN_GRADE[c.style === 'roundabout' ? 'roundabout' : 'junction'])))];
   }));
 
+  const curves = new Map(base.filter(r => graded.has(r.road.id)).map(({ road, path }) => [road.id, curvesFor(road.type, path)]));
+
   const meetings = [...platformsOf(crossings), ...joinsOf(base)];
   let roads = base;
   for (let round = 0; round < 40; round++) {
-    roads = roads.map(r => (graded.has(r.road.id) ? { ...r, path: regradeProfile(r.path, limits.get(r.road.id)) } : r));
+    roads = roads.map(r => (graded.has(r.road.id) ? { ...r, path: regradeProfile(r.path, limits.get(r.road.id), curves.get(r.road.id)) } : r));
     let settled = true;
     for (const { x, z, roads: ids } of meetings) {
       const arms = roads.filter(r => ids.has(r.road.id));

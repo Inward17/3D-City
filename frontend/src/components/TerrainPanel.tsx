@@ -187,7 +187,7 @@ export function TerrainPanel({
           </p>
 
           <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-            Raises the street on fill until it is no steeper than that, and flatter at its junctions. The streets it meets come up with it.
+            Raises the street on fill until it is no steeper than that, and flatter at its junctions, with smooth curves over crests and through dips. The streets it meets come up with it.
           </p>
 
           <dl className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">

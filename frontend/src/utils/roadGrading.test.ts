@@ -238,6 +238,33 @@ describe('regrading through the network', () => {
 
   afterEach(() => setHeightfield(null));
 
+  it('rounds crests and dips off, on fill, and settles', () => {
+    // Repeatable noise: hills of every length from 25 m up, some far too steep.
+    let seed = 7;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let trial = 0; trial < 200; trial++) {
+      const waves = [1, 2, 3, 4].map(() => ({ tall: random() * 6, long: 25 + random() * 300, from: random() * 7 }));
+      let x = 0;
+      const ground = Array.from({ length: 80 }, () => {
+        x += 5 + random() * 3;
+        return new THREE.Vector3(x, waves.reduce((y, w) => y + w.tall * Math.sin(x / w.long * 2 * Math.PI + w.from), 0), 0);
+      });
+      const limits = ground.slice(1).map((_, i) => (i > 30 && i < 37 ? DESIGN_GRADE.roundabout : DESIGN_GRADE.street));
+      const radius = { crest: 1500, dip: 1500 };
+      const built = regradeProfile(ground, limits, radius);
+
+      const slope = (i: number) => (built[i + 1].y - built[i].y) / (built[i + 1].x - built[i].x);
+      for (let i = 0; i < limits.length; i++) expect(Math.abs(slope(i))).toBeLessThanOrEqual(limits[i]);
+      for (let i = 1; i < limits.length; i++) {
+        const most = (built[i + 1].x - built[i - 1].x) / 2 / 1500;
+        expect(Math.abs(slope(i) - slope(i - 1))).toBeLessThanOrEqual(most + 1e-3);
+      }
+      built.forEach((p, i) => expect(p.y).toBeGreaterThanOrEqual(ground[i].y));
+      expect(Math.max(...built.map(p => p.y))).toBeLessThanOrEqual(Math.max(...ground.map(p => p.y)) + 1e-6);
+      regradeProfile(built, limits, radius).forEach((p, i) => expect(p.y - built[i].y).toBeLessThan(0.01));
+    }
+  });
+
   it('clears the warning rather than suppressing it', () => {
     /*
       The point of the whole feature. Marking a road as fixed while it still

@@ -27,6 +27,15 @@ import { Road } from '../types/city';
 const DESIGN_MARGIN = 0.99;
 
 /**
+ * Radii of the vertical curves a road is built with, metres: how gently it goes
+ * over a crest and through a dip. Zero leaves a kink.
+ */
+export interface VerticalCurves {
+  crest: number;
+  dip: number;
+}
+
+/**
  * A vertical profile for this path that never exceeds `limit`.
  *
  * Built by taking the gradient the ground offers at each step and clamping it
@@ -43,10 +52,12 @@ const DESIGN_MARGIN = 0.99;
  * approaches to a building platform that is itself cut into the ground.
  *
  * @param limit one gradient for the whole road, or one for each piece of it.
+ * @param curves how gently it has to bend up and down; not at all by default.
  */
 export function regradeProfile(
   path: THREE.Vector3[],
-  limit: number | number[] = DESIGN_GRADE.street
+  limit: number | number[] = DESIGN_GRADE.street,
+  curves: VerticalCurves = { crest: 0, dip: 0 }
 ): THREE.Vector3[] {
   if (path.length < 2) return path;
 
@@ -77,14 +88,88 @@ export function regradeProfile(
     on the ground wherever the ground allows, ends included.
   */
   const level = path.map(p => p.y);
-  for (let i = 1; i < level.length; i++) {
-    level[i] = Math.max(level[i], level[i - 1] - design(i - 1) * run[i - 1]);
-  }
-  for (let i = level.length - 2; i >= 0; i--) {
-    level[i] = Math.max(level[i], level[i + 1] - design(i) * run[i]);
+  /*
+    Each step leaves a road that already passes alone and never lifts one above
+    its highest point, so going round again settles. It takes more than one
+    round only where the gradient allowed changes along the road.
+  */
+  for (let round = 0; round < 50; round++) {
+    const before = [...level];
+    for (let i = 1; i < level.length; i++) {
+      level[i] = Math.max(level[i], level[i - 1] - design(i - 1) * run[i - 1]);
+    }
+    for (let i = level.length - 2; i >= 0; i--) {
+      level[i] = Math.max(level[i], level[i + 1] - design(i) * run[i]);
+    }
+    if (curves.crest > 0) roundCrests(level, run, design, curves.crest);
+    if (curves.dip > 0) roundDips(level, run, curves.dip);
+    if (level.every((y, i) => y - before[i] < 1e-4)) break;
   }
 
   return path.map((p, i) => new THREE.Vector3(p.x, level[i], p.z));
+}
+
+/**
+ * Ease the road over each crest by raising its shoulders.
+ *
+ * The usual way is to shave the top off, but nothing here may go below the
+ * ground. So the curve is laid touching the crest and the road falls away along
+ * it, down to the steepest slope allowed. Highest crest first, so that a lower
+ * one it covers is not built twice.
+ */
+function roundCrests(level: number[], run: number[], design: (i: number) => number, radius: number): void {
+  const slope = (i: number) => (level[i + 1] - level[i]) / run[i];
+  const inner = level.map((_, i) => i).slice(1, -1).sort((a, b) => level[b] - level[a]);
+
+  for (const top of inner) {
+    const bend = (i: number) => (run[i - 1] + run[i]) / 2 / radius;
+    const [arriving, leaving, most] = [slope(top - 1), slope(top), bend(top)];
+    if (arriving - leaving <= most + 1e-9) continue;
+    // Level at the top, or on a climb or a descent as near to level as it can be.
+    const middle = Math.min(Math.max(0, leaving + most / 2), arriving - most / 2);
+
+    // Only downhill of it: a curve carried on uphill would rise past the crest.
+    let [y, fall] = [level[top], most / 2 - middle];
+    for (let i = top; fall >= 0 && i < run.length; i++) {
+      if (i > top) fall += bend(i);
+      fall = Math.min(fall, design(i));
+      y -= fall * run[i];
+      level[i + 1] = Math.max(level[i + 1], y);
+    }
+    [y, fall] = [level[top], most / 2 + middle];
+    for (let i = top; fall >= 0 && i > 0; i--) {
+      if (i < top) fall += bend(i);
+      fall = Math.min(fall, design(i - 1));
+      y -= fall * run[i - 1];
+      level[i - 1] = Math.max(level[i - 1], y);
+    }
+  }
+}
+
+/**
+ * Fill each dip up to a curve of this radius.
+ *
+ * Take that curve away from the road and a dip gentle enough becomes a hump, so
+ * what is wanted is a string pulled tight over the top of what is left.
+ */
+function roundDips(level: number[], run: number[], radius: number): void {
+  const along = [0];
+  for (const length of run) along.push(along[along.length - 1] + length);
+  const curve = along.map(x => x * x / (2 * radius));
+  const bent = level.map((y, i) => y - curve[i]);
+
+  const string: number[] = [];
+  const slope = (a: number, b: number) => (bent[b] - bent[a]) / (along[b] - along[a]);
+  for (let i = 0; i < level.length; i++) {
+    while (string.length > 1 && slope(string[string.length - 2], string[string.length - 1]) <= slope(string[string.length - 1], i)) {
+      string.pop();
+    }
+    string.push(i);
+  }
+  for (let s = 1; s < string.length; s++) {
+    const [a, b] = [string[s - 1], string[s]];
+    for (let i = a + 1; i < b; i++) level[i] = Math.max(level[i], bent[a] + slope(a, b) * (along[i] - along[a]) + curve[i]);
+  }
 }
 
 export interface Earthworks {

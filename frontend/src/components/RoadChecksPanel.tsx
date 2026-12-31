@@ -15,9 +15,9 @@ export function RoadChecksPanel({ onClose }: { onClose: () => void }) {
   const nameOf = ({ roadId, crossingKey }: Finding) =>
     roadId ? streetOf(roadId) : crossingKey!.split('~').slice(0, 2).map(streetOf).join(' and ');
 
-  // Regrading is the cure for a steep street and for a junction on a slope.
+  // Regrading is the cure for a steep street, a blind crest and a junction on a slope.
   const regrade = useRegrade(findings.flatMap(f =>
-    f.rule === 'gradient' ? [f.roadId!] : f.rule === 'junctionSlope' ? f.crossingKey!.split('~').slice(0, 2) : []));
+    f.rule === 'gradient' || f.rule === 'crest' ? [f.roadId!] : f.rule === 'junctionSlope' ? f.crossingKey!.split('~').slice(0, 2) : []));
 
   const show = (f: Finding) => {
     if (f.roadId) setSelectedRoad(f.roadId);

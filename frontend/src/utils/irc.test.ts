@@ -105,6 +105,14 @@ describe('crests and dips', () => {
     expect(seen('main', -0.017)).toEqual(['dip']);
   });
 
+  it('are gone once the street is regraded, whatever its speed', () => {
+    for (const grade of [0.017, 0.12, -0.12]) for (const type of ['main', 'secondary', 'residential'] as const) {
+      ridge(grade);
+      const roads = [street('a', type, [-320, 0], [320, 0]), street('b', 'secondary', [90, -300], [90, 300])];
+      expect(checkRoads(buildRoadNetwork([], roads, {}, ['a', 'b']), []).map(f => f.rule)).toEqual([]);
+    }
+  });
+
   it('do not come from a steady climb', () => {
     slope(0.039);
     expect(rules([street('a', 'main', [-300, 0], [300, 0])])).toEqual([]);
