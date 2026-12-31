@@ -1,10 +1,11 @@
 import type * as THREE from 'three';
 import type { Location, Road, ZoneType } from '../types/city';
-import { pavementWidthFor } from './scale';
+import { Footprint, footprintOf, footprintsIntersect } from './buildingCollision';
+import { pavementWidthFor, ROAD_WIDTH } from './scale';
 import { bridgeSpans, Crossing, riseAt } from './roadCrossings';
 import type { RoadNetwork } from './roadNetwork';
 import { nearestOnStreet, PlanPoint, simplify } from './streets';
-import { DESIGN_GRADE, QUEUE } from './terrain';
+import { DESIGN_GRADE, QUEUE, sourceElevationAt } from './terrain';
 
 /**
  * The streets against the Indian Roads Congress's urban design codes.
@@ -13,22 +14,29 @@ import { DESIGN_GRADE, QUEUE } from './terrain';
  * draws is checked; the panel lists what is not.
  *
  * A main street is taken as a sub-arterial, a secondary one as a collector and
- * a residential one as a local street, all on plain ground (IRC:86 Table 3.1
- * allows lower speeds, so tighter bends, in the hills).
+ * a residential one as a local street. Speeds, and with them bends and sight
+ * distances, come down on rolling ground and in the hills (Table 3.1).
  */
 
-export type RuleId = 'gradient' | 'ramp' | 'bend' | 'footway' | 'angle' | 'junctionSlope' | 'spacing' | 'roundabout';
+export type RuleId = 'gradient' | 'ramp' | 'crest' | 'dip' | 'bend' | 'view' | 'banking'
+  | 'footway' | 'angle' | 'junctionSlope' | 'spacing' | 'roundabout';
 
 /** In the order the panel lists them. `guide` is advice the code itself calls a rough guide. */
 export const RULES: Record<RuleId, { title: string; source: string; guide?: true }> = {
   gradient: { title: 'Street too steep', source: 'IRC:86-2018, 9.2' },
   ramp: { title: 'Bridge ramp too steep', source: 'IRC:SP:90-2023, 4.13' },
   bend: { title: 'Bend too tight', source: 'IRC:86-2018, Table 8.2' },
+  view: { title: 'Building hides the road round a bend', source: 'IRC:86-2018, 7.1 and 8.4' },
+  crest: { title: 'Crest hides the road ahead', source: 'IRC:86-2018, 7.1 and 9.3.1' },
   junctionSlope: { title: 'Junction on a slope', source: 'IRC:SP:41-1994, 2.4; IRC:65-2017, 6.12' },
   angle: { title: 'Streets meet at a sharp angle', source: 'IRC:SP:41-1994, 2.4' },
   roundabout: { title: 'Roundabout too small', source: 'IRC:65-2017, Table 6.1' },
   footway: { title: 'Footpath too narrow', source: 'IRC:103-2022, Table 2' },
-  spacing: { title: 'Junctions close together', source: 'IRC:SP:41-1994, 8.2', guide: true }
+  spacing: { title: 'Junctions close together', source: 'IRC:SP:41-1994, 8.2', guide: true },
+  // The code lets a lit street off this one, and these are lit until the power fails.
+  dip: { title: 'Dip cuts headlights short', source: 'IRC:86-2018, 7.2 and 9.3.2', guide: true },
+  // The model draws every street flat across, so this is what to build, not a fault in the plan.
+  banking: { title: 'Bend to be banked', source: 'IRC:86-2018, 8.2', guide: true }
 };
 
 export interface Finding {
@@ -50,10 +58,27 @@ export interface Finding {
 const SLOPE_RUN = 40;
 
 /**
- * Tightest bend at 60, 40 and 30 km/h, metres, with the road banked as steeply
- * as the code allows (7%). Banked less, a bend has to be wider still.
+ * Design speed, km/h, on plain, rolling and hilly ground (Table 3.1). Which it
+ * is goes by how steeply the ground falls across the street: under 10%, under
+ * 25%, or more (IRC:73).
  */
-const MIN_RADIUS: Record<Road['type'], number> = { main: 130, secondary: 60, residential: 30 };
+const SPEEDS: Record<Road['type'], [number, number, number]> = {
+  main: [60, 50, 40], secondary: [40, 40, 30], residential: [30, 30, 20]
+};
+/**
+ * By design speed, metres. `radius`: the tightest bend, banked as steeply as
+ * the code allows (Table 8.2). `sight`: what it takes to stop (Table 7.1).
+ * `unbanked`: the bend beyond which 2.5% of camber will do (Table 8.1).
+ */
+const BY_SPEED: Record<number, { radius: number; sight: number; unbanked: number }> = {
+  60: { radius: 130, sight: 80, unbanked: 640 },
+  50: { radius: 90, sight: 60, unbanked: 450 },
+  40: { radius: 60, sight: 45, unbanked: 280 },
+  30: { radius: 30, sight: 30, unbanked: 160 },
+  20: { radius: 15, sight: 20, unbanked: 70 }
+};
+const MAX_BANKING = 0.07;
+
 const MIN_SPACING: Record<Road['type'], number> = { main: 360, secondary: 150, residential: 0 };
 const MIN_ANGLE = 60;
 
@@ -113,6 +138,86 @@ function measured(path: THREE.Vector3[]) {
   return { length: marks[marks.length - 1], pointAt };
 }
 
+/** How far to either side the ground is looked at to say what country it is, metres. */
+const COUNTRY = 50;
+
+/** Design speed of a street on the ground it crosses. */
+function designSpeed(type: Road['type'], length: number, pointAt: (along: number) => THREE.Vector3): number {
+  let [fall, count] = [0, 0];
+  for (let along = 0; along + 1 <= length; along += 25) {
+    const [a, b] = [pointAt(along), pointAt(along + 1)];
+    const [nx, nz] = [(a.z - b.z) * COUNTRY, (b.x - a.x) * COUNTRY];
+    fall += Math.abs(sourceElevationAt(a.x + nx, a.z + nz) - sourceElevationAt(a.x - nx, a.z - nz)) / (2 * COUNTRY);
+    count++;
+  }
+  const cross = count > 0 ? fall / count : 0;
+  return SPEEDS[type][cross < 0.1 ? 0 : cross < 0.25 ? 1 : 2];
+}
+
+/** Height of a driver's eye, of the thing in the road, and of the headlights, metres. */
+const [EYE, OBJECT, HEADLIGHT] = [1.2, 0.15, 0.75];
+/** Headlights throw one degree above the line of the road. */
+const BEAM = Math.tan(Math.PI / 180);
+
+type Look = 'crest' | 'dip' | 'view';
+
+/**
+ * The least that can be seen along a street, both ways, and where from.
+ *
+ * Lines of sight are drawn on the street itself instead of measuring its
+ * curves, so a hump, a kink and a proper curve are all judged by what they
+ * hide. Only shortfalls within the stopping distance are returned.
+ */
+function shortestViews(
+  length: number, pointAt: (along: number) => THREE.Vector3, sight: number, lane: number, buildings: Location[]
+): Partial<Record<Look, { seen: number; at: PlanPoint }>> {
+  const worst: Partial<Record<Look, { seen: number; at: PlanPoint }>> = {};
+  // About every four metres, and exactly at the stopping distance.
+  const step = sight / Math.round(sight / 4);
+  const forward = Array.from({ length: Math.floor(length / step) + 1 }, (_, i) => pointAt(i * step));
+  const near = buildings.map(footprintOf).filter(box =>
+    forward.some(p => Math.hypot(p.x - box.x, p.z - box.z) < sight / 2 + Math.hypot(box.width, box.depth) / 2));
+
+  for (const line of [forward, [...forward].reverse()]) {
+    // Either side: which one is the inside of the bend depends on the bend.
+    const lanes = near.length === 0 ? [] : [lane, -lane].map(offset => line.map((p, i): PlanPoint => {
+      const [a, b] = [line[Math.max(0, i - 1)], line[Math.min(line.length - 1, i + 1)]];
+      const run = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      return [p.x - (b.z - a.z) / run * offset, p.z + (b.x - a.x) / run * offset];
+    }));
+
+    for (let i = 0; i + 1 < line.length; i++) {
+      const { x, y, z } = line[i];
+      const note = (look: Look, seen: number) => {
+        if (seen < (worst[look]?.seen ?? sight)) worst[look] = { seen, at: [x, z] };
+      };
+      const climb = (line[i + 1].y - y) / step;
+      const open: Record<Look, boolean> = { crest: true, dip: true, view: true };
+      let horizon = -Infinity;
+      for (let j = i + 1; j < line.length && (j - i) * step <= sight + 1e-6; j++) {
+        const away = (j - i) * step;
+        const rise = line[j].y - y;
+        if (open.crest && (rise + OBJECT - EYE) / away < horizon) { open.crest = false; note('crest', away - step); }
+        horizon = Math.max(horizon, (rise - EYE) / away);
+        if (open.dip && rise > HEADLIGHT + (climb + BEAM) * away) { open.dip = false; note('dip', away - step); }
+        // On a straight the line of sight stays on the road, and nothing stands there.
+        const middle = line[(i + j) >> 1];
+        const strays = Math.hypot((x + line[j].x) / 2 - middle.x, (z + line[j].z) / 2 - middle.z) > step;
+        if (open.view && strays && lanes.some(l => hidden(l[i], l[j], near))) { open.view = false; note('view', away - step); }
+      }
+    }
+  }
+  return worst;
+}
+
+/** Whether a building stands between two places on the plan. */
+const hidden = ([ax, az]: PlanPoint, [bx, bz]: PlanPoint, boxes: Footprint[]) => {
+  const line: Footprint = {
+    x: (ax + bx) / 2, z: (az + bz) / 2, width: Math.hypot(bx - ax, bz - az), depth: 0, angle: Math.atan2(az - bz, bx - ax)
+  };
+  return boxes.some(box => footprintsIntersect(line, box, 0));
+};
+
 export function checkRoads(network: RoadNetwork, locations: Location[]): Finding[] {
   const found: Finding[] = [];
   const level = network.crossings.filter(c => c.overId === null);
@@ -120,6 +225,8 @@ export function checkRoads(network: RoadNetwork, locations: Location[]): Finding
   const busy = new Set(locations
     .filter(l => BUSY.has(l.zone))
     .map(l => network.access.get(l.id)?.roadId));
+  // A park is open ground: it hides nothing.
+  const solid = locations.filter(l => l.type !== 'Park');
   const served = new Set([...network.access.values()].map(a => a.roadId));
 
   for (const { road, path, bridges } of network.roads) {
@@ -142,9 +249,20 @@ export function checkRoads(network: RoadNetwork, locations: Location[]): Finding
       if (over(grade, DESIGN_GRADE.street)) add(rule, at, `${percent(grade)} over ${Math.round(run)} m`, 'at most 4%');
     }
 
+    const speed = designSpeed(road.type, length, pointAt);
+    const { radius, sight, unbanked } = BY_SPEED[speed];
     const bend = tightestBend(road.path);
-    if (bend.radius < MIN_RADIUS[road.type] - 0.5) {
-      add('bend', bend.at, `${metres(bend.radius)} radius`, `at least ${MIN_RADIUS[road.type]} m`);
+    if (bend.radius < radius - 0.5) {
+      add('bend', bend.at, `${metres(bend.radius)} radius`, `at least ${radius} m at ${speed} km/h`);
+    } else if (bend.radius < unbanked) {
+      const banking = Math.min(MAX_BANKING, speed ** 2 / (225 * bend.radius));
+      add('banking', bend.at, `${metres(bend.radius)} radius`, `${percent(banking)} at ${speed} km/h`);
+    }
+
+    const views = shortestViews(length, pointAt, sight, ROAD_WIDTH[road.type] / 4, solid);
+    for (const look of ['view', 'crest', 'dip'] as const) {
+      const short = views[look];
+      if (short) add(look, short.at, `${metres(short.seen)} ${look === 'dip' ? 'lit' : 'seen'}`, `at least ${sight} m at ${speed} km/h`);
     }
 
     const width = pavementWidthFor(road.type) - UTILITIES;

@@ -21,9 +21,9 @@ import { Heap } from './heap';
  * Here a trip is a real origin-destination pair routed over the road graph, so
  * moving a building changes which roads carry its traffic.
  *
- * Deliberately still missing: vehicles do not interact. There is no queueing,
- * no link capacity and no congestion, so every route is the free-flow shortest
- * path and stays that way however many vehicles use it. That is the next layer
+ * Deliberately still missing: routes do not answer to traffic. Vehicles queue
+ * and give way as they drive (utils/traffic), but every route is the free-flow
+ * shortest path however many vehicles use it. That is the next layer
  * (equilibrium assignment), and it is what would make the junction styles
  * affect travel time.
  */
@@ -509,8 +509,6 @@ function drivingLine(trip: Trip, index: DrivingIndex, side: DriveOn): DrivablePa
           Its own leg, with no width: on the ring a vehicle follows the
           circulating lane itself. Keyed by the arm it came in on, since
           vehicles from different arms are not in one another's coordinate.
-          ponytail: so they do not give way to each other on the ring either;
-          that needs gap acceptance at the entry.
         */
         legs.push({
           roadId: `ring:${before.crossing.key}:${before.entry.road.id}`, reversed: before.reversed,

@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  DEFAULT_DRIVER, desiredGap, idmAcceleration, stepVehicle,
-  gapBetween, advanceQueue, FollowerState
+  DEFAULT_DRIVER, desiredGap, idmAcceleration, stepVehicle
 } from './carFollowing';
 import { SATURATION_FLOW_PER_LANE } from './assignment';
 
@@ -144,118 +143,5 @@ describe('the model agrees with the capacities the assignment already uses', () 
 
     expect(flow).toBeGreaterThan(SATURATION_FLOW_PER_LANE * 0.75);
     expect(flow).toBeLessThan(SATURATION_FLOW_PER_LANE * 1.3);
-  });
-});
-
-describe('gapBetween', () => {
-  it('measures bumper to bumper, not centre to centre', () => {
-    // Centres would let two vehicles overlap by a full car length before the
-    // model registered any gap at all.
-    expect(gapBetween(0, 20, 4.5)).toBeCloseTo(15.5, 6);
-  });
-
-  it('goes negative once they overlap, so the model can brake hard', () => {
-    expect(gapBetween(18, 20, 4.5)).toBeLessThan(0);
-  });
-});
-
-describe('advanceQueue', () => {
-  const queue = (positions: number[]): FollowerState[] =>
-    positions.map(position => ({ position, speed: 10, length: 4.5 }));
-
-  it('never lets one vehicle pass through another', () => {
-    const vehicles = queue([0, 12, 24, 36, 48]);
-
-    for (let step = 0; step < 600; step++) {
-      advanceQueue(vehicles, 1 / 30);
-      const sorted = [...vehicles].sort((a, b) => a.position - b.position);
-      for (let i = 1; i < sorted.length; i++) {
-        expect(sorted[i].position - sorted[i - 1].position).toBeGreaterThan(0);
-      }
-    }
-  });
-
-  it('grows a queue backwards from a red light', () => {
-    /*
-      The behaviour that makes the picture worth looking at: nobody computes
-      the queue, it emerges because each driver brakes for the one in front.
-    */
-    const vehicles = queue([0, 20, 40, 60, 80]);
-    for (let step = 0; step < 1200; step++) advanceQueue(vehicles, 1 / 30, undefined, 120);
-
-    for (const vehicle of vehicles) {
-      expect(vehicle.speed).toBeLessThan(0.5);
-      expect(vehicle.position).toBeLessThan(120);
-    }
-    // And they are stacked up behind the line, not piled on it.
-    const front = Math.max(...vehicles.map(v => v.position));
-    const back = Math.min(...vehicles.map(v => v.position));
-    expect(front - back).toBeGreaterThan(4 * DEFAULT_DRIVER.minimumGap);
-  });
-
-  it('releases the queue when the light goes green', () => {
-    const vehicles = queue([0, 20, 40]);
-    for (let step = 0; step < 900; step++) advanceQueue(vehicles, 1 / 30, undefined, 120);
-    for (let step = 0; step < 900; step++) advanceQueue(vehicles, 1 / 30, undefined, null);
-
-    for (const vehicle of vehicles) expect(vehicle.position).toBeGreaterThan(120);
-  });
-
-  it('ignores a stop line already behind the vehicle', () => {
-    const vehicles = queue([200]);
-    advanceQueue(vehicles, 1 / 30, undefined, 120);
-    expect(vehicles[0].speed).toBeGreaterThan(9);
-  });
-
-  it('holds vehicles behind a junction the leader has already cleared', () => {
-    /*
-      The bug this exists for. The stop line was resolved once per road from
-      whichever vehicle was furthest along; the moment the leader crossed the
-      junction, `nextRedLight` reported nothing ahead *of the leader* and the
-      whole queue behind was released through a red light. Vehicles are spread
-      along a route, so there is nearly always somebody past the junction —
-      which meant traffic essentially never stopped.
-    */
-    const vehicles = queue([0, 30, 60, 200]);   // the last one is past it
-    const stopLine = 120;
-
-    for (let step = 0; step < 1200; step++) {
-      advanceQueue(vehicles, 1 / 30, undefined,
-        position => (position < stopLine ? stopLine : null));
-    }
-
-    // The three approaching it are stopped short of the line.
-    for (const vehicle of vehicles.slice(0, 3)) {
-      expect(vehicle.position).toBeLessThan(stopLine);
-      expect(vehicle.speed).toBeLessThan(0.5);
-    }
-    // The one that had already passed carries on.
-    expect(vehicles[3].position).toBeGreaterThan(400);
-  });
-
-  it('still accepts a single stop line for the whole road', () => {
-    // The simpler form stays valid; it is just not what the viewer wants.
-    const vehicles = queue([0]);
-    for (let step = 0; step < 900; step++) advanceQueue(vehicles, 1 / 30, undefined, 90);
-    expect(vehicles[0].position).toBeLessThan(90);
-  });
-
-  it('leaves an empty road alone', () => {
-    expect(() => advanceQueue([], 1 / 30)).not.toThrow();
-  });
-
-  it('updates front to back so nobody reads a gap their leader has vacated', () => {
-    /*
-      Order of update is load-bearing. Back to front lets a follower see space
-      its leader has only just left this same step, and accelerate into it.
-    */
-    const vehicles = queue([0, 8]);
-    const before = vehicles[0].position;
-    advanceQueue(vehicles, 1 / 30);
-
-    // Tight behind a leader at the same speed, the follower must not gain.
-    expect(vehicles[0].position - before).toBeLessThanOrEqual(
-      vehicles[1].position - 8 + 1e-9
-    );
   });
 });

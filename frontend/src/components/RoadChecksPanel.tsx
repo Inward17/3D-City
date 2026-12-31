@@ -93,9 +93,22 @@ export function RoadChecksPanel({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
+        {roads.length > 0 && (
+          <div className="mt-3 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+            <h4 className="font-medium">Not drawn here, but asked for by IRC:86-2018</h4>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              {roads.some(r => r.type === 'main') && <li>Main streets: a median, 1.2 m wide or more (5.6)</li>}
+              {roads.some(r => r.type !== 'residential') && (
+                <li>Main and Secondary streets: a cycle track each way, 2 m wide or more (Table 5.3)</li>
+              )}
+              <li>Every street: 2 to 2.5% of camber, to shed rain (Table 6.1)</li>
+            </ul>
+          </div>
+        )}
+
         <p className="mt-3 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-          Limits are for flat ground, with Main as a sub-arterial, Secondary as a collector and Local as a local street.
-          Not checked: medians, camber, banking, sight distance, crests and dips, cycle tracks.
+          Main is taken as a sub-arterial, Secondary as a collector and Local as a local street.
+          Design speeds drop where the ground is rolling or hilly.
         </p>
       </div>
     </section>

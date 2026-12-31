@@ -56,12 +56,15 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 **Traffic**
 - Trips leave each building at the hour you choose, from occupancy curves by building type.
 - Drivers re-route until nobody can save time by switching (user equilibrium, solved by Frank–Wolfe); a road slows as it fills along the BPR curve.
-- Vehicles on screen follow the car in front (Intelligent Driver Model), so queues grow back from the stop line. The signal lamps and the vehicles obey one controller.
+- Vehicles on screen follow the car in front (Intelligent Driver Model), so queues grow back from the stop line. They give way to whoever entered a junction or roundabout first, and never overlap. The signal lamps and the vehicles obey one controller.
 - Rain and snow cut road capacity by Highway Capacity Manual adjustment factors.
 
 **Indian road design checks**
-- *Road checks* lists the streets and junctions outside the Indian Roads Congress codes, rule by rule, and takes you to each: steepness and bends (IRC:86-2018), bridge ramps (IRC:SP:90-2023), junction slope, angle and spacing (IRC:SP:41-1994), roundabout size (IRC:65-2017) and footpath width (IRC:103-2022). Steep streets can be regraded from the same panel.
+- *Road checks* lists the streets and junctions outside the Indian Roads Congress codes, rule by rule, and takes you to each: steepness, bends and their banking, and how far a driver can see over crests, through dips and past buildings (IRC:86-2018), bridge ramps (IRC:SP:90-2023), junction slope, angle and spacing (IRC:SP:41-1994), roundabout size (IRC:65-2017) and footpath width (IRC:103-2022). Steep streets can be regraded from the same panel.
 - A selected street or junction shows its own findings. Nothing is blocked.
+
+**View**
+- Press `H`, or the button beside the camera bar, to hide the top bar and side panels and see only the city.
 
 **Buildings, land and sun**
 - Design buildings: floors, footprint, angle, facade and roof. Collision checks keep footprints and road corridors clear, and a solver finds the largest building that fits a plot.
@@ -268,7 +271,8 @@ Notable suites:
 | `streets.test.ts` | Template grids, driving lines, T-junctions, rules for drawing a street |
 | `editStreet.test.ts` | Rounded bends, reshaping, splitting, junction choices carried over |
 | `roadNetwork.test.ts` | Network build, junction levelling, bridges, roundabouts, gradients |
-| `irc.test.ts` | Indian road code limits: slopes, bends, junctions, roundabouts, footpaths |
+| `irc.test.ts` | Indian road code limits: slopes, bends, sight distance, junctions, roundabouts, footpaths |
+| `traffic.test.ts` | A full fleet driven for 150 s: no vehicle ever touches another, and none is stuck |
 | `assignment.test.ts` | Equilibrium convergence, junction delay, weather |
 | `roadGrading.test.ts` | Slope-limited profiles and earthworks |
 | `signalController.test.ts` | One controller for lamps and vehicles |
@@ -305,7 +309,7 @@ It runs on Cloudflare as a Worker that only serves files; `wrangler.jsonc` sends
 | Root directory | `frontend` |
 | Build command | `npm run typecheck && npm run lint && npm test && npm run build` |
 | Deploy command | `npx wrangler deploy` |
-| Build variable | `NODE_VERSION` = `22` |
+| Build variable | `NODE_VERSION` = `22` (Wrangler needs 22.19 or newer) |
 
 Every push to `main` is then checked, and goes live only if everything passes. Set `VITE_API_BASE` as a build variable only if you host the assistant's server.
 

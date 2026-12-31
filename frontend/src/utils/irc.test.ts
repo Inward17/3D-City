@@ -48,7 +48,66 @@ describe('bends', () => {
     flat();
     const line = arc(80, 1, 20);
     expect(rules([street('a', 'main', ...line)])).toEqual(['bend']);
-    expect(rules([street('a', 'secondary', ...line)])).toEqual([]);
+    // Wide enough, but still to be banked: 40² / (225 × 80) is more than the 7% allowed.
+    expect(check([street('a', 'secondary', ...line)])).toMatchObject([{ rule: 'banking', limit: '7.0% at 40 km/h' }]);
+    expect(check([street('a', 'secondary', ...arc(200, 1, 20))])).toMatchObject([{ rule: 'banking', limit: '3.6% at 40 km/h' }]);
+    expect(rules([street('a', 'secondary', ...arc(300, 1, 20))])).toEqual([]);
+  });
+
+  it('may be tighter in the hills, where streets are slower', () => {
+    const line: PlanPoint[] = arc(110, 0.6, 20).map(([x, z]) => [z, x]);
+    flat();
+    expect(rules([street('a', 'main', ...line)])).toEqual(['bend']);
+    // Along the contour, so the hill falls across the street.
+    slope(0.15);
+    expect(rules([street('a', 'main', ...line)])).not.toContain('bend');
+  });
+
+  it('are blind where a building stands on the inside, and not on the outside', () => {
+    flat();
+    const line = arc(60, Math.PI / 2, 24);
+    const building = (x: number, z: number, type = 'Building') =>
+      [{ id: 's', name: 's', type, position: [x, 0, z], color: '#fff', design: { width: 20, depth: 20 } } as unknown as Location];
+    const views = (at: Location[]) => check([street('a', 'secondary', ...line)], {}, at).filter(f => f.rule === 'view');
+    expect(views(building(33, 27))).toHaveLength(1);
+    expect(views(building(33, 27, 'Park'))).toEqual([]);
+    expect(views(building(65, -5))).toEqual([]);
+    expect(views(building(-120, 20))).toEqual([]);
+  });
+});
+
+/** Ground that climbs to a ridge at x = 0 (or falls to a hollow, below zero). */
+const ridge = (grade: number) => {
+  const [size, spacingM] = [201, 10];
+  const heights = new Float32Array(size * size);
+  for (let i = 0; i < heights.length; i++) heights[i] = -Math.abs((i % size) - 100) * spacingM * grade;
+  setHeightfield({ extentM: 1000, size, spacingM, heights });
+};
+
+describe('crests and dips', () => {
+  const seen = (type: Road['type'], grade: number) => {
+    ridge(grade);
+    // Sampled every 8 m, so this puts a point right on the ridge.
+    return check([street('a', type, [-320, 0], [320, 0])]).map(f => f.rule);
+  };
+
+  it('fail where the code\'s own formula wants a curve and there is none', () => {
+    // A kink hides the road from N = 4.4 / 2S: 2.75% at 60 km/h, 7.3% at 30 km/h.
+    expect(seen('main', 0.012)).toEqual([]);
+    expect(seen('main', 0.017)).toEqual(['crest']);
+    expect(seen('residential', 0.034)).toEqual([]);
+    expect(seen('residential', 0.039)).toEqual(['crest']);
+  });
+
+  it('are told apart, and a dip is measured by headlight', () => {
+    // N = (1.5 + 0.035 S) / 2S: 2.7% at 60 km/h.
+    expect(seen('main', -0.012)).toEqual([]);
+    expect(seen('main', -0.017)).toEqual(['dip']);
+  });
+
+  it('do not come from a steady climb', () => {
+    slope(0.039);
+    expect(rules([street('a', 'main', [-300, 0], [300, 0])])).toEqual([]);
   });
 });
 
@@ -68,7 +127,7 @@ describe('slopes', () => {
     expect(rules(cross, { 'a~b': 'bridge' })).toEqual([]);
     // No room for a gentle ramp before the next junction.
     const block = [...cross, street('c', 'residential', [150, -300], [150, 300])];
-    expect(check(block, { 'a~b': 'bridge' })).toMatchObject([{ rule: 'ramp', roadId: 'a' }]);
+    expect(check(block, { 'a~b': 'bridge' })).toMatchObject([{ rule: 'ramp', roadId: 'a' }, { rule: 'dip', roadId: 'a' }]);
   });
 });
 

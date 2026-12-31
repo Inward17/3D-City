@@ -12,7 +12,7 @@ import { DarkModeToggle } from './DarkModeToggle';
 import { MapBackground } from './MapBackground';
 import { CameraUIControls } from './CameraUIControls';
 import {
-  ArrowLeft, Loader2, Layers, BarChart3, MessageCircle, GitFork, SlidersHorizontal, MessagesSquare, ClipboardCheck
+  ArrowLeft, Loader2, Layers, BarChart3, MessageCircle, GitFork, SlidersHorizontal, MessagesSquare, ClipboardCheck, PanelsTopLeft
 } from 'lucide-react';
 import { AssistantPanel } from './AssistantPanel';
 import { useAssistant } from '../hooks/useAssistant';
@@ -49,6 +49,17 @@ export function CityViewer() {
   const [mobileControls, setMobileControls] = useState(false);
   const [showAssistant, setShowAssistant] = useState(false);
   const [showChecks, setShowChecks] = useState(false);
+  /** Top bar and side panels put away, leaving the city and the camera bar. */
+  const [bare, setBare] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement).closest?.('input, textarea, select, [contenteditable]');
+      if (e.key.toLowerCase() !== 'h' || e.ctrlKey || e.metaKey || e.altKey || e.repeat || typing) return;
+      setBare(b => !b);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   /*
     Owned here rather than by the panel, so closing the panel does not end
     the conversation - and a turn already running finishes in the background.
@@ -159,7 +170,8 @@ export function CityViewer() {
 
   return (
     <div id="city-viewer-container" className="flex h-screen w-full flex-col">
-      <header className="z-20 border-b border-[var(--rule)] bg-[var(--paper)]">
+      {/* Analytics is closed from the top bar, so that keeps it. */}
+      <header className={`z-20 border-b border-[var(--rule)] bg-[var(--paper)] ${bare && !showAnalytics ? 'hidden' : ''}`}>
         <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
             <button
@@ -283,7 +295,8 @@ export function CityViewer() {
             <aside
               aria-label="Build"
               className={`col-start-1 row-start-1 flex min-h-0 flex-col items-start gap-3
-                          xl:row-span-2 [&>*]:pointer-events-auto ${mobileControls ? 'max-sm:hidden' : ''}`}
+                          xl:row-span-2 [&>*]:pointer-events-auto ${mobileControls ? 'max-sm:hidden' : ''}
+                          ${bare ? '!hidden' : ''}`}
             >
               <AddMenu>
                 <TerrainPanel
@@ -309,7 +322,7 @@ export function CityViewer() {
               className={`${mobileControls ? 'absolute inset-x-3 top-3 bottom-20 flex' : 'hidden'}
                           min-h-0 flex-col items-end gap-3
                           sm:static sm:col-start-3 sm:row-start-1 sm:flex xl:row-span-2
-                          [&>*]:pointer-events-auto`}
+                          [&>*]:pointer-events-auto ${bare ? '!hidden' : ''}`}
             >
               {/*
                 The header's Intersections and Sectors buttons swap what this
@@ -351,13 +364,24 @@ export function CityViewer() {
                          sm:col-span-3 xl:col-span-1 xl:col-start-2 [&>*]:pointer-events-auto"
             >
               <CameraUIControls />
+              {/* Hidden, not removed, so a panel comes back as it was left. */}
+              <button
+                type="button"
+                onClick={() => setBare(!bare)}
+                aria-pressed={bare}
+                aria-label="Hide panels"
+                title={bare ? 'Show panels (H)' : 'Hide panels (H)'}
+                className={`btn-ghost shrink-0 !px-2.5 ${bare ? 'btn-ghost-active' : ''}`}
+              >
+                <PanelsTopLeft className="h-4 w-4" />
+              </button>
               {/* On a phone the view controls fold away behind one button. */}
               <button
                 type="button"
                 onClick={() => setMobileControls(open => !open)}
                 aria-expanded={mobileControls}
                 aria-label={mobileControls ? 'Hide view controls' : 'Show view controls'}
-                className={`btn-ghost shrink-0 !px-2.5 sm:hidden ${mobileControls ? 'btn-ghost-active' : ''}`}
+                className={`btn-ghost shrink-0 !px-2.5 sm:hidden ${bare ? 'hidden' : ''} ${mobileControls ? 'btn-ghost-active' : ''}`}
               >
                 <SlidersHorizontal className="h-4 w-4" />
               </button>

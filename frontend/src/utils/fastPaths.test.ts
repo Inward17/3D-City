@@ -3,9 +3,10 @@ import * as THREE from 'three';
 import { cityPlanningData } from '../data/cityPlanningData';
 import { assignCity } from './assignment';
 import { levelAtNearest, pathsNear } from './corridor';
-import { ROAD_WIDTH } from './scale';
 import { buildRoadNetwork } from './roadNetwork';
-import { signalStopsAlong } from './signalStops';
+import { corridorSection } from './corridor';
+import { stopBarDistance } from './junctionMarkings';
+import { junctionsAlong } from './signalStops';
 import { OCCUPANTS_PER_VEHICLE } from './trafficDemand';
 import { tripsToDrivablePaths } from './tripModel';
 
@@ -17,8 +18,9 @@ const { locations, roads } = cityPlanningData;
 const network = buildRoadNetwork(locations, roads, {}, []);
 
 it('steps over the road between junctions without missing a signal', () => {
+  const edge = (id: string) => corridorSection(network.roads.find(r => r.road.id === id)!.road.type).edge;
   const signals = network.crossings.filter(c => c.style === 'signals').map(c => ({
-    ...c, reach: Math.max(c.junctionWidth, ROAD_WIDTH[network.roads.find(r => r.road.id === c.primaryId)!.road.type])
+    ...c, reach: stopBarDistance(Math.max(edge(c.primaryId), edge(c.secondaryId)))
   }));
   const trips = assignCity(network, locations, 12, OCCUPANTS_PER_VEHICLE, 1, 'clear').trips.filter((_, i) => i % 15 === 0);
   const point = new THREE.Vector3();
@@ -27,14 +29,14 @@ it('steps over the road between junctions without missing a signal', () => {
   for (const path of tripsToDrivablePaths(trips, network, 'left')) {
     const expected: string[] = [];
     let inside: string[] = [];
-    const steps = Math.max(2, Math.ceil(path.length / 4));
+    const steps = Math.max(2, Math.ceil(path.length / 2));
     for (let i = 0; i <= steps; i++) {
       path.curve.getPointAt(i / steps, point);
       const here = signals.filter(c => Math.hypot(point.x - c.point.x, point.z - c.point.y) <= c.reach).map(c => c.key);
       expected.push(...here.filter(key => !inside.includes(key)));
       inside = here;
     }
-    expect(signalStopsAlong(path, network).map(s => s.arm.split('#')[0]).sort()).toEqual(expected.sort());
+    expect(junctionsAlong(path, network).map(s => s.key).sort()).toEqual(expected.sort());
     met += expected.length;
   }
   expect(met).toBeGreaterThan(100);

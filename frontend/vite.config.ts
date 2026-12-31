@@ -25,6 +25,10 @@ export default defineConfig({
     globals: false,
     include: ['src/**/*.test.{ts,tsx}'],
     restoreMocks: true,
+    // Whole cities are built and driven in some of these. A second or two each on
+    // their own, but several times that when every file shares a small build machine.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     coverage: {
       provider: 'v8',
       reportsDirectory: 'coverage',

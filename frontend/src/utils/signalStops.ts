@@ -1,50 +1,29 @@
 import * as THREE from 'three';
 import { DrivablePath } from './tripModel';
 import { RoadNetwork } from './roadNetwork';
-import { ROAD_WIDTH } from './scale';
+import { roundaboutRadii } from './roadCrossings';
+import { corridorSection } from './corridor';
+import { stopBarDistance } from './junctionMarkings';
 
 /**
- * Where along a route a driver meets a red light.
+ * Where along a journey a driver crosses other traffic.
  *
- * The assignment model already charges Webster delay at every signalised
- * junction, but nothing on screen ever stopped: vehicles sailed through
- * crossings the model was busy penalising them for. Turning that into
- * something visible needs one thing the route does not carry — the distance
- * from the start of the journey to each stop line — so it is measured here,
- * once per route, by finding where the route passes each junction.
+ * A journey is a curve by the time a vehicle drives it, so its junctions are
+ * found by walking the curve. Bridges are left out: nothing meets there.
  */
-
-export interface SignalStop {
-  /** Metres from the start of the route to the stop line. */
-  distance: number;
-  /** Which stage of the cycle releases this approach. */
-  phase: 0 | 1;
-  /**
-   * Which arm of which junction this is.
-   *
-   * The reason it exists: a queue at a signal is made of whatever traffic is
-   * approaching that arm, not of vehicles that happen to share an
-   * origin and destination. Grouping by route instead put well under one
-   * vehicle in each queue — with a few dozen vehicles spread across a couple
-   * of hundred routes, nothing ever had anybody in front of it, so no queue
-   * could form and the stopping was invisible.
-   *
-   * Two vehicles share an arm when they are heading for the same junction in
-   * roughly the same direction; the opposite arm of the same road is a
-   * different queue, and must be, or traffic on one side would wait behind
-   * traffic on the other.
-   */
-  arm: string;
+export interface JunctionPass {
+  /** The crossing, as in the network. */
+  key: string;
+  /** Metres from the start of the journey to the line a driver waits at. */
+  enter: number;
+  /** And to where the junction is behind them. */
+  leave: number;
+  /** Which stage of the signals releases this approach; null at a roundabout. */
+  phase: 0 | 1 | null;
 }
 
-/** Compass sectors used to tell one arm of a junction from another. */
-const ARM_SECTORS = 8;
-
-/** How far back from the junction centre traffic is held. */
-const STOP_LINE_SETBACK = 1.2;
-
 /** Samples used to walk a route looking for junctions. */
-const WALK_STEP = 4;
+const WALK_STEP = 2;
 
 /**
  * Direction a road runs where it passes through a junction, in radians.
@@ -107,48 +86,36 @@ function alignedWithPrimary(
   return Math.abs((tangent.x * roadX + tangent.z * roadZ) / travel) > 0.5;
 }
 
-type Signal = { crossing: RoadNetwork['crossings'][number]; reach: number };
-const signalsByNetwork = new WeakMap<RoadNetwork, Signal[]>();
+type Meeting = { crossing: RoadNetwork['crossings'][number]; reach: number };
+const meetingsByNetwork = new WeakMap<RoadNetwork, Meeting[]>();
 
-/** The signalised junctions and how far each reaches: one answer for every route. */
-function signalsOf(network: RoadNetwork): Signal[] {
-  let signals = signalsByNetwork.get(network);
-  if (!signals) {
-    const types = new Map(network.roads.map(r => [r.road.id, r.road.type]));
-    signals = network.crossings
-      .filter(c => c.style === 'signals')
-      .map(crossing => ({
-        crossing,
-        reach: Math.max(crossing.junctionWidth, ROAD_WIDTH[types.get(crossing.primaryId) ?? 'main'])
-      }));
-    signalsByNetwork.set(network, signals);
+/** The junctions at grade and how far each reaches: one answer for every route. */
+function meetingsOf(network: RoadNetwork): Meeting[] {
+  let meetings = meetingsByNetwork.get(network);
+  if (!meetings) {
+    const edges = new Map(network.roads.map(r => [r.road.id, corridorSection(r.road.type).edge]));
+    meetings = network.crossings.filter(c => c.overId === null).map(crossing => ({
+      crossing,
+      // The painted bar, so traffic waits at the line on the ground.
+      reach: crossing.style === 'roundabout'
+        // Clear of where the lanes begin to bend into the ring.
+        ? roundaboutRadii(crossing).outer + 5
+        : stopBarDistance(Math.max(edges.get(crossing.primaryId) ?? 0, edges.get(crossing.secondaryId) ?? 0))
+    }));
+    meetingsByNetwork.set(network, meetings);
   }
-  return signals;
+  return meetings;
 }
 
-/**
- * Stop lines along one route, in the order they are met.
- *
- * A route is a curve rather than a list of roads by the time it reaches the
- * vehicle layer, so the junctions are found geometrically: walk the curve and
- * note where it comes within half a carriageway of a signalised crossing. That
- * also handles a route passing the same junction twice, which the road list
- * alone would not distinguish.
- */
-export function signalStopsAlong(
-  path: DrivablePath,
-  network: RoadNetwork
-): SignalStop[] {
-  const signals = signalsOf(network);
-  if (signals.length === 0) return [];
+/** The junctions along one route, in the order they are met. */
+export function junctionsAlong(path: DrivablePath, network: RoadNetwork): JunctionPass[] {
+  const meetings = meetingsOf(network);
+  if (meetings.length === 0) return [];
 
-  const stops: SignalStop[] = [];
+  const passes: JunctionPass[] = [];
+  const open = new Map<string, JunctionPass>();
   const point = new THREE.Vector3();
   const tangent = new THREE.Vector3();
-
-  // Which junctions the route is currently inside, so one crossing yields one
-  // stop line rather than one per sample taken within it.
-  const inside = new Set<string>();
 
   const steps = Math.max(2, Math.ceil(path.length / WALK_STEP));
   // How far the curve's own idea of distance along itself can be out, and a
@@ -159,96 +126,31 @@ export function signalStopsAlong(
     const travelled = (i / steps) * path.length;
     path.curve.getPointAt(i / steps, point);
 
-    const stillInside = new Set<string>();
     let gap = Infinity;
-
-    for (const { crossing, reach } of signals) {
+    for (const { crossing, reach } of meetings) {
       const distance = Math.hypot(point.x - crossing.point.x, point.z - crossing.point.y);
       gap = Math.min(gap, distance - reach);
-      if (distance > reach) continue;
+      const pass = open.get(crossing.key);
+      if (distance > reach) {
+        if (pass) open.delete(crossing.key);
+        continue;
+      }
+      if (pass) { pass.leave = travelled; continue; }
 
-      stillInside.add(crossing.key);
-      if (inside.has(crossing.key)) continue;
-
-      /*
-        Entering this junction for the first time. The stop line sits back from
-        the centre by roughly half the junction, so vehicles wait at the edge
-        of the carriageway they are about to cross rather than in the middle of
-        it.
-      */
-      /*
-        Direction of travel, coarsened into a compass sector. Two vehicles are
-        on the same arm when they are approaching the same junction heading
-        much the same way; sectors rather than exact headings because routes
-        curve slightly on their way in and would otherwise never match.
-      */
+      // The stage comes from the way the route is travelling as it arrives, so
+      // two streams that cross are never released together.
       path.curve.getTangentAt(i / steps, tangent);
-      const heading = Math.atan2(tangent.z, tangent.x);
-      const sector = Math.round((heading / (2 * Math.PI)) * ARM_SECTORS + ARM_SECTORS)
-        % ARM_SECTORS;
-
-      stops.push({
-        arm: `${crossing.key}#${sector}`,
-        distance: Math.max(0, travelled - reach * STOP_LINE_SETBACK),
-        /*
-          Which stage releases this approach, taken from the direction the
-          route is actually travelling.
-
-          Not from the crossing's primary/secondary roles: at a signalised
-          junction `overId` is null — nothing is raised over anything — so
-          keying off it put every approach on the same stage and turned the
-          signal into a metronome that stopped all traffic at once and then
-          released all of it.
-        */
-        phase: alignedWithPrimary(crossing, tangent, network) ? 0 : 1
-      });
+      const entered: JunctionPass = {
+        key: crossing.key, enter: travelled, leave: travelled,
+        phase: crossing.style !== 'signals' ? null : alignedWithPrimary(crossing, tangent, network) ? 0 : 1
+      };
+      open.set(crossing.key, entered);
+      passes.push(entered);
     }
-
-    inside.clear();
-    for (const key of stillInside) inside.add(key);
     // The nearest junction is `gap` metres off, so nothing before then can be
     // in one. Most of a route is between junctions, and is stepped over.
     stride = Math.max(1, Math.floor((gap - slack) / WALK_STEP));
   }
 
-  return stops.sort((a, b) => a.distance - b.distance);
-}
-
-/**
- * The next stop line a vehicle must obey, or null when the way is clear.
- *
- * Only a red light counts: a green one is not an obstruction, and treating it
- * as a distant leader would slow traffic through every junction it passes.
- */
-export function nextRedLight(
-  stops: SignalStop[],
-  travelled: number,
-  time: number,
-  isGreenAt: (time: number, phase: number) => boolean
-): number | null {
-  return nextRedStop(stops, travelled, time, isGreenAt)?.distance ?? null;
-}
-
-/**
- * The red light itself, not just how far away it is.
- *
- * Callers that only need the distance use `nextRedLight`; the vehicle layer
- * needs the stop, because which arm a vehicle is waiting on decides which
- * queue it joins.
- */
-export function nextRedStop(
-  stops: SignalStop[],
-  travelled: number,
-  time: number,
-  isGreenAt: (time: number, phase: number) => boolean
-): SignalStop | null {
-  for (const stop of stops) {
-    if (stop.distance <= travelled) continue;
-    // A driver reacts to the first red they come to. Looking past it to a
-    // further junction — possibly on the other stage, and so red when this one
-    // is green — would hold traffic that ought to be moving.
-    if (isGreenAt(time, stop.phase)) return null;
-    return stop;
-  }
-  return null;
+  return passes;
 }
