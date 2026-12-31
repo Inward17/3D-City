@@ -101,7 +101,8 @@ def decode_terrarium(png_bytes: bytes) -> np.ndarray:
     """
     from PIL import Image
 
-    with Image.open(io.BytesIO(png_bytes)) as image:
+    # PNG only: the tiles are nothing else, and Pillow's other decoders are attack surface.
+    with Image.open(io.BytesIO(png_bytes), formats=["PNG"]) as image:
         rgb = np.asarray(image.convert("RGB"), dtype=np.float64)
 
     return rgb[:, :, 0] * 256.0 + rgb[:, :, 1] + rgb[:, :, 2] / 256.0 - TERRARIUM_OFFSET
