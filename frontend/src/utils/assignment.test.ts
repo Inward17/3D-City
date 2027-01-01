@@ -333,19 +333,19 @@ describe('compareCrossingStyles', () => {
 
   it('offers all four styles', () => {
     const { crossing, assignment } = setup();
-    expect(compareCrossingStyles(crossing, assignment, 'main').map(o => o.style))
+    expect(compareCrossingStyles(crossing, assignment).map(o => o.style))
       .toEqual(['signals', 'roundabout', 'bridge', 'underpass']);
   });
 
   it('shows grade separation as the zero-delay option', () => {
     const { crossing, assignment } = setup();
-    const options = compareCrossingStyles(crossing, assignment, 'main');
+    const options = compareCrossingStyles(crossing, assignment);
     expect(options.find(o => o.style === 'bridge')!.delay).toBe(0);
   });
 
   it('shows a real delay for the at-grade options', () => {
     const { crossing, assignment } = setup();
-    const options = compareCrossingStyles(crossing, assignment, 'main');
+    const options = compareCrossingStyles(crossing, assignment);
     for (const style of ['signals', 'roundabout']) {
       expect(options.find(o => o.style === style)!.delay).toBeGreaterThan(0);
     }
@@ -535,5 +535,31 @@ describe('gradient', () => {
       expect(Math.abs(grade.overall), `${entry.road.id} end to end`)
         .toBeLessThan(MAX_ROAD_GRADE);
     }
+  });
+});
+
+describe('the figures it gives', () => {
+  const crossroads = (weather: 'clear' | 'snow', maxIterations = 40) => {
+    const locations = [at('west', -400, 0), at('east', 400, 0), at('north', 0, -400), at('south', 0, 400)];
+    const network = buildRoadNetwork(locations, [link('ew', 'west', 'east', 'residential'), link('ns', 'north', 'south', 'residential')], {});
+    const assignment = assignTraffic(network, [{ fromId: 'west', toId: 'east', flow: 300 }], { weather, maxIterations });
+    return { crossing: network.crossings[0], assignment };
+  };
+
+  it('compare junctions at the capacity the street really has', () => {
+    const { crossing, assignment } = crossroads('snow');
+    const signals = compareCrossingStyles(crossing, assignment).find(o => o.style === 'signals')!;
+    const link = assignment.links.find(l => l.crossings.includes(crossing.key) && l.volume > 0)!;
+    expect(signals.capacity).toBe(link.capacity);
+    expect(signals.saturation).toBeCloseTo(link.saturation, 9);
+    const clear = crossroads('clear');
+    expect(compareCrossingStyles(clear.crossing, clear.assignment)[0].capacity).toBeGreaterThan(signals.capacity);
+  });
+
+  it('say how far from settled the final flows are, even when it stops early', () => {
+    const { network } = twoRoutes();
+    const [one, many] = [1, 40].map(maxIterations => assignTraffic(network, demand(4000), { maxIterations }).relativeGap);
+    expect(one).toBeLessThan(1);
+    expect(many).toBeLessThan(one + 1e-9);
   });
 });

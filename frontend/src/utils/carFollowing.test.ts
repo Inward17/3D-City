@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  DEFAULT_DRIVER, desiredGap, idmAcceleration, stepVehicle
+  DEFAULT_DRIVER, HARDEST_BRAKING, desiredGap, idmAcceleration, stepVehicle
 } from './carFollowing';
 import { SATURATION_FLOW_PER_LANE } from './assignment';
 
@@ -143,5 +143,16 @@ describe('the model agrees with the capacities the assignment already uses', () 
 
     expect(flow).toBeGreaterThan(SATURATION_FLOW_PER_LANE * 0.75);
     expect(flow).toBeLessThan(SATURATION_FLOW_PER_LANE * 1.3);
+  });
+});
+
+describe('stopping', () => {
+  it('never brakes harder than tyres allow', () => {
+    for (const gap of [-1, 0, 0.01, 1, 5]) expect(idmAcceleration(14, gap, 0)).toBeGreaterThanOrEqual(-HARDEST_BRAKING);
+  });
+
+  it('covers only its braking distance when it stops part way through a step', () => {
+    // From 2 m/s at 8 m/s² it is standing after a quarter of a second and 25 cm.
+    expect(stepVehicle(2, 0.01, 0, 1)).toEqual({ speed: 0, travelled: 0.25 });
   });
 });

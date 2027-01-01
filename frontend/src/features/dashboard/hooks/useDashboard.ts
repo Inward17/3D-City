@@ -109,7 +109,7 @@ export function useDashboard() {
 
   const handleEditKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
-      handleEditSave();
+      void handleEditSave();
     } else if (e.key === 'Escape') {
       handleEditCancel();
     }

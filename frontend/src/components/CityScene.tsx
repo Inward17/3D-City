@@ -1,6 +1,6 @@
 import { Canvas, useThree } from '@react-three/fiber';
 import { PerformanceMonitor, PerspectiveCamera } from '@react-three/drei';
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, Suspense, useEffect, useRef, useState } from 'react';
 import { hasChosenGraphics, useCityStore } from '../store/cityStore';
 import { EnvironmentLayer } from './layers/Environment';
 import { BuildingsLayer } from './layers/Buildings';
@@ -45,7 +45,8 @@ const SETTLING_MS = 8000;
  *
  * Only for somebody who has never touched the switch - a choice, either way,
  * is theirs - and only for this visit, since a slow minute is not a slow
- * computer.
+ * computer. Put in the scene once it is being drawn: opening a big site takes
+ * longer than any allowance for it.
  */
 function SlowComputerGuard() {
   const started = useRef(performance.now());
@@ -73,28 +74,39 @@ const COMPILE_LIMIT_MS = 15000;
  * Has to come last in the scene, so that the sky's effect has lit it by now:
  * a shader is compiled for the lighting it finds.
  */
-function CompileFirst({ onReady }: { onReady: () => void }) {
+function CompileFirst({ toScreen, onReady }: { toScreen: boolean; onReady: (toScreen: boolean) => void }) {
   const { gl, scene, camera } = useThree();
   useEffect(() => {
-    // Frames are drawn into the composer's buffer, not onto the screen, and
-    // the two need different shaders.
-    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+    // Frames are drawn into the composer's buffer, not onto the screen, except
+    // over the street map, and the two need different shaders.
+    const target = toScreen ? null : new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
     gl.setRenderTarget(target);
-    const compiled = gl.compileAsync(scene, camera);
+    const compiling = gl.compile(scene, camera);
     gl.setRenderTarget(null);
 
-    compiled.then(onReady, onReady);
-    const limit = setTimeout(onReady, COMPILE_LIMIT_MS);
+    // Three's own compileAsync waits like this too, but never comes back if
+    // part of the scene is replaced meanwhile and its material let go.
+    const started = performance.now();
+    const check = setInterval(() => {
+      for (const material of compiling) {
+        const { currentProgram } = gl.properties.get(material) as { currentProgram?: { isReady: () => boolean } };
+        if (!currentProgram || currentProgram.isReady()) compiling.delete(material);
+      }
+      if (compiling.size > 0 && performance.now() - started < COMPILE_LIMIT_MS) return;
+      clearInterval(check);
+      onReady(toScreen);
+    }, 10);
     return () => {
-      clearTimeout(limit);
-      target.dispose();
+      clearInterval(check);
+      target?.dispose();
     };
-  }, [gl, scene, camera, onReady]);
+  }, [gl, scene, camera, toScreen, onReady]);
   return null;
 }
 
-function SceneContent({ locations, roads, onReady }: CitySceneProps & { onReady: () => void }) {
-  const showGeoMap = useCityStore(s => s.showGeoMap);
+function SceneContent({ locations, roads, showGeoMap, ready, onReady }: CitySceneProps & {
+  showGeoMap: boolean; ready: boolean; onReady: (toScreen: boolean) => void;
+}) {
   return (
     <Suspense fallback={null}>
       {/* Camera. Positioned for a city spanning ~±250 units; the old
@@ -145,36 +157,70 @@ function SceneContent({ locations, roads, onReady }: CitySceneProps & { onReady:
         takes over while it is away.
       */}
       {!showGeoMap && <EnhancedPostProcessing />}
-      <SlowComputerGuard />
-      <CompileFirst onReady={onReady} />
+      {ready && <SlowComputerGuard />}
+      <CompileFirst toScreen={showGeoMap} onReady={onReady} />
     </Suspense>
   );
 }
 
-export function CityScene({ locations, roads, paused = false }: CitySceneProps) {
-  const [ready, setReady] = useState(false);
-  const onReady = useCallback(() => setReady(true), []);
+/** The shadows and the grass are written for WebGL 2. Asked once: a browser allows few contexts. */
+let webgl2: boolean | null = null;
+const hasWebgl2 = () => (webgl2 ??= document.createElement('canvas').getContext('webgl2') !== null);
+
+/** Drawn again only for another city: the page around it changes far more often. */
+export const CityScene = memo(function CityScene({ locations, roads, paused = false }: CitySceneProps) {
+  if (!hasWebgl2()) throw new Error('This browser has no WebGL 2.');
+  const showGeoMap = useCityStore(s => s.showGeoMap);
+  /** What the shaders are compiled for: the street map needs its own set. */
+  const [readyFor, setReadyFor] = useState<boolean | null>(null);
+  const ready = readyFor === showGeoMap;
+
+  /*
+    The graphics card can drop everything it holds: a driver restart, a laptop
+    waking, too many tabs. The scene then has to be built again, since pictures
+    drawn on the card, the sky's light among them, do not come back with it.
+  */
+  const [lost, setLost] = useState(false);
+  const [build, setBuild] = useState(0);
+  const restart = () => {
+    setReadyFor(null);
+    setLost(false);
+    setBuild(b => b + 1);
+  };
+  if (lost) {
+    return (
+      <div role="alert" className="grid h-full place-content-center justify-items-center gap-3 px-6 text-center text-sm text-[var(--muted)]">
+        <p>The graphics card stopped drawing the city. Your plan is safe.</p>
+        <button type="button" className="btn-ghost" onClick={restart}>Draw it again</button>
+      </div>
+    );
+  }
+
   return (
     <Canvas
+      key={build}
+      onCreated={({ gl }) => {
+        const canvas = gl.domElement;
+        // Leaving the page drops the context too, with the canvas already gone.
+        canvas.addEventListener('webglcontextlost', () => { if (canvas.isConnected) setLost(true); });
+      }}
       frameloop={paused || !ready ? 'never' : 'always'}
       shadows
       gl={{
-        antialias: true,
+        // The composer smooths edges itself; the screen only gets its picture.
+        antialias: false,
         powerPreference: "high-performance",
         stencil: false,
-        // Fix blurriness with proper pixel ratio
-        pixelRatio: Math.min(window.devicePixelRatio, 2),
         // Ensure proper color space
         outputColorSpace: THREE.SRGBColorSpace,
         // Improve rendering quality
         toneMapping: THREE.ACESFilmicToneMapping,
         toneMappingExposure: 1.0
       }}
-      performance={{ min: 0.5 }}
       dpr={[1, 2]}
       style={{ width: '100%', height: '100%' }}
     >
-      <SceneContent locations={locations} roads={roads} onReady={onReady} />
+      <SceneContent locations={locations} roads={roads} showGeoMap={showGeoMap} ready={ready} onReady={setReadyFor} />
     </Canvas>
   );
-}
+});

@@ -29,11 +29,22 @@ export function useTerrainLoader(site: ProjectSite | null, projectId: string | u
   const [settled, setSettled] = useState<ProjectSite | null>(null);
   const [attempt, setAttempt] = useState(0);
 
+  // Trying again, or changing the file, keeps the ground there is until the
+  // next is ready: taking it away first rebuilt the whole city twice more.
+  useEffect(() => {
+    if (!site) return;
+    setSiteScale(site.scale);
+    setGeneratedSite(site);
+    return () => {
+      // The next project must not stand on this one's hills, even briefly.
+      setHeightfield(null);
+      setSiteScale('district');
+    };
+  }, [site, projectId]);
+
   useEffect(() => {
     if (!site) return;
     let current = true;
-    setSiteScale(site.scale);
-    setGeneratedSite(site);
     setTerrainStatus({ state: 'loading' });
 
     groundFor(site, projectId)
@@ -52,12 +63,7 @@ export function useTerrainLoader(site: ProjectSite | null, projectId: string | u
       })
       .finally(() => { if (current) setSettled(site); });
 
-    return () => {
-      current = false;
-      // The next project must not stand on this one's hills, even briefly.
-      setHeightfield(null);
-      setSiteScale('district');
-    };
+    return () => { current = false; };
   }, [site, projectId, attempt, setTerrainStatus]);
 
   /** Try again, or come back from generated ground. */
@@ -87,13 +93,21 @@ export function useTerrainLoader(site: ProjectSite | null, projectId: string | u
   return { status, settled: !site || settled === site, fetchTerrain, useSynthetic, uploadTerrain, removeUpload };
 }
 
+/** Longer than any file the reader accepts should need. */
+const READ_LIMIT_MS = 120_000;
+
 function readInBackground(file: File, site: ProjectSite): Promise<DemPatch> {
   const worker = new Worker(new URL('../lib/demWorker.ts', import.meta.url), { type: 'module' });
+  let limit = 0;
   return new Promise<DemPatch>((resolve, reject) => {
+    limit = window.setTimeout(() => reject(new Error('That file is taking too long to read. Try a smaller one.')), READ_LIMIT_MS);
     worker.onmessage = ({ data }) => (data.patch ? resolve(data.patch) : reject(new Error(data.problem)));
-    worker.onerror = () => reject(new Error('That file could not be read. It may be too large for this computer.'));
+    worker.onerror = worker.onmessageerror = () => reject(new Error('That file could not be read. It may be too large for this computer.'));
     worker.postMessage({ file, name: file.name, site: { lat: site.lat, lng: site.lng }, scale: site.scale });
-  }).finally(() => worker.terminate());
+  }).finally(() => {
+    window.clearTimeout(limit);
+    worker.terminate();
+  });
 }
 
 async function groundFor(

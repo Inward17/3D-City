@@ -210,7 +210,7 @@ export function AssistantPanel({ assistant, onClose }: { assistant: Assistant; o
           </div>
 
           {pending && (
-            <div className="mx-3 mb-2 flex flex-col gap-2 rounded-lg border border-rose-400/40 bg-rose-500/5 p-3" role="alertdialog" aria-label="Confirm change">
+            <div className="mx-3 mb-2 flex flex-col gap-2 rounded-lg border border-rose-400/40 bg-rose-500/5 p-3" role="alertdialog" aria-label={pending.question}>
               <p className="text-xs font-medium text-slate-800 dark:text-slate-100">{pending.question}</p>
               <div className="flex gap-2">
                 <button
@@ -218,10 +218,10 @@ export function AssistantPanel({ assistant, onClose }: { assistant: Assistant; o
                   onClick={() => pending.answer(true)}
                   className="inline-flex items-center gap-1.5 rounded-md bg-rose-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-rose-500"
                 >
-                  Remove
+                  {pending.yes}
                 </button>
                 <button type="button" onClick={() => pending.answer(false)} className="btn-ghost !py-1.5 text-xs">
-                  Keep it
+                  {pending.no}
                 </button>
               </div>
             </div>
@@ -261,8 +261,8 @@ export function AssistantPanel({ assistant, onClose }: { assistant: Assistant; o
                 </button>
               )}
             </div>
-            <p className="mt-1.5 text-[11px] text-slate-400 dark:text-slate-500">
-              Claude can make mistakes. Removals always ask first.
+            <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              Claude can make mistakes. It asks before it changes or removes anything already built.
             </p>
           </div>
         </>

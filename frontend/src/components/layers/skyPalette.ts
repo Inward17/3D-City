@@ -1,3 +1,6 @@
+import * as THREE from 'three';
+import type { SkyLook } from './Sky';
+
 export interface SkyPalette {
   /** Colour at eye level, shared with the fog so the two meet invisibly. */
   horizon: string;
@@ -33,4 +36,15 @@ export function skyPalette(
     return { horizon: '#d9a878', zenith: '#4a6491', near: 380, far: 2100 };
   }
   return { horizon: '#9fc3d9', zenith: '#3d78b4', near: 420, far: 2400 };
+}
+
+/** Would walls and glass show the difference between these two skies? */
+export function looksDifferent(a: SkyLook, b: SkyLook): boolean {
+  const apart = (x: THREE.Color, y: THREE.Color) =>
+    Math.max(Math.abs(x.r - y.r), Math.abs(x.g - y.g), Math.abs(x.b - y.b));
+  const turned = a.direction[0] * b.direction[0] + a.direction[1] * b.direction[1] + a.direction[2] * b.direction[2];
+  return a.night !== b.night || a.cloud !== b.cloud || turned < Math.cos((3 * Math.PI) / 180)
+    || apart(a.light, b.light) > 0.1
+    || apart(new THREE.Color(a.zenith), new THREE.Color(b.zenith)) > 0.02
+    || apart(new THREE.Color(a.horizon), new THREE.Color(b.horizon)) > 0.02;
 }

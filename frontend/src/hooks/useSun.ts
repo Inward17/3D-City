@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useCityStore } from '../store/cityStore';
-import { darknessAt, sunPosition } from '../utils/solar';
+import { darknessAt, sunAt } from '../utils/solar';
 
 /**
  * Where the sun is now, and how dark that makes it.
@@ -11,11 +11,12 @@ import { darknessAt, sunPosition } from '../utils/solar';
  */
 export function useSun() {
   const latitude = useCityStore(s => s.latitude);
+  const longitude = useCityStore(s => s.longitude);
   const dayOfYear = useCityStore(s => s.dayOfYear);
   const timeOfDay = useCityStore(s => s.timeOfDay);
   return useMemo(() => {
-    const sun = sunPosition(latitude, dayOfYear, timeOfDay);
+    const sun = sunAt(latitude, longitude, dayOfYear, timeOfDay);
     const darkness = darknessAt(sun.elevation);
     return { sun, darkness, lampsOn: darkness > 0.3 };
-  }, [latitude, dayOfYear, timeOfDay]);
+  }, [latitude, longitude, dayOfYear, timeOfDay]);
 }

@@ -1,3 +1,6 @@
+/** Far more than any map tile, in pixels. */
+const MOST_ACROSS = 4096;
+
 /**
  * A PNG's pixels, exactly as they are in the file.
  *
@@ -28,8 +31,10 @@ export async function decodePng(file: ArrayBuffer): Promise<{
     at += length + 12;
   }
 
-  const rows = await inflate(parts);
+  if (width === 0 || height === 0 || width > MOST_ACROSS || height > MOST_ACROSS) throw new Error('unsupported PNG');
+
   const stride = width * channels;
+  const rows = await inflate(parts, (stride + 1) * height);
   if (rows.length < (stride + 1) * height) throw new Error('truncated PNG');
 
   // Each row starts with the filter it was stored with: every byte is a
@@ -57,21 +62,30 @@ export async function decodePng(file: ArrayBuffer): Promise<{
 }
 
 /** PNG's compression is zlib, which the browser unpacks natively. */
-async function inflate(parts: Uint8Array[]): Promise<Uint8Array> {
+async function inflate(parts: Uint8Array[], most: number): Promise<Uint8Array> {
   const unpack = new DecompressionStream('deflate');
   const writer = unpack.writable.getWriter();
   // Not awaited: the stream only takes more once what came out has been read.
   // A failure here also fails the read below, which is where it is reported.
   void (async () => {
-    for (const part of parts) await writer.write(part as BufferSource);
+    for (const part of parts) await writer.write(part);
     await writer.close();
   })().catch(() => undefined);
 
   const out: Uint8Array[] = [];
   const reader = unpack.readable.getReader();
-  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) out.push(chunk.value);
+  let size = 0;
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+    out.push(chunk.value);
+    size += chunk.value.length;
+    // A few bytes can unpack to gigabytes.
+    if (size > most) {
+      void reader.cancel().catch(() => undefined);
+      throw new Error('PNG larger than it says');
+    }
+  }
 
-  const all = new Uint8Array(out.reduce((sum, c) => sum + c.length, 0));
+  const all = new Uint8Array(size);
   let at = 0;
   for (const chunk of out) { all.set(chunk, at); at += chunk.length; }
   return all;

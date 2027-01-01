@@ -1,19 +1,15 @@
 """
 Relational store for scenarios and jobs.
 
-Separate from the Mongo document store, which holds the legacy project
-documents. The two do not overlap: anything that needs transactions, foreign
-keys or a migration path lives here.
-
-SQLite is the default so the service runs with no infrastructure. The only
-SQLite-specific concession is `check_same_thread`, needed because jobs run on a
-worker thread (see services/jobs.py); everything else is portable to Postgres
-by changing DATABASE_URL alone.
+SQLite is the default so the service runs with no infrastructure. It needs two
+concessions: `check_same_thread`, because jobs run on a worker thread (see
+services/jobs.py), and being told to enforce foreign keys. Everything else is
+portable to Postgres by changing DATABASE_URL alone.
 """
 
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from app.core.config import settings
@@ -33,6 +29,14 @@ def _engine_kwargs(url: str) -> dict:
 
 
 engine = create_engine(settings.DATABASE_URL, **_engine_kwargs(settings.DATABASE_URL))
+
+if engine.dialect.name == "sqlite":
+    @event.listens_for(engine, "connect")
+    def _enforce_foreign_keys(connection, _record) -> None:
+        # Off by default in SQLite, for every new connection: a deleted
+        # scenario's forks would go on pointing at it.
+        connection.execute("PRAGMA foreign_keys=ON")
+
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 

@@ -1,4 +1,5 @@
 import { Route, Scissors, Trash2, X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../store/cityStore';
 import { cornersOf } from '../utils/editStreet';
 import { streetName } from '../utils/streets';
@@ -10,7 +11,12 @@ export function StreetInfo() {
   const {
     roads, selectedRoad, setSelectedRoad, roadProblem, isSplittingRoad, setIsSplittingRoad,
     editRoad, renameRoad, removeRoad
-  } = useCityStore();
+  } = useCityStore(useShallow(s => ({
+    roads: s.roads, selectedRoad: s.selectedRoad, setSelectedRoad: s.setSelectedRoad,
+    roadProblem: s.roadProblem, isSplittingRoad: s.isSplittingRoad,
+    setIsSplittingRoad: s.setIsSplittingRoad, editRoad: s.editRoad, renameRoad: s.renameRoad,
+    removeRoad: s.removeRoad
+  })));
   const road = roads.find(r => r.id === selectedRoad);
   if (!road) return null;
   const hasBends = cornersOf(road).length > 2;

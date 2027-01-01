@@ -1,9 +1,5 @@
 """
-Relational tables.
-
-Kept apart from `app/models/`, which holds the Beanie documents for the Mongo
-store. Two ORMs in one package would be a standing invitation to import the
-wrong `Project`.
+Relational tables: scenarios, and the jobs run for them.
 """
 
 from __future__ import annotations
@@ -71,7 +67,7 @@ class Scenario(Base):
     )
 
     jobs: Mapped[list["Job"]] = relationship(
-        back_populates="scenario", cascade="all, delete-orphan"
+        back_populates="scenario", cascade="all, delete-orphan", passive_deletes=True
     )
 
 

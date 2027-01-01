@@ -7,7 +7,7 @@ interface UILayerProps {
 }
 
 export function UILayer({ locations }: UILayerProps) {
-  const { selectedLocation } = useCityStore();
+  const selectedLocation = useCityStore(s => s.selectedLocation);
 
   return (
     <>
@@ -17,7 +17,7 @@ export function UILayer({ locations }: UILayerProps) {
         camera moved: a still view ran at 97 frames a second, a moving one at 15.
       */}
       {locations.filter(location => location.id === selectedLocation?.id).map((location) => (
-        <group key={`tooltip-${location.id}`} position={location.position as [number, number, number]}>
+        <group key={`tooltip-${location.id}`} position={location.position}>
           <Html
             position={[0, 4, 0]}
             center

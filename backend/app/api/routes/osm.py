@@ -16,7 +16,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.db.relational import get_session
+from app.api.routes.scenarios import ScenarioId
+from app.db.relational import SessionLocal, get_session
 from app.db.tables import Scenario
 from app.services import jobs
 from app.services.osm import convert as osm_convert
@@ -32,7 +33,7 @@ class ImportResponse(BaseModel):
 
 @router.post("/{scenario_id}/osm/import", response_model=ImportResponse)
 def import_osm(
-    scenario_id: str,
+    scenario_id: ScenarioId,
     max_buildings: int = Query(120, ge=1, le=2000),
     force: bool = False,
     session: Session = Depends(get_session),
@@ -59,10 +60,11 @@ def import_osm(
     center_lat = scenario.center_lat
     center_lng = scenario.center_lng
     extent_m = scenario.extent_m
+    as_requested = scenario.updated_at
 
     def run(ctx: jobs.JobContext) -> dict:
         ctx.progress(0.1, "querying OpenStreetMap")
-        elements = overpass.fetch(center_lat, center_lng, extent_m)
+        elements = overpass.fetch(center_lat, center_lng, extent_m, fresh=force)
 
         ctx.progress(0.6, f"converting {len(elements)} elements")
         city = osm_convert.convert(
@@ -81,12 +83,12 @@ def import_osm(
         ctx.progress(0.9, "storing")
         # Written in its own session: the job runs on a worker thread long
         # after the request's session has been closed.
-        from app.db.relational import SessionLocal
-
         with SessionLocal() as write_session:
             stored = write_session.get(Scenario, scenario_id)
             if stored is None:
                 raise RuntimeError("scenario disappeared while importing")
+            if stored.updated_at != as_requested:
+                raise RuntimeError("the plan was changed during the import, so it was left as it is")
             stored.city = {
                 "locations": city.locations,
                 "roads": city.roads,

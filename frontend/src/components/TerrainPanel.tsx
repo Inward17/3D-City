@@ -6,6 +6,7 @@ import {
 import { TerrainStatus, WaterStatus, useCityStore } from '../store/cityStore';
 import { WATER_CREDIT } from '../lib/waterTiles';
 import { useRoadNetwork } from '../hooks/useRoadNetwork';
+import { useVisibleCity } from '../hooks/useVisibleCity';
 import { steepRoads } from '../utils/roadNetwork';
 import { useRegrade, volume } from '../hooks/useRegrade';
 import { DESIGN_GRADE, MAX_ROAD_GRADE } from '../utils/terrain';
@@ -40,8 +41,7 @@ export function TerrainPanel({
   onUpload: (file: File) => Promise<void>;
   onRemoveUpload: () => Promise<void>;
 }) {
-  const locations = useCityStore(s => s.locations);
-  const roads = useCityStore(s => s.roads);
+  const { locations, roads } = useVisibleCity();
   const water = useCityStore(s => s.water);
   const gradedRoads = useCityStore(s => s.gradedRoads);
   const setGradedRoads = useCityStore(s => s.setGradedRoads);
@@ -161,7 +161,7 @@ export function TerrainPanel({
               </li>
             ))}
             {tooSteep.length > 3 && (
-              <li className="text-[11px] text-slate-500 dark:text-slate-500">
+              <li className="text-[11px] text-slate-500 dark:text-slate-400">
                 and {tooSteep.length - 3} more
               </li>
             )}

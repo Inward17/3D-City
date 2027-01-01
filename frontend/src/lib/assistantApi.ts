@@ -58,6 +58,11 @@ export class AssistantError extends Error {
   }
 }
 
+/** A server that is there answers at once. */
+const STATUS_LIMIT_MS = 8_000;
+/** A little longer than the server gives Claude, so that its own explanation arrives. */
+const TURN_LIMIT_MS = 280_000;
+
 async function readError(response: Response): Promise<AssistantError> {
   let detail = `The assistant service returned ${response.status}.`;
   try {
@@ -71,9 +76,10 @@ async function readError(response: Response): Promise<AssistantError> {
 
 export async function getAssistantStatus(apiBase = ASSISTANT_API): Promise<AssistantStatus> {
   if (!apiBase) return { configured: false, model: '' };
-  const response = await fetch(`${apiBase}/assistant/status`);
+  const response = await fetch(`${apiBase}/assistant/status`, { signal: AbortSignal.timeout(STATUS_LIMIT_MS) });
   if (!response.ok) throw await readError(response);
-  return response.json();
+  const status = await response.json() as Partial<AssistantStatus> | null;
+  return { configured: status?.configured === true, model: String(status?.model ?? '') };
 }
 
 export async function sendTurn(
@@ -85,8 +91,13 @@ export async function sendTurn(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages }),
-    signal
+    signal: AbortSignal.any([AbortSignal.timeout(TURN_LIMIT_MS), ...(signal ? [signal] : [])])
   });
   if (!response.ok) throw await readError(response);
-  return response.json();
+  const turn = await response.json() as Partial<Turn> | null;
+  const blocks = turn?.content;
+  if (!Array.isArray(blocks) || blocks.some(b => typeof b?.type !== 'string')) {
+    throw new AssistantError('The assistant service sent something unreadable. Try again.', 502);
+  }
+  return { content: blocks, stop_reason: turn?.stop_reason ?? null, stop_details: turn?.stop_details ?? null, model: turn?.model ?? '' };
 }

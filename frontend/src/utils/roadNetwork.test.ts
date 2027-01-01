@@ -413,7 +413,7 @@ describe('roadKeepOuts', () => {
     expect(crossing).toBeDefined();
 
     const circle = buildRoadNetwork(locations, roads, {
-      [crossing.key]: 'roundabout' as CrossingStyle
+      [crossing.key]: 'roundabout'
     });
     const island = circle.crossings.find(c => c.style === 'roundabout')!;
     const { outer } = roundaboutRadii(island);
@@ -539,6 +539,18 @@ describe('steepRoads', () => {
     const found = steepRoads(cityOn(slopeField(0.12)));
     expect(found).toHaveLength(1);
     expect(found[0].steepest).toBeCloseTo(0.12, 2);
+  });
+
+  it('flags a hill on a street that also has a bridge, and not the bridge', () => {
+    const city = (grade: number) => {
+      setHeightfield(slopeField(grade));
+      const locations = [at('low', -600, 0), at('high', 600, 0), at('n', 300, -300), at('s', 300, 300)];
+      return buildRoadNetwork(locations, [link('a', 'low', 'high'), link('b', 'n', 's')], { 'a~b': 'bridge' });
+    };
+    expect(steepRoads(city(0))).toEqual([]);
+    const [hill] = steepRoads(city(0.12));
+    expect(hill.roadId).toBe('a');
+    expect(hill.steepest).toBeCloseTo(0.12, 2);
   });
 
   it('flags a steep descent as readily as a climb', () => {
@@ -1102,4 +1114,13 @@ it('stops a street\'s bank short of a building beside it', () => {
   const { toeLimit } = roadGaps(network, [shop]).get('a')!;
   expect(toeLimit(0, 0, 0, 1, 30)).toBeLessThanOrEqual(18 - 6 - 1.5);
   expect(toeLimit(0, 0, 0, -1, 30)).toBe(30);
+});
+
+it('puts every door between the junctions of a street too short for its setbacks', () => {
+  const locations = [at('shop', 0, 14, { design: { width: 6, depth: 6, floors: 1 } }),
+    at('w', -60, 0), at('e', 60, 0), at('n1', -2, -60), at('s1', -2, 60), at('n2', 2, -60), at('s2', 2, 60)];
+  const network = buildRoadNetwork(locations.slice(0, 1),
+    [link('a', 'w', 'e', 'residential'), link('b', 'n1', 's1', 'residential'), link('c', 'n2', 's2', 'residential')], {});
+  for (const l of network.links) expect(l.end, l.id).toBeGreaterThan(l.start);
+  expect(network.links.every(l => l.path.length > 1)).toBe(true);
 });

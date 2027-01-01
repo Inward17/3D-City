@@ -45,6 +45,9 @@ export const DEFAULT_DRIVER: DriverModel = {
   headway: 1.4
 };
 
+/** The hardest a car brakes on a dry road, m/s². Without it a close gap asked for hundreds. */
+export const HARDEST_BRAKING = 8;
+
 /** Free-acceleration exponent. 4 is Treiber's value and is rarely varied. */
 const DELTA = 4;
 
@@ -91,14 +94,14 @@ export function idmAcceleration(
     keeps vehicles apart — but a vehicle inserted onto an occupied road can
     start inside one, and the answer there is unambiguously "brake hard".
   */
-  if (gap <= 0) return -driver.braking * 2;
+  if (gap <= 0) return -HARDEST_BRAKING;
 
   const interaction = Math.pow(
     desiredGap(speed, speed - leaderSpeed, driver) / gap,
     2
   );
 
-  return driver.acceleration * (free - interaction);
+  return Math.max(-HARDEST_BRAKING, driver.acceleration * (free - interaction));
 }
 
 /**
@@ -120,7 +123,10 @@ export function stepVehicle(
 
   // A vehicle brought to a stop stays stopped; without the floor it reverses.
   const next = Math.max(0, speed + acceleration * delta);
-  const travelled = Math.max(0, ((speed + next) / 2) * delta);
+  // Standing still before the step is over, it covers only its braking distance.
+  const travelled = next === 0 && acceleration < 0
+    ? (speed * speed) / (-2 * acceleration)
+    : ((speed + next) / 2) * delta;
 
   return { speed: next, travelled };
 }

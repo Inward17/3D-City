@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from app.core.config import settings
 from app.db.relational import init_relational_db
+from app.core.guard import RequestGuard
 from app.services import jobs as job_service
 from app.api.routes import scenarios, jobs as jobs_routes, terrain
 from app.api.routes import osm, assistant
@@ -17,6 +18,7 @@ async def lifespan(app: FastAPI):
 
     # Scenarios and jobs. Needs no external service.
     init_relational_db()
+    job_service.fail_interrupted()
     print("[info] relational store ready")
 
     yield
@@ -35,10 +37,12 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    # No cookies or sign-in here, so nothing to send along.
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Content-Type"],
 )
+app.add_middleware(RequestGuard, origins=settings.CORS_ORIGINS)
 
 # A page on another site can point its own host name at this machine and then
 # call the API as if it were local. Its requests still carry that name.

@@ -182,10 +182,11 @@ function Signals({ signals }: { signals: Signal[] }) {
       look broken.
     */
     for (const phase of [0, 1] as const) {
-      const lit = ['red', 'amber', 'green'].indexOf(aspectFor(clock.getElapsedTime(), phase));
+      const lit = ['red', 'amber', 'green'].indexOf(aspectFor(clock.elapsedTime, phase));
       LENS_COLOURS.forEach((colour, i) => {
         const lamp = lamps.current[phase * 3 + i];
-        if (!lamp) return;
+        if (!lamp || lamp.userData.lit === (i === lit)) return;
+        lamp.userData.lit = i === lit;
         lamp.emissiveIntensity = i === lit ? 4 : 0.05;
         lamp.color.set(i === lit ? colour : '#2a2a2a');
       });
@@ -489,7 +490,7 @@ function CrossingMarker({ crossing, network, selected, visible }: {
     <group position={[crossing.point.x, base, crossing.point.y]}>
       {/* Hit target */}
       <mesh
-        geometry={DISC} scale={radius} dispose={null}
+        geometry={DISC} scale={radius}
         position={[0, ROAD_SURFACE_Y + 0.3, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
         onClick={select}
@@ -502,7 +503,7 @@ function CrossingMarker({ crossing, network, selected, visible }: {
 
       {visible && (
       <mesh
-        geometry={RING} scale={radius} dispose={null}
+        geometry={RING} scale={radius}
         position={[0, ROAD_SURFACE_Y + 0.25, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
         raycast={() => null}
@@ -519,7 +520,7 @@ function CrossingMarker({ crossing, network, selected, visible }: {
 
       {/* Post, so the marker is visible from a low angle too. */}
       {visible && (
-      <mesh geometry={PIN} position={[0, 4, 0]} raycast={() => null} dispose={null}>
+      <mesh geometry={PIN} position={[0, 4, 0]} raycast={() => null}>
         <meshBasicMaterial
           color={selected ? '#38bdf8' : '#94a3b8'}
           transparent

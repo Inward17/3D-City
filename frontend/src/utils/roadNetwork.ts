@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Location, Road } from '../types/city';
 import {
-  findCrossings, bridgeSpans, elevatePath, roundaboutRadii, slicePath, BRIDGE_CLEARANCE,
+  findCrossings, bridgeSpans, riseAt, elevatePath, roundaboutRadii, slicePath, BRIDGE_CLEARANCE,
   Crossing, RoutedRoad, CrossingStyle
 } from './roadCrossings';
 import { ROAD_SURFACE_Y } from './scale';
@@ -384,7 +384,8 @@ function linksOf(
       let previous = -Infinity;
       const placed = here.map(d => (previous = Math.max(Math.min(Math.max(d.at, from), to), previous + ACCESS_SPACING)));
       // No room at that spacing: share the stretch out evenly instead.
-      const crowded = placed.length > 0 && placed[placed.length - 1] > to;
+      // Nor is there when the setbacks at the two ends overlap.
+      const crowded = placed.length > 0 && (to < from || placed[placed.length - 1] > to);
       here.forEach((d, k) => marks.push({
         at: crowded ? lo.at + ((hi.at - lo.at) * (k + 1)) / (here.length + 1) : placed[k], node: d.id
       }));
@@ -918,20 +919,23 @@ export function steepRoads(
 
   for (const entry of network.roads) {
     /*
-      Bridge ramps are excluded. They are structures with a designed gradient,
-      not ground the road has to follow, and flagging every bridge as an
-      unbuildable hill would drown the real warnings.
+      Bridge ramps are excluded, and only the ramps. They are structures with a
+      designed gradient, not ground the road has to follow, and flagging every
+      bridge as an unbuildable hill would drown the real warnings.
     */
-    if (entry.bridges.length > 0) continue;
+    const spans = bridgeSpans(entry.path, entry.bridges);
+    let steepest = 0;
+    let along = 0;
+    for (let i = 1; i < entry.path.length; i++) {
+      const [a, b] = [entry.path[i - 1], entry.path[i]];
+      const run = Math.hypot(b.x - a.x, b.z - a.z);
+      const onGround = riseAt(spans, along) === 0 && riseAt(spans, along + run) === 0;
+      if (run > 0 && onGround) steepest = Math.max(steepest, Math.abs(b.y - a.y) / run);
+      along += run;
+    }
+    if (steepest <= limit) continue;
 
-    const grade = gradeOf(entry.path);
-    if (grade.steepestAbsolute <= limit) continue;
-
-    found.push({
-      roadId: entry.road.id,
-      steepest: grade.steepestAbsolute,
-      overall: grade.overall
-    });
+    found.push({ roadId: entry.road.id, steepest, overall: gradeOf(entry.path).overall });
   }
 
   return found.sort((a, b) => b.steepest - a.steepest);

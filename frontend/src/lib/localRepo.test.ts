@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -226,7 +227,7 @@ describe('storage resilience', () => {
     const { locations } = await localRepo.getCityData(project.id);
     const [a, b] = locations;
     await Promise.all([
-      localRepo.deleteLocation(project.id, a.id), localRepo.setGradedRoads(project.id, ['r']),
+      localRepo.deleteLocation(project.id, a.id), localRepo.setStreets(project.id, { roads: [], crossingStyles: {}, gradedRoads: ['r'] }),
       localRepo.updateLocation(project.id, b.id, { name: 'Renamed' })
     ]);
     const city = await localRepo.getCity(project.id);

@@ -74,17 +74,17 @@ function PlantsTile({ kind, tile }: { kind: PlantKind; tile: Tile<Plant> }) {
     <Within
       tile={tile} reach={LEAVES_SEEN}
       far={(
-        <instancedMesh key={`lumps-${count}`} ref={lumpRef} args={[lumpOf(kind), undefined, count]} dispose={null}>
+        <instancedMesh key={`lumps-${count}`} ref={lumpRef} args={[lumpOf(kind), undefined, count]}>
           <meshStandardMaterial color="#56663a" roughness={1} />
         </instancedMesh>
       )}
     >
       <instancedMesh
         key={`leaves-${count}`} ref={canopyRef} args={[canopy, leafMaterial(), count]}
-        castShadow receiveShadow dispose={null}
+        castShadow receiveShadow
       />
       {trunk && (
-        <instancedMesh key={`trunks-${count}`} ref={trunkRef} args={[trunk, undefined, count]} castShadow receiveShadow dispose={null}>
+        <instancedMesh key={`trunks-${count}`} ref={trunkRef} args={[trunk, undefined, count]} castShadow receiveShadow>
           <meshStandardMaterial color="#6b5642" roughness={0.9} {...surface('bark')} />
         </instancedMesh>
       )}

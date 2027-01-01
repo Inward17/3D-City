@@ -167,7 +167,8 @@ export function maxDimensionsFor(
       const size = (fits + tooBig) >> 1;
       const box = { ...current, [axis]: size };
       const clear = !boxes.some(b => footprintsIntersect(box, b, gap)) &&
-        !circles.some(k => distanceToFootprint(k.x, k.z, box) < k.radius - 1e-9);
+        !circles.some(k => distanceToFootprint(k.x, k.z, box) < k.radius - 1e-9) &&
+        !footprintCorners(box).some(([x, z]) => waterDepthAt(x, z) > 0);
       if (clear) fits = size; else tooBig = size;
     }
     return fits;

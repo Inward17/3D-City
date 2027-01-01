@@ -111,7 +111,7 @@ function wheelSet(diameter: number, halfTrack: number, tyre: number, axles: numb
         'metal', undefined, wheel
       ));
     }
-    return mergeGeometries(parts)!.translate(x, r, side * halfTrack);
+    return mergeGeometries(parts).translate(x, r, side * halfTrack);
   }));
 }
 
@@ -172,7 +172,7 @@ export function createCarGeometry(): THREE.BufferGeometry {
     ...pair(s => box('paint', 0.72, 0.99, s * (half + 0.03), 0.12, 0.11, 0.17)),
 
     ...wheelSet(wheelDiameter, half - 0.13, 0.21, [axle, -axle])
-  ])!;
+  ]);
 }
 
 export function createBusGeometry(): THREE.BufferGeometry {
@@ -234,7 +234,7 @@ export function createBusGeometry(): THREE.BufferGeometry {
     ...pair(s => box('trim', front - 0.02, 2.1, s * (half + 0.12), 0.1, 0.42, 0.16)),
 
     ...wheelSet(wheelDiameter, half - 0.2, 0.3, axles)
-  ])!;
+  ]);
 }
 
 /** Fixed colour for part of a vehicle the instance's own paint must not tint. */
@@ -301,7 +301,7 @@ export function createTruckGeometry(): THREE.BufferGeometry {
     ...pair(s => box('trim', front - 0.16, 2.02, s * (half + 0.09), 0.1, 0.5, 0.2)),
 
     ...wheelSet(wheelDiameter, half - 0.17, 0.3, axles)
-  ])!;
+  ]);
 }
 
 const polygonBox = (points: Array<[number, number]>, width: number) => profile(polygon(points), width, 0);

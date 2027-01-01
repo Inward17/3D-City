@@ -13,7 +13,7 @@
  * localStorage, read and written whole on every edit, in a space of about 5 MB
  * for everything: a ward is half of that before it has a single saved version.
  */
-import { Location, Road } from '../types/city';
+import { BUILDING_TYPES, Location, Road } from '../types/city';
 import { cityPlanningData } from '../data/cityPlanningData';
 import { corporateCampusData } from '../data/corporateCampusData';
 import { findCollision, footprintOf } from '../utils/buildingCollision';
@@ -21,6 +21,7 @@ import { buildingOn, streetKeepOuts, validStreet } from '../utils/streets';
 import type { CrossingStyle } from '../utils/roadCrossings';
 import type { PlanVersion, StoredCity } from './planFile';
 import type { SiteScale } from '../utils/siteScale';
+import { forgetComments } from './comments';
 import { demStore } from './demStore';
 
 /**
@@ -143,16 +144,30 @@ async function inOne<T>(mode: IDBTransactionMode, work: (store: (name: Store) =>
   }
 }
 
+/** Told to the planner's other tabs when a project changes, by its id. */
+const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('city3d.projects');
+const tell = (id: string) => channel?.postMessage(id);
+
+/** Hear of a project changed in another tab. Returns how to stop listening. */
+export function onOtherTab(heard: (projectId: string) => void): () => void {
+  const listen = ({ data }: MessageEvent) => { if (typeof data === 'string') heard(data); };
+  channel?.addEventListener('message', listen);
+  return () => channel?.removeEventListener('message', listen);
+}
+
 const cityIn = async (store: (name: Store) => IDBObjectStore, id: string): Promise<CityRecord> =>
   ({ ...EMPTY, ...(await got<CityRecord | undefined>(store('cities').get(id))) });
 
 const readCity = (id: string) => inOne('readonly', store => cityIn(store, id));
 
 /** Change part of a project's city. */
-const editCity = (id: string, change: (city: CityRecord) => Partial<CityRecord>) => inOne('readwrite', async store => {
-  const city = await cityIn(store, id);
-  await got(store('cities').put({ ...city, ...change(city) }, id));
-});
+async function editCity(id: string, change: (city: CityRecord) => Partial<CityRecord>) {
+  await inOne('readwrite', async store => {
+    const city = await cityIn(store, id);
+    await got(store('cities').put({ ...city, ...change(city) }, id));
+  });
+  tell(id);
+}
 
 /** Forget everything kept about a project. */
 async function drop(store: (name: Store) => IDBObjectStore, id: string) {
@@ -161,9 +176,7 @@ async function drop(store: (name: Store) => IDBObjectStore, id: string) {
   for (const version of await got(store('versions').index('project').getAllKeys(id))) await got(store('versions').delete(version));
 }
 
-const LOCATION_TYPES = new Set<string>([
-  'Park', 'Museum', 'Restaurant', 'Building', 'Shop', 'School', 'Hospital', 'Library', 'Cafe', 'Hotel'
-]);
+const LOCATION_TYPES = new Set<string>(BUILDING_TYPES);
 const ROAD_TYPES = new Set<string>(['main', 'secondary', 'residential']);
 
 /**
@@ -254,10 +267,13 @@ export const localRepo = {
       const project = await got<StoredProject | undefined>(store('projects').get(id));
       if (project) await got(store('projects').put({ ...project, ...updates }, id));
     });
+    tell(id);
   },
 
   async deleteProject(id: string): Promise<void> {
     await inOne('readwrite', store => drop(store, id));
+    tell(id);
+    forgetComments(id);
     // Kept apart from the rest; a browser without that storage has none to remove.
     await demStore.remove(id).catch(() => {});
   },
@@ -292,6 +308,7 @@ export const localRepo = {
       const sectors = updates.sectors ?? project?.sectors ?? [];
       await got(store('cities').put({ ...city, seededSectors: [...new Set([...seededSectors, ...sectors])] } satisfies CityRecord, id));
     });
+    tell(id);
   },
 
   /** Everything about a project's city, as versions and files hold it. */
@@ -342,7 +359,8 @@ export const localRepo = {
     sectors: string[]
   ): Promise<{ locations: Location[]; roads: Road[] }> {
     const template = templateFor(modelType);
-    return inOne('readwrite', async store => {
+    let added = false;
+    const city = await inOne('readwrite', async store => {
       const { locations: existing, ...rest } = await cityIn(store, projectId);
       const { roads, seededSectors } = rest;
       const sectorsToSeed = sectors.filter(s => !seededSectors.includes(s));
@@ -358,12 +376,15 @@ export const localRepo = {
       const taken = streetKeepOuts(roads);
       const clear = missing.filter(loc => !buildingOn(taken, [loc]) && !findCollision(footprintOf(loc), existing, 0));
       const locations = [...existing, ...clear.map(loc => ({ ...loc, id: newId() }))];
+      added = true;
       // Recorded even when nothing was added, so it is not tried again.
       await got(store('cities').put(
         { ...rest, locations, seededSectors: [...new Set([...seededSectors, ...sectors])] } satisfies CityRecord, projectId
       ));
       return { locations, roads };
     });
+    if (added) tell(projectId);
+    return city;
   },
 
   async addLocation(projectId: string, location: Omit<Location, 'id'>): Promise<Location> {
@@ -381,16 +402,8 @@ export const localRepo = {
     return (await readCity(projectId)).crossingStyles;
   },
 
-  async setCrossingStyles(projectId: string, crossingStyles: Record<string, CrossingStyle>): Promise<void> {
-    await editCity(projectId, () => ({ crossingStyles }));
-  },
-
   async getGradedRoads(projectId: string): Promise<string[]> {
     return (await readCity(projectId)).gradedRoads;
-  },
-
-  async setGradedRoads(projectId: string, gradedRoads: string[]): Promise<void> {
-    await editCity(projectId, () => ({ gradedRoads }));
   },
 
   async updateLocation(projectId: string, locationId: string, patch: Partial<Location>): Promise<void> {

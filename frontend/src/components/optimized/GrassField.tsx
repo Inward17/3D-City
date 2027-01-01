@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import seedrandom from 'seedrandom';
@@ -6,6 +6,7 @@ import { useCityStore } from '../../store/cityStore';
 import { PAINTED_EXTENT, GROUND_EXTENT, GROUND_SAMPLE, GROUND_SEGMENTS, elevationAt, waterscape } from '../../utils/terrain';
 import { surfaceUniforms } from '../../render/surface';
 import { windUniform } from '../../render/foliage';
+import { useUnmirrored } from '../../hooks/useUnmirrored';
 
 /** Side of the square of grass that travels with the camera, in metres. */
 const PATCH = 150;
@@ -67,7 +68,7 @@ function tuftGeometry(): THREE.InstancedBufferGeometry {
  * that would need tens of millions, and nothing is updated from JavaScript.
  */
 export function GrassField() {
-  const mesh = useRef<THREE.Mesh>(null);
+  const mesh = useUnmirrored<THREE.Mesh>();
   const epoch = useCityStore(s => s.groundEpoch);
   const geometry = useMemo(() => tuftGeometry(), []);
   /* eslint-disable-next-line react-hooks/exhaustive-deps --

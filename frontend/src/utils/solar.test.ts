@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  sunPosition, declination, dayLength, sunTimes, shadowRatio, dayOfYear, darknessAt,
+  sunPosition, declination, dayLength, sunAt, clockOffset, shadowRatio, dayOfYear, darknessAt,
   AXIAL_TILT, MAX_SHADOW_RATIO, KEY_DAYS
 } from './solar';
 
@@ -138,25 +138,41 @@ describe('dayLength', () => {
   });
 });
 
-describe('sunTimes', () => {
-  it('is symmetric about solar noon', () => {
-    const times = sunTimes(LONDON, MIDSUMMER)!;
-    expect(times.sunrise + times.sunset).toBeCloseTo(24, 6);
+describe('the clock', () => {
+  /** When the sun is highest, by the clock, to the minute. */
+  const noon = (latitude: number, longitude: number, day = EQUINOX) => {
+    const at = (m: number) => sunAt(latitude, longitude, day, m / 60).elevation;
+    const best = Array.from({ length: 360 }, (_, i) => 600 + i).reduce((a, b) => (at(b) > at(a) ? b : a));
+    return best / 60;
+  };
+
+  it('runs ahead of the sun where the time zone is wider than the sun agrees with', () => {
+    expect(noon(18.52, 73.86)).toBeCloseTo(12.7, 1);     // Pune, on time set for 82.5° E
+    expect(noon(40.42, -3.70)).toBeCloseTo(13.37, 1);    // Madrid, on Berlin's
+    expect(noon(51.5, -0.13)).toBeCloseTo(12.13, 1);     // London, on its own
   });
 
-  it('matches the day length', () => {
-    const times = sunTimes(LONDON, MIDWINTER)!;
-    expect(times.sunset - times.sunrise).toBeCloseTo(dayLength(LONDON, MIDWINTER), 6);
+  it('drifts through the year', () => {
+    const [february, november] = [noon(51.5, 0, 42), noon(51.5, 0, 307)];
+    expect(february - november).toBeCloseTo(0.51, 1);
   });
 
-  it('has no sunrise during the polar night', () => {
-    expect(sunTimes(TROMSO, MIDWINTER)).toBeNull();
-  });
-
-  it('agrees with sunPosition about when the sun is up', () => {
-    const times = sunTimes(LONDON, MIDSUMMER)!;
-    expect(sunPosition(LONDON, MIDSUMMER, times.sunrise + 0.2).isUp).toBe(true);
-    expect(sunPosition(LONDON, MIDSUMMER, times.sunrise - 0.2).isUp).toBe(false);
+  it('is set by country, not by longitude alone', () => {
+    const places: Array<[string, number, number, number]> = [
+      ['Pune', 18.52, 73.86, 5.5], ['Kolkata', 22.57, 88.36, 5.5], ['Chennai', 13.08, 80.27, 5.5],
+      ['Amritsar', 31.63, 74.87, 5.5], ['Karachi', 24.86, 67.0, 5], ['Lahore', 31.55, 74.35, 5],
+      ['Kathmandu', 27.72, 85.32, 5.75], ['Dhaka', 23.81, 90.41, 6], ['Lhasa', 29.65, 91.1, 8],
+      ['Yangon', 16.84, 96.17, 6.5], ['Bangkok', 13.76, 100.5, 7], ['Singapore', 1.35, 103.82, 8],
+      ['Beijing', 39.9, 116.4, 8], ['Urumqi', 43.83, 87.62, 8], ['Seoul', 37.57, 126.98, 9], ['Tokyo', 35.68, 139.69, 9],
+      ['Kabul', 34.53, 69.17, 4.5], ['Tehran', 35.69, 51.39, 3.5], ['Baghdad', 33.31, 44.37, 3], ['Dubai', 25.2, 55.27, 4],
+      ['Nairobi', -1.29, 36.82, 3], ['Johannesburg', -26.2, 28.05, 2], ['Lagos', 6.52, 3.38, 1],
+      ['London', 51.5, -0.13, 0], ['Brighton', 50.82, -0.14, 0], ['Paris', 48.86, 2.35, 1], ['Amsterdam', 52.37, 4.9, 1],
+      ['Lisbon', 38.72, -9.14, 0], ['Madrid', 40.42, -3.7, 1], ['Berlin', 52.52, 13.4, 1], ['Istanbul', 41.01, 28.98, 3],
+      ['Adelaide', -34.93, 138.6, 9.5], ['Sydney', -33.87, 151.21, 10],
+      ['New York', 40.71, -74.01, -5], ['Los Angeles', 34.05, -118.24, -8], ['Buenos Aires', -34.6, -58.38, -3]
+    ];
+    const wrong = places.filter(([, lat, lng, zone]) => clockOffset(lat, lng) !== zone).map(([n, lat, lng]) => [n, clockOffset(lat, lng)]);
+    expect(wrong).toEqual([]);
   });
 });
 

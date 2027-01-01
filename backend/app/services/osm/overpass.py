@@ -8,9 +8,21 @@ otherwise mean tests that fail because a public API was busy.
 
 from __future__ import annotations
 
+import math
+import threading
+import time
+
 import httpx
 
 from app.core.config import settings
+
+
+#: Answers kept by area, so that asking again for more or fewer buildings does
+#: not ask the public server again. One question at a time, for the same reason.
+_KEEP_SECONDS = 3600
+_KEEP_AREAS = 4
+_kept: dict[tuple[float, float, float], tuple[float, list[dict]]] = {}
+_asking = threading.Lock()
 
 
 class OverpassError(RuntimeError):
@@ -32,8 +44,6 @@ def build_query(
     # Latitude degrees are near enough constant; longitude ones shrink towards
     # the poles, so the box is widened by 1/cos(lat) to stay square on the
     # ground. Without it a site at high latitude imports a tall thin strip.
-    import math
-
     lat_span = extent_m / 111_320.0
     lng_span = lat_span / max(0.05, math.cos(math.radians(center_lat)))
 
@@ -42,13 +52,22 @@ def build_query(
     west = center_lng - lng_span
     east = center_lng + lng_span
 
-    box = f"{south:.6f},{west:.6f},{north:.6f},{east:.6f}"
+    # A site on the date line is a strip at each edge of the map.
+    if west < -180:
+        spans = [(west + 360, 180), (-180, east)]
+    elif east > 180:
+        spans = [(west, 180), (-180, east - 360)]
+    else:
+        spans = [(west, east)]
+    ways = "\n".join(
+        f'  way["{tag}"]({south:.6f},{w:.6f},{north:.6f},{e:.6f});'
+        for w, e in spans for tag in ("building", "highway")
+    )
 
     return f"""
 [out:json][timeout:{timeout}];
 (
-  way["building"]({box});
-  way["highway"]({box});
+{ways}
 );
 out body;
 >;
@@ -56,7 +75,23 @@ out skel qt;
 """.strip()
 
 
-def fetch(center_lat: float, center_lng: float, extent_m: float) -> list[dict]:
+def fetch(
+    center_lat: float, center_lng: float, extent_m: float, fresh: bool = False
+) -> list[dict]:
+    """What the map has for a site, asked for at most once an hour unless `fresh`."""
+    area = (round(center_lat, 6), round(center_lng, 6), extent_m)
+    with _asking:
+        when, elements = _kept.get(area, (0.0, []))
+        if fresh or not when or time.monotonic() - when > _KEEP_SECONDS:
+            elements = _ask(center_lat, center_lng, extent_m)
+            _kept.pop(area, None)
+            _kept[area] = (time.monotonic(), elements)
+            while len(_kept) > _KEEP_AREAS:
+                del _kept[next(iter(_kept))]
+        return elements
+
+
+def _ask(center_lat: float, center_lng: float, extent_m: float) -> list[dict]:
     """
     Run the query and return the raw elements.
 

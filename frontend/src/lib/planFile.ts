@@ -1,5 +1,7 @@
-import type { Location, Road } from '../types/city';
+import type { BuildingDesign, Location, Road, RoofStyle } from '../types/city';
+import { DESIGN_LIMITS } from '../utils/buildingDimensions';
 import { CROSSING_STYLES, CrossingStyle } from '../utils/roadCrossings';
+import { streetLength } from '../utils/streets';
 import { isSiteScale, SiteScale } from '../utils/siteScale';
 import { incompatibility, StoredProject } from './localRepo';
 
@@ -59,6 +61,64 @@ const text = (v: unknown, fallback = '') => (typeof v === 'string' ? v.slice(0, 
 const within = (v: unknown, limit: number) =>
   typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= limit ? v : undefined;
 
+/** Several wards' worth. More is not a plan, and would only hang the page. */
+const MOST = { buildings: 20_000, streets: 10_000, points: 2_000 };
+/** Nothing a plan holds stands further from the middle of its site, metres. */
+const FURTHEST = 20_000;
+const ROOFS: RoofStyle[] = ['flat', 'pitched', 'stepped'];
+const COLOUR = /^#[0-9a-f]{6}$/i;
+const between = (v: unknown, { min, max }: { min: number; max: number }) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : undefined;
+/** Without the fields there is nothing to say in. */
+const present = <T extends object>(o: T): T =>
+  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+
+function designFrom(raw: unknown): BuildingDesign | undefined {
+  if (!isObject(raw)) return undefined;
+  return present<BuildingDesign>({
+    width: between(raw.width, DESIGN_LIMITS.width),
+    depth: between(raw.depth, DESIGN_LIMITS.depth),
+    angle: between(raw.angle, DESIGN_LIMITS.angle),
+    floors: between(raw.floors, DESIGN_LIMITS.floors),
+    color: COLOUR.test(raw.color as string) ? (raw.color as string) : undefined,
+    roof: ROOFS.find(r => r === raw.roof),
+    population: between(raw.population, { min: 0, max: 100_000 })
+  });
+}
+
+/**
+ * A city with only the fields a plan has, each of them something the planner
+ * can draw. A name that is not text, or a width that is, got as far as the
+ * screen and took the viewer down with it.
+ */
+function cleanCity(locations: Location[], roads: Road[]): Pick<StoredCity, 'locations' | 'roads'> {
+  if (locations.length > MOST.buildings || roads.length > MOST.streets || roads.some(r => r.path.length > MOST.points)) {
+    throw new Error('That plan is too big to open.');
+  }
+  const far = ([x, z]: number[]) => Math.abs(x) > FURTHEST || Math.abs(z) > FURTHEST;
+  if (locations.some(l => far([l.position[0], l.position[2]])) || roads.some(r => r.path.some(far) || r.corners?.some(far))) {
+    throw new Error('That plan cannot be opened: part of it is kilometres from its site.');
+  }
+  for (const list of [locations, roads]) {
+    if (new Set(list.map(({ id }) => id)).size < list.length) {
+      throw new Error('That plan cannot be opened: two of its parts have the same id.');
+    }
+  }
+  return {
+    locations: locations.map(l => present<Location>({
+      id: l.id, type: l.type, position: l.position,
+      name: text(l.name).slice(0, 200) || l.type, description: text(l.description),
+      color: COLOUR.test(l.color as string) ? l.color : undefined,
+      zone: typeof l.zone === 'string' ? l.zone : undefined,
+      design: designFrom(l.design)
+    })),
+    roads: roads.map(r => present<Road>({
+      id: r.id, type: r.type, path: r.path, corners: r.corners,
+      name: text(r.name).slice(0, 200) || undefined, distance: Math.round(streetLength(r.path))
+    }))
+  };
+}
+
 /**
  * Read a plan file, checking it is one.
  *
@@ -98,8 +158,7 @@ export function readPlanFile(contents: string): { project: PlanProject; city: St
   return {
     project,
     city: {
-      locations: c.locations as Location[],
-      roads: c.roads as Road[],
+      ...cleanCity(c.locations as Location[], c.roads as Road[]),
       crossingStyles: Object.fromEntries(
         Object.entries(isObject(c.crossingStyles) ? c.crossingStyles : {}).filter(([, s]) => STYLES.has(s as string))
       ) as Record<string, CrossingStyle>,

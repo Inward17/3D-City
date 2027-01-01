@@ -3,6 +3,7 @@ import type { Location, Road } from '../types/city';
 import { localRepo } from '../lib/localRepo';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { corridorSection } from '../utils/corridor';
+import { boxOf } from '../utils/grid';
 import { selectVisibleCity } from '../utils/selectVisibleCity';
 
 /**
@@ -29,12 +30,10 @@ export function PlanThumb({ projectId, sectors, onCount }: {
 
   const points = [
     ...(city?.roads.flatMap(r => r.path) ?? []),
-    ...(city?.locations.map(l => [l.position[0], l.position[2]]) ?? [])
+    ...(city?.locations.map((l): [number, number] => [l.position[0], l.position[2]]) ?? [])
   ];
-  const range = (axis: 0 | 1) => points.length === 0 ? [-200, 200] as const
-    : [Math.min(...points.map(p => p[axis])), Math.max(...points.map(p => p[axis]))] as const;
-  const [west, east] = range(0);
-  const [north, south] = range(1);
+  const { x0: west, x1: east, z0: north, z1: south } = points.length > 0
+    ? boxOf(points) : { x0: -200, x1: 200, z0: -200, z1: 200 };
 
   return (
     <svg

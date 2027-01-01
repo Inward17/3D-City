@@ -15,7 +15,7 @@ export const at = (id: string, x: number, z: number, over: Partial<Location> = {
 };
 
 export const link = (id: string, from: string, to: string, type: Road['type'] = 'secondary'): Road => {
-  const path = [from, to].map(end => placed.get(end) ?? [NaN, NaN]) as PlanPoint[];
+  const path = [from, to].map((end): PlanPoint => placed.get(end) ?? [NaN, NaN]);
   if (path.flat().some(Number.isNaN)) throw new Error(`link ${id}: place ${from} and ${to} with at() first`);
   return { id, name: id, path, distance: streetLength(path), type };
 };

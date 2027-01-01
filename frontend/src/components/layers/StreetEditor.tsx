@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Line } from '@react-three/drei';
 import { ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -41,6 +41,11 @@ function Handles({ road, locations, roads, hidden }: {
     () => overGround(dragged ? roundCorners(dragged, road.type).path : road.path), [dragged, road]
   );
 
+  /** Lets go of whatever is being dragged, changing nothing. */
+  const letGo = useRef<(() => void) | null>(null);
+  // The street can be deselected with a corner still in hand.
+  useEffect(() => () => letGo.current?.(), []);
+
   /** @param at which corner; `added` when it is a new one on the side before it. */
   const drag = (event: ThreeEvent<PointerEvent>, at: number, added: boolean) => {
     if (event.nativeEvent.button !== 0) return;
@@ -68,13 +73,19 @@ function Handles({ road, locations, roads, hidden }: {
     // Ahead of the camera controls, which must see the button come up or they
     // would think it still held.
     const onEnd = (e: PointerEvent) => {
+      release();
+      setDragged(null);
+      if (next && e.type === 'pointerup') editRoad(road.id, { corners: next });
+    };
+    const release = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onEnd, true);
       window.removeEventListener('pointercancel', onEnd, true);
       if (controls) controls.enabled = true;
-      setDragged(null);
-      if (next && e.type === 'pointerup') editRoad(road.id, { corners: next });
+      letGo.current = null;
     };
+    letGo.current?.();
+    letGo.current = release;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onEnd, true);
     window.addEventListener('pointercancel', onEnd, true);

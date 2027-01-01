@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import type { Road } from '../types/city';
-import { corridorSection, nearestCentre } from './corridor';
+import { nearestCentre } from './corridor';
 import { editProblem, planCrossings, streetProblem } from './drawStreet';
 import { carryStyles, cornersOf, reshapeStreet, roundCorners, splitStreet } from './editStreet';
 import { crossingKey } from './roadCrossings';
 import { buildRoadNetwork } from './roadNetwork';
-import { PlanPoint, streetLength } from './streets';
+import { nearestOnStreet, PlanPoint, streetLength } from './streets';
 
 const street = (id: string, ...path: PlanPoint[]): Road =>
   ({ id, name: id, type: 'secondary', path, distance: streetLength(path) });
@@ -15,11 +15,11 @@ describe('a bend', () => {
     const { path, tight } = roundCorners([[0, 0], [100, 0], [100, 100]], 'main');
     expect(tight).toBe(false);
     expect([path[0], path[path.length - 1]]).toEqual([[0, 0], [100, 100]]);
-    const centre = 100 - (corridorSection('main').edge + 8);
+    // The design speed asks for 130 m. There is room for 100.
     const arc = path.slice(1, -1);
     expect(arc.length).toBeGreaterThan(8);
     // Same distance from its centre all the way round, inside the corner.
-    for (const [x, z] of arc) expect(Math.hypot(x - centre, z + centre - 100)).toBeCloseTo(100 - centre, 6);
+    for (const [x, z] of arc) expect(Math.hypot(x, z - 100)).toBeCloseTo(100, 6);
   });
 
   it('is refused with no room for it, or doubling back', () => {
@@ -104,5 +104,17 @@ describe('splitting', () => {
     expect(splitStreet(roads, 'a', [-290, 0], 'z', {})).toMatch(/either end/);
     expect(splitStreet(roads, 'a', [-190, 0], 'z', {})).toMatch(/a junction/);
     expect(splitStreet(roads, 'a', [140, 0], 'z', styles)).toMatch(/ramps/);
+  });
+
+  it('refuses inside a bend, and keeps the corner on its own side of the cut', () => {
+    const corners: PlanPoint[] = [[0, 0], [300, 0], [300, 300]];
+    const bent: Road = { ...street('a', ...roundCorners(corners, 'secondary').path), corners };
+    expect(splitStreet([bent], 'a', [280, 20], 'z', {})).toMatch(/bend/);
+    const [first, second] = splitStreet([bent], 'a', [150, 0], 'z', {}) as [Road, Road];
+    expect(first.corners).toEqual([[0, 0], [150, 0]]);
+    expect(second.corners).toEqual([[150, 0], [300, 0], [300, 300]]);
+    // Drawn again from its corners, the part is where it was.
+    const again = roundCorners(second.corners!, 'secondary').path;
+    for (const [x, z] of again) expect(nearestOnStreet(bent.path, x, z).distance).toBeLessThan(0.1);
   });
 });

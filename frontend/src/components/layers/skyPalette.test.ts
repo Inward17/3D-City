@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { skyPalette } from './skyPalette';
+import { skyPalette, looksDifferent } from './skyPalette';
+import type { SkyLook } from './Sky';
 
 /*
   The sky.
@@ -74,5 +75,27 @@ describe('sky palette', () => {
   it('keeps night dark and daylight bright', () => {
     expect(lightness(skyPalette('clear', true, false).zenith))
       .toBeLessThan(lightness(skyPalette('clear', false, false).zenith));
+  });
+});
+
+
+const sky = (over: Partial<SkyLook> = {}): SkyLook => ({
+  zenith: '#3a6ea5', horizon: '#bcd4e6', direction: [0, 1, 0],
+  light: new THREE.Color(3, 2.8, 2.5), night: false, cloud: 0.4, ...over
+});
+const tilted = (degrees: number): [number, number, number] =>
+  [Math.sin((degrees * Math.PI) / 180), Math.cos((degrees * Math.PI) / 180), 0];
+
+describe('looksDifferent', () => {
+  it('lets the sun creep along without lighting the city again', () => {
+    expect(looksDifferent(sky(), sky({ direction: tilted(1) }))).toBe(false);
+    expect(looksDifferent(sky(), sky({ direction: tilted(4) }))).toBe(true);
+  });
+
+  it('notices weather, nightfall and a change of light', () => {
+    expect(looksDifferent(sky(), sky({ cloud: 1 }))).toBe(true);
+    expect(looksDifferent(sky(), sky({ night: true }))).toBe(true);
+    expect(looksDifferent(sky(), sky({ light: new THREE.Color(2, 1.5, 1) }))).toBe(true);
+    expect(looksDifferent(sky(), sky({ horizon: '#e6a86a' }))).toBe(true);
   });
 });

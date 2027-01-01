@@ -1,0 +1,3 @@
+# For running the tests, on top of what the service needs.
+-r requirements.txt
+pytest==9.1.1

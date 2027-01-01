@@ -1,8 +1,9 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { SUN_HAZE_GLSL } from '../../render/atmosphere';
 import { noiseTexture } from '../../render/noiseTexture';
+import { looksDifferent } from './skyPalette';
 import { surfaceUniforms } from '../../render/surface';
 
 /** Drawn round the eye and behind everything, so its size only has to fit between the camera's planes. */
@@ -102,19 +103,19 @@ const FRAGMENT = /* glsl */ `
   }
 `;
 
-function skyMaterial(look: SkyLook, disc: boolean): THREE.ShaderMaterial {
+function skyMaterial(disc: boolean): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      uZenith: { value: new THREE.Color(look.zenith) },
-      uHorizon: { value: new THREE.Color(look.horizon) },
-      uSun: { value: new THREE.Vector3(...look.direction).normalize() },
-      uLight: { value: look.light.clone() },
-      uNight: { value: look.night ? 1 : 0 },
-      uCloud: { value: look.cloud },
+      uZenith: { value: new THREE.Color() },
+      uHorizon: { value: new THREE.Color() },
+      uSun: { value: new THREE.Vector3(0, 1, 0) },
+      uLight: { value: new THREE.Color() },
+      uNight: { value: 0 },
+      uCloud: { value: 0 },
       uDisc: { value: disc ? 1 : 0 },
       uTime: surfaceUniforms.uTime,
       uNoise: { value: noiseTexture() }
@@ -122,13 +123,23 @@ function skyMaterial(look: SkyLook, disc: boolean): THREE.ShaderMaterial {
   });
 }
 
+function paint({ uniforms }: THREE.ShaderMaterial, look: SkyLook) {
+  uniforms.uZenith.value.set(look.zenith);
+  uniforms.uHorizon.value.set(look.horizon);
+  uniforms.uSun.value.set(...look.direction).normalize();
+  uniforms.uLight.value.copy(look.light);
+  uniforms.uNight.value = look.night ? 1 : 0;
+  uniforms.uCloud.value = look.cloud;
+}
+
 const DOME = new THREE.SphereGeometry(DOME_RADIUS, 48, 24);
 
 /** Hidden, it still lights the scene; only the dome is not drawn. */
 export function Sky({ look, visible = true }: { look: SkyLook; visible?: boolean }) {
   const { gl, scene } = useThree();
-  const material = useMemo(() => skyMaterial(look, true), [look]);
+  const material = useMemo(() => skyMaterial(true), []);
   useEffect(() => () => material.dispose(), [material]);
+  useLayoutEffect(() => paint(material, look), [material, look]);
 
   /*
     Light the scene with the sky itself.
@@ -141,21 +152,41 @@ export function Sky({ look, visible = true }: { look: SkyLook; visible?: boolean
 
     Without the disc: at this resolution the sun would be a few absurdly bright
     texels, and the key light already stands for it.
+
+    Taken again only when the sky has changed enough to see: with the clock
+    running it was made afresh several times a second.
   */
+  const capture = useRef<{ take: (look: SkyLook) => void; taken: SkyLook | null } | null>(null);
   useEffect(() => {
-    const capture = new THREE.Scene();
-    const captured = skyMaterial(look, false);
-    capture.add(new THREE.Mesh(DOME, captured));
+    const sky = new THREE.Scene();
+    const captured = skyMaterial(false);
+    sky.add(new THREE.Mesh(DOME, captured));
     const generator = new THREE.PMREMGenerator(gl);
-    const target = generator.fromScene(capture, 0, 1, DOME_RADIUS * 2);
-    scene.environment = target.texture;
-    generator.dispose();
-    captured.dispose();
-    return () => {
-      if (scene.environment === target.texture) scene.environment = null;
-      target.dispose();
+    let target: THREE.WebGLRenderTarget | null = null;
+    capture.current = {
+      taken: null,
+      take: now => {
+        paint(captured, now);
+        const before = target;
+        target = generator.fromScene(sky, 0, 1, DOME_RADIUS * 2);
+        scene.environment = target.texture;
+        before?.dispose();
+      }
     };
+    return () => {
+      capture.current = null;
+      if (scene.environment === target?.texture) scene.environment = null;
+      target?.dispose();
+      generator.dispose();
+      captured.dispose();
+    };
+  }, [gl, scene]);
+  useEffect(() => {
+    const camera = capture.current;
+    if (!camera || (camera.taken && !looksDifferent(camera.taken, look))) return;
+    camera.taken = look;
+    camera.take(look);
   }, [gl, scene, look]);
 
-  return <mesh visible={visible} geometry={DOME} material={material} frustumCulled={false} renderOrder={-10} dispose={null} />;
+  return <mesh visible={visible} geometry={DOME} material={material} frustumCulled={false} renderOrder={-10} />;
 }

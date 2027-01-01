@@ -17,6 +17,9 @@ const TILEJSON = 'https://tiles.openfreemap.org/planet';
 /** The deepest zoom OpenMapTiles data is cut to; shapes are complete here. */
 const ZOOM = 14;
 
+/** Long enough for a slow phone, short enough that nobody thinks it has hung. */
+const TIMEOUT_MS = 20_000;
+
 /** Credit required wherever the data is shown. */
 export const WATER_CREDIT = 'OpenFreeMap © OpenMapTiles, data from OpenStreetMap';
 
@@ -56,7 +59,8 @@ export function tilesAround(lat: number, lng: number, half: number): Array<{ x: 
   const dLng = dLat / Math.max(0.05, Math.cos((lat * Math.PI) / 180));
   const tiles: Array<{ x: number; y: number }> = [];
   for (let x = column(lng - dLng); x <= column(lng + dLng); x++) {
-    for (let y = row(lat + dLat); y <= row(lat - dLat); y++) tiles.push({ x, y });
+    // Columns run on past the date line; whoever fetches them goes round it.
+    for (let y = Math.max(0, row(lat + dLat)); y <= Math.min(scale - 1, row(lat - dLat)); y++) tiles.push({ x, y });
   }
   return tiles;
 }
@@ -101,10 +105,12 @@ export function decodeWater(tiles: TileSource[], lat: number, lng: number): Wate
 
 /** Fetch the water around a site. Rejects if the map cannot be reached. */
 export async function fetchWater(lat: number, lng: number, half: number): Promise<WaterShape[]> {
-  const json = await fetch(TILEJSON).then(ok).then(r => r.json()) as { tiles: string[] };
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const across = 2 ** ZOOM;
+  const json = await fetch(TILEJSON, { signal }).then(ok).then(r => r.json()) as { tiles: string[] };
   const tiles = await Promise.all(tilesAround(lat, lng, half).map(async ({ x, y }) => {
-    const url = json.tiles[0].replace('{z}', `${ZOOM}`).replace('{x}', `${x}`).replace('{y}', `${y}`);
-    return { x, y, data: await fetch(url).then(ok).then(r => r.arrayBuffer()) };
+    const url = json.tiles[0].replace('{z}', `${ZOOM}`).replace('{x}', `${((x % across) + across) % across}`).replace('{y}', `${y}`);
+    return { x, y, data: await fetch(url, { signal }).then(ok).then(r => r.arrayBuffer()) };
   }));
   return decodeWater(tiles, lat, lng);
 }

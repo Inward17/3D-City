@@ -1,6 +1,8 @@
 import { frontagesOf } from './streets';
 import { Location, Road } from '../types/city';
 import { getEffectiveDimensions } from './buildingDimensions';
+import type { RoadNetwork } from './roadNetwork';
+import { buildTripGraph, networkLength, reachable, tripEnds } from './tripModel';
 
 /**
  * Derived city metrics.
@@ -135,7 +137,7 @@ export interface SectorMetrics {
   utilisation: number;
   /** Roads with at least one endpoint in this sector. */
   roads: number;
-  /** Buildings in this sector with no road connection at all. */
+  /** Buildings in this sector that cannot be driven to from most of the city. */
   isolated: number;
   /** Mean road connections per building. */
   connectivity: number;
@@ -167,9 +169,11 @@ export function computeCityMetrics(
   locations: Location[],
   roads: Road[],
   activeSectors: string[],
-  timeOfDay: number
+  timeOfDay: number,
+  network: RoadNetwork
 ): CityMetrics {
   const hour = Math.floor(timeOfDay);
+  const { ids: connected } = reachable(buildTripGraph(network), tripEnds(locations, hour));
 
   // Streets each building fronts: a corner plot has two, a cut-off one none.
   const streetsOf = new Map(locations.map(l => [l.id, frontagesOf(l, roads).map(f => f.roadId)]));
@@ -186,7 +190,7 @@ export function computeCityMetrics(
 
     const sectorRoads = new Set(inSector.flatMap(l => streetsOf.get(l.id)!));
 
-    const isolated = inSector.filter(l => degreeOf(l) === 0).length;
+    const isolated = inSector.filter(l => !connected.has(l.id)).length;
     const totalDegree = inSector.reduce((sum, l) => sum + degreeOf(l), 0);
 
     return {
@@ -218,8 +222,7 @@ export function computeCityMetrics(
     (sum, l) => sum + buildingCapacity(l) * occupancyFactor(l.type, hour, l.zone),
     0
   );
-  const networkLength = roads.reduce((sum, r) => sum + (r.distance || 0), 0);
-  const connectedCount = locations.filter(l => degreeOf(l) > 0).length;
+  const connectedCount = connected.size;
   const totalDegree = locations.reduce((sum, l) => sum + degreeOf(l), 0);
 
   return {
@@ -231,7 +234,7 @@ export function computeCityMetrics(
       occupancyNow: Math.round(occupancyNow),
       utilisation: totalCapacity > 0 ? Math.round((occupancyNow / totalCapacity) * 100) : 0,
       totalRoads: roads.length,
-      networkLength: Math.round(networkLength),
+      networkLength: Math.round(networkLength(network)),
       connectedShare: locations.length > 0
         ? Math.round((connectedCount / locations.length) * 100)
         : 0,

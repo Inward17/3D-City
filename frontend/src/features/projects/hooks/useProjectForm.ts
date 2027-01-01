@@ -93,19 +93,19 @@ export function useProjectForm(mode: 'create' | 'edit', initialData?: ProjectFor
                     ...formData,
                     user_id: LOCAL_USER_ID
                 });
-                navigate(`/project/${projectId}`);
+                void navigate(`/project/${projectId}`);
             } else {
                 await updateProject(initialData!.id!, {
                     ...formData,
                     updated_at: new Date().toISOString()
                 });
                 setHasUnsavedChanges(false);
-                navigate('/projects');
+                void navigate('/projects');
             }
         } catch (err) {
             console.error('Project operation error:', err);
             const errorMessage = err instanceof Error ? err.message :
-                (typeof err === 'object' && err !== null && 'message' in err ? String((err as { message: unknown }).message) : '') || 'Failed to save project.';
+                (typeof err === 'object' && err !== null && 'message' in err ? String((err).message) : '') || 'Failed to save project.';
             setError(errorMessage);
         } finally {
             setLoading(false);
@@ -116,7 +116,7 @@ export function useProjectForm(mode: 'create' | 'edit', initialData?: ProjectFor
         if (hasUnsavedChanges) {
             setShowExitPrompt(true);
         } else {
-            navigate('/projects');
+            void navigate('/projects');
         }
     };
 

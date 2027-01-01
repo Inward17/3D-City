@@ -54,7 +54,8 @@ export interface SunPosition {
 }
 
 /**
- * Sun position for a latitude, day and local solar hour.
+ * Sun position for a latitude, day and local solar hour. For the hour on a
+ * clock, ask `sunAt`.
  *
  * @param latitude degrees north, negative for the southern hemisphere
  * @param hour local solar time, 0-24
@@ -116,15 +117,69 @@ export function dayLength(latitude: number, day: number): number {
   return (2 * toDegrees(Math.acos(cosHourAngle))) / 15;
 }
 
-/** Solar times of sunrise and sunset, or null when the sun does not rise or set. */
-export function sunTimes(
-  latitude: number,
-  day: number
-): { sunrise: number; sunset: number } | null {
-  const length = dayLength(latitude, day);
-  if (length <= 0 || length >= 24) return null;
-  return { sunrise: 12 - length / 2, sunset: 12 + length / 2 };
+/**
+ * Places whose clocks are far from what their longitude says, as
+ * [south, west, north, east, hours ahead of UTC]. The first that fits wins.
+ *
+ * Standard time only: summer time changes by decree, and the date here is a
+ * season rather than a day of a particular year.
+ */
+const CLOCKS: Array<[number, number, number, number, number]> = [
+  [49.85, -11.0, 61.0, 1.8, 0],          // Britain and Ireland
+  [36.9, -9.6, 42.2, -6.9, 0],           // Portugal
+  [63.0, -25.0, 67.0, -13.0, 0],         // Iceland
+  [36.0, -9.3, 43.8, 3.3, 1],            // Spain
+  [42.3, -5.2, 53.6, 8.2, 1],            // France and the Low Countries
+  [53.6, 4.5, 62.2, 8.2, 1],             // Western Norway
+  [35.8, 26.0, 42.1, 44.8, 3],           // Turkey
+  [4.0, 2.7, 13.9, 14.6, 1],             // Nigeria
+  [-11.7, 33.9, 5.0, 41.9, 3],           // Kenya and Tanzania
+  [-1.4, 29.6, 4.2, 35.0, 3],            // Uganda
+
+  [26.9, 48.5, 37.6, 60.8, 3.5],         // Iran
+  [32.5, 46.1, 39.3, 48.5, 3.5],         // Western Iran
+  [31.0, 60.8, 38.5, 66.3, 4.5],         // Afghanistan
+  [32.0, 66.3, 38.5, 69.3, 4.5],
+  [23.7, 60.8, 32.0, 69.3, 5],           // Pakistan
+  [27.9, 69.3, 30.0, 72.3, 5],
+  [30.0, 69.3, 37.1, 74.5, 5],
+  [26.3, 80.0, 30.5, 88.1, 5.75],        // Nepal
+  [20.5, 88.95, 25.15, 92.3, 6],         // Bangladesh
+  [9.8, 92.8, 23.0, 98.0, 6.5],          // Myanmar
+  [28.3, 86.2, 37.1, 92.7, 8],           // Tibet
+  [30.5, 81.2, 37.1, 86.2, 8],
+  [5.8, 68.1, 35.5, 97.4, 5.5],          // India, Sri Lanka
+  [1.1, 99.6, 6.8, 104.6, 8],            // Malaysia and Singapore
+  [5.6, 97.3, 22.4, 106.9, 7],           // Thailand, Laos, northern Vietnam
+  [34.5, 75.0, 40.3, 80.3, 8],           // China
+  [18.0, 80.3, 53.6, 121.8, 8],
+  [33.0, 124.5, 43.0, 130.0, 9],         // Korea
+
+  [-55.1, -69.5, -21.8, -53.6, -3],      // Argentina
+  [-38.1, 129.0, -10.9, 141.0, 9.5]      // Central Australia
+];
+
+/** Hours ahead of UTC the clocks are here. */
+export function clockOffset(latitude: number, longitude: number): number {
+  const own = CLOCKS.find(([south, west, north, east]) =>
+    latitude >= south && latitude <= north && longitude >= west && longitude <= east);
+  return own ? own[4] : Math.round(longitude / 15);
 }
+
+/** Minutes a sundial runs ahead of a clock on this day: the orbit is not quite round. */
+function equationOfTime(day: number): number {
+  const b = toRadians((360 / 365) * (day - 81));
+  return 9.87 * Math.sin(2 * b) - 7.53 * Math.cos(b) - 1.5 * Math.sin(b);
+}
+
+/** Hours by the sun when the clock says this. In Pune solar noon is at about 12:35. */
+export function solarTime(latitude: number, longitude: number, day: number, clock: number): number {
+  return clock + longitude / 15 - clockOffset(latitude, longitude) + equationOfTime(day) / 60;
+}
+
+/** Where the sun is when the clocks at this place say this. */
+export const sunAt = (latitude: number, longitude: number, day: number, clock: number): SunPosition =>
+  sunPosition(latitude, day, solarTime(latitude, longitude, day, clock));
 
 /**
  * Length of the shadow a vertical object casts, as a multiple of its height.

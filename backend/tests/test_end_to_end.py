@@ -25,6 +25,9 @@ from app.api.routes import terrain as terrain_routes # noqa: E402
 from app.db.relational import init_relational_db     # noqa: E402
 
 
+pytestmark = pytest.mark.network
+
+
 @pytest.fixture(scope="module")
 def client():
     init_relational_db()

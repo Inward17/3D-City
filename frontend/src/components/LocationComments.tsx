@@ -1,20 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MessageCircle, Plus, X, Edit3, Trash2, User, Clock } from 'lucide-react';
 import { format } from 'date-fns';
-
-interface Comment {
-  id: string;
-  locationId: string;
-  author: string;
-  content: string;
-  timestamp: Date;
-  type: 'note' | 'issue' | 'suggestion';
-}
-
-/** Shape as persisted to localStorage: Date is serialised to an ISO string. */
-type StoredComment = Omit<Comment, 'timestamp'> & { timestamp: string };
+import { Comment, readComments, writeComments } from '../lib/comments';
 
 interface LocationCommentsProps {
+  projectId: string;
   locationId: string;
   locationName: string;
   onClose: () => void;
@@ -26,39 +16,28 @@ const commentTypes = [
   { value: 'suggestion', label: 'Suggestion', color: 'green' }
 ];
 
-export function LocationComments({ locationId, locationName, onClose }: LocationCommentsProps) {
-  const [comments, setComments] = useState<Comment[]>([]);
+export function LocationComments({ projectId, locationId, locationName, onClose }: LocationCommentsProps) {
+  const [comments, setComments] = useState(() => readComments(projectId, locationId));
+  const [problem, setProblem] = useState(false);
   const [newComment, setNewComment] = useState('');
   const [newCommentType, setNewCommentType] = useState<Comment['type']>('note');
   const [editingComment, setEditingComment] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
 
-  // Load comments from localStorage (in a real app, this would be from a database)
-  useEffect(() => {
-    // Guarded: a single corrupt entry used to throw here and take the whole
-    // viewer down with it, not just this list.
+  // The browser's own modal: it holds the focus, dims the page and closes on Escape.
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal?.(); }, []);
+
+  const saveComments = (updated: Comment[]) => {
     try {
-      const savedComments = localStorage.getItem(`comments-${locationId}`);
-      if (savedComments) {
-        const parsed = JSON.parse(savedComments);
-        setComments(parsed.map((c: StoredComment) => ({ ...c, timestamp: new Date(c.timestamp) })));
-      }
+      writeComments(projectId, locationId, updated);
     } catch {
-      setComments([]);
+      setProblem(true);
+      return false;
     }
-  }, [locationId]);
-
-  // Escape closes, as every dialog should.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  // Save comments to localStorage
-  const saveComments = (updatedComments: Comment[]) => {
-    localStorage.setItem(`comments-${locationId}`, JSON.stringify(updatedComments));
-    setComments(updatedComments);
+    setProblem(false);
+    setComments(updated);
+    return true;
   };
 
   const addComment = () => {
@@ -66,16 +45,14 @@ export function LocationComments({ locationId, locationName, onClose }: Location
 
     const comment: Comment = {
       id: Date.now().toString(),
-      locationId,
       author: 'You',
       content: newComment.trim(),
-      timestamp: new Date(),
+      timestamp: new Date().toISOString(),
       type: newCommentType
     };
 
     const updatedComments = [...comments, comment];
-    saveComments(updatedComments);
-    setNewComment('');
+    if (saveComments(updatedComments)) setNewComment('');
   };
 
   const deleteComment = (commentId: string) => {
@@ -96,9 +73,7 @@ export function LocationComments({ locationId, locationName, onClose }: Location
         ? { ...c, content: editContent.trim() }
         : c
     );
-    saveComments(updatedComments);
-    setEditingComment(null);
-    setEditContent('');
+    if (saveComments(updatedComments)) cancelEdit();
   };
 
   const cancelEdit = () => {
@@ -115,17 +90,17 @@ export function LocationComments({ locationId, locationName, onClose }: Location
   };
 
   return (
-    <div
-      className="fixed inset-0 bg-black/50 dark:bg-black/70 flex items-center justify-center p-4 z-50"
-      // A click on the dimmed backdrop, not one that started inside the dialog.
+    // Escape and the close button do what clicking outside does.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+    <dialog
+      ref={dialog}
+      aria-labelledby="comments-title"
+      onCancel={e => { e.preventDefault(); onClose(); }}
+      // A click on the dimmed page, not one that started inside.
       onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
+      className="w-full max-w-2xl rounded-xl border border-slate-200 bg-[var(--sheet)] p-0 text-[var(--ink)] backdrop:bg-slate-950/55 dark:border-slate-700"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="comments-title"
-        className="bg-[var(--sheet)] rounded-xl shadow-2xl w-full max-w-2xl max-h-[80vh] flex flex-col border border-slate-200 dark:border-slate-700"
-      >
+      <div className="flex max-h-[80vh] flex-col">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-slate-200 dark:border-slate-700">
           <div className="flex items-center gap-3">
@@ -151,7 +126,7 @@ export function LocationComments({ locationId, locationName, onClose }: Location
             <div className="text-center py-8">
               <MessageCircle className="h-12 w-12 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
               <p className="text-slate-500 dark:text-slate-400">No comments yet</p>
-              <p className="text-sm text-slate-400 dark:text-slate-500">Add the first comment below</p>
+              <p className="text-sm text-slate-500 dark:text-slate-400">Add the first comment below</p>
             </div>
           ) : (
             comments.map((comment) => (
@@ -170,6 +145,7 @@ export function LocationComments({ locationId, locationName, onClose }: Location
                     <button
                       onClick={() => startEdit(comment)}
                       className="p-1 hover:bg-slate-200 dark:hover:bg-slate-600 rounded transition-colors"
+                      aria-label="Edit comment"
                       title="Edit comment"
                     >
                       <Edit3 className="h-3 w-3 text-slate-400 dark:text-slate-500" />
@@ -177,6 +153,7 @@ export function LocationComments({ locationId, locationName, onClose }: Location
                     <button
                       onClick={() => deleteComment(comment.id)}
                       className="p-1 hover:bg-slate-200 dark:hover:bg-slate-600 rounded transition-colors"
+                      aria-label="Delete comment"
                       title="Delete comment"
                     >
                       <Trash2 className="h-3 w-3 text-slate-400 dark:text-slate-500" />
@@ -188,6 +165,7 @@ export function LocationComments({ locationId, locationName, onClose }: Location
                   <div className="space-y-2">
                     <textarea
                       value={editContent}
+                      aria-label="Edit comment text"
                       onChange={(e) => setEditContent(e.target.value)}
                       className="w-full p-2 border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-800 text-slate-900 dark:text-white text-sm resize-none"
                       rows={3}
@@ -213,7 +191,7 @@ export function LocationComments({ locationId, locationName, onClose }: Location
                     <p className="text-slate-700 dark:text-slate-300 text-sm mb-2">{comment.content}</p>
                     <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
                       <Clock className="h-3 w-3" />
-                      {format(comment.timestamp, 'MMM d, yyyy \'at\' h:mm a')}
+                      {format(new Date(comment.timestamp), 'MMM d, yyyy \'at\' h:mm a')}
                     </div>
                   </>
                 )}
@@ -225,14 +203,21 @@ export function LocationComments({ locationId, locationName, onClose }: Location
         {/* Add Comment Form */}
         <div className="border-t border-slate-200 dark:border-slate-700 p-6">
           <div className="space-y-3">
-            <div className="flex gap-2">
+            {problem && (
+              <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">
+                That was not saved: this browser has no room left.
+              </p>
+            )}
+            <div className="flex gap-2" role="group" aria-label="Kind of comment">
               {commentTypes.map((type) => (
                 <button
                   key={type.value}
+                  type="button"
+                  aria-pressed={newCommentType === type.value}
                   onClick={() => setNewCommentType(type.value as Comment['type'])}
                   className={`px-3 py-1 text-xs rounded-full transition-colors ${
                     newCommentType === type.value
-                      ? getTypeColor(type.value as Comment['type'])
+                      ? getTypeColor(type.value)
                       : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-600'
                   }`}
                 >
@@ -245,6 +230,7 @@ export function LocationComments({ locationId, locationName, onClose }: Location
               <textarea
                 value={newComment}
                 onChange={(e) => setNewComment(e.target.value)}
+                aria-label="New comment"
                 placeholder="Add a comment..."
                 className="flex-1 p-3 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 resize-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
                 rows={3}
@@ -261,6 +247,6 @@ export function LocationComments({ locationId, locationName, onClose }: Location
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

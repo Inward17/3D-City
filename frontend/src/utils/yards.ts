@@ -48,6 +48,8 @@ export function gardenWall(plot: Plot, turn: Turn): FacadePart[] {
   ring.forEach((p, i) => {
     const q = ring[(i + 1) % ring.length];
     const length = Math.hypot(q.x - p.x, q.z - p.z);
+    // Two corners in one place leave no wall to build, and no direction to build it in.
+    if (length < 1e-6) return;
     const pieces = Math.max(1, Math.round(length / WALL.run));
     const [dx, dz] = [(q.x - p.x) / length, (q.z - p.z) / length];
     for (let k = 0; k < pieces; k++) {

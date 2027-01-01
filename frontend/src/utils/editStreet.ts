@@ -1,6 +1,7 @@
 import type { Road } from '../types/city';
 import { corridorSection } from './corridor';
 import { planCrossings } from './drawStreet';
+import { bendRadius } from './irc';
 import { BRIDGE_RAMP, CrossingStyle } from './roadCrossings';
 import { nearestOnStreet, PlanPoint, simplify, streetLength } from './streets';
 
@@ -22,6 +23,8 @@ const GENTLE = 0.35;
  */
 export function roundCorners(corners: PlanPoint[], type: Road['type']): { path: PlanPoint[]; tight: boolean } {
   const { edge } = corridorSection(type);
+  // What the design speed asks for; tighter only where there is no room.
+  const wanted = Math.max(edge + 8, bendRadius(type));
   const path: PlanPoint[] = [corners[0]];
   let tight = false;
 
@@ -41,7 +44,7 @@ export function roundCorners(corners: PlanPoint[], type: Road['type']): { path: 
     // Two bends share the stretch between them; a street's end needs none of it.
     const room = Math.min(i === 1 ? before : before / 2, i === corners.length - 2 ? after : after / 2);
     const slope = Math.tan(Math.abs(turn) / 2);
-    const cut = Math.min((edge + 8) * slope, room);
+    const cut = Math.min(wanted * slope, room);
     const radius = cut / slope;
     if (radius < edge + 1 && Math.abs(turn) > GENTLE) tight = true;
 
@@ -49,7 +52,7 @@ export function roundCorners(corners: PlanPoint[], type: Road['type']): { path: 
     const side = Math.sign(turn);
     const [sx, sz] = [x - ux * cut, z - uz * cut];
     const [cx, cz] = [sx - uz * side * radius, sz + ux * side * radius];
-    const steps = Math.max(2, Math.ceil(Math.abs(turn) / 0.12));
+    const steps = Math.max(2, Math.ceil(Math.abs(turn) / 0.12), Math.ceil((Math.abs(turn) * radius) / 8));
     for (let s = 0; s <= steps; s++) {
       const angle = (turn * s) / steps;
       const [dx, dz] = [sx - cx, sz - cz];
@@ -123,6 +126,9 @@ export function splitStreet(
   if (cut.along < SPLIT_CLEAR || streetLength(road.path) - cut.along < SPLIT_CLEAR) {
     return `Split it at least ${SPLIT_CLEAR} m from either end.`;
   }
+  // A drawn street's line leaves the line of its corners only round a bend. Cut
+  // there, each part would be drawn again with a bend of its own.
+  if (road.corners && nearestOnStreet(road.corners, cut.x, cut.z).distance > 0.5) return 'Split it on a straight, clear of the bend.';
   for (const c of planCrossings(roads, styles)) {
     if (c.primaryId !== id && c.secondaryId !== id) continue;
     const distance = Math.abs(nearestOnStreet(road.path, c.point.x, c.point.y).along - cut.along);

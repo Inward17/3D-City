@@ -88,7 +88,7 @@ function Streets({ network, locations, congestion }: {
         wetting and the snow, by slope.
       */}
       {surfaces.map(([key, shapes]) => (
-        <Merged key={key} shapes={shapes} receiveShadow castShadow>
+        <Merged key={key} shapes={shapes} receiveShadow>
           <meshStandardMaterial
             {...groundLayer(GROUND_LAYER.road)}
             {...(congestion ? PLAIN : pbr(`road-${key as Road['type']}`))}

@@ -1,10 +1,12 @@
 import { useMemo } from 'react';
 import { GitFork, X, ArrowUpFromLine, AlertTriangle } from 'lucide-react';
 import { streetName } from '../utils/streets';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../store/cityStore';
 import { useRoadNetwork } from '../hooks/useRoadNetwork';
+import { useVisibleCity } from '../hooks/useVisibleCity';
 import {
-  CROSSING_STYLES, CrossingStyle, ROUNDABOUT_BUILDING_GAP
+  CROSSING_STYLES, ROUNDABOUT_BUILDING_GAP
 } from '../utils/roadCrossings';
 import { busiestThrough, compareCrossingStyles } from '../utils/assignment';
 import { useAssignment } from '../hooks/useAssignment';
@@ -19,10 +21,10 @@ import { RoadFindings } from './RoadFindings';
  * counterpart to LocationInfo: pick something in the scene, get its panel.
  */
 export function IntersectionInfo() {
-  const {
-    locations, roads,
-    selectedCrossing, setSelectedCrossing, setCrossingStyle
-  } = useCityStore();
+  const { locations, roads } = useVisibleCity();
+  const { selectedCrossing, setSelectedCrossing, setCrossingStyle } = useCityStore(useShallow(s => ({
+    selectedCrossing: s.selectedCrossing, setSelectedCrossing: s.setSelectedCrossing, setCrossingStyle: s.setCrossingStyle
+  })));
 
   const network = useRoadNetwork(locations, roads);
   const crossing = useMemo(() => {
@@ -40,9 +42,8 @@ export function IntersectionInfo() {
 
   const options = useMemo(() => {
     if (!crossing) return [];
-    const road = roads.find(r => r.id === crossing.primaryId);
-    return compareCrossingStyles(crossing, assignment, road?.type ?? 'secondary');
-  }, [crossing, assignment, roads]);
+    return compareCrossingStyles(crossing, assignment);
+  }, [crossing, assignment]);
 
   const busiest = useMemo(() => {
     return crossing && busiestThrough(crossing, assignment);
@@ -104,8 +105,9 @@ export function IntersectionInfo() {
                 key={id}
                 type="button"
                 disabled={blocked}
+                aria-pressed={crossing.style === id}
                 title={blocked ? 'Not enough room here — a building is too close' : description}
-                onClick={() => setCrossingStyle(crossing.key, id as CrossingStyle)}
+                onClick={() => setCrossingStyle(crossing.key, id)}
                 className={`rounded-md px-2.5 py-2 text-left text-[11px] font-medium transition-colors ${
                   blocked
                     ? 'cursor-not-allowed bg-slate-900/[0.03] text-slate-400 dark:bg-white/[0.03] dark:text-slate-600'

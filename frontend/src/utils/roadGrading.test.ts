@@ -113,12 +113,13 @@ describe('regradeProfile', () => {
 
 describe('roadEarthworks', () => {
   it('reports the volume actually moved', () => {
-    // A 10 m lift along 100 m of an 8 m road is 8000 m3 of fill.
+    // A 10 m lift along 100 m of an 8 m road is 8000 m3 of fill, and a bank
+    // falling 1 in 3 from either side of it another 2 x 1/2 x 10 x 30 x 100.
     const natural = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(100, 0, 0)];
     const graded = [new THREE.Vector3(0, 10, 0), new THREE.Vector3(100, 10, 0)];
 
     const { cut, fill } = roadEarthworks(natural, graded, 8);
-    expect(fill).toBeCloseTo(8000, 6);
+    expect(fill).toBeCloseTo(38_000, 6);
     expect(cut).toBe(0);
   });
 
@@ -135,10 +136,10 @@ describe('roadEarthworks', () => {
       new THREE.Vector3(0, -4, 0), new THREE.Vector3(100, -4, 0), new THREE.Vector3(200, -4, 0)
     ];
 
-    expect(roadEarthworks(natural, graded, 10)).toEqual({ cut: 8000, fill: 0 });
+    expect(roadEarthworks(natural, graded, 10)).toEqual({ cut: 17_600, fill: 0 });
 
     const lifted = graded.map(p => new THREE.Vector3(p.x, -p.y, p.z));
-    expect(roadEarthworks(natural, lifted, 10)).toEqual({ cut: 0, fill: 8000 });
+    expect(roadEarthworks(natural, lifted, 10)).toEqual({ cut: 0, fill: 17_600 });
   });
 
   it('counts both sides of a segment that crosses the natural ground', () => {
@@ -151,18 +152,18 @@ describe('roadEarthworks', () => {
     const graded = [new THREE.Vector3(0, -4, 0), new THREE.Vector3(100, 4, 0)];
 
     const { cut, fill } = roadEarthworks(natural, graded, 10);
-    // Two triangles, each 50 m long and 4 m deep at its far end.
-    expect(cut).toBeCloseTo(1000, 6);
-    expect(fill).toBeCloseTo(1000, 6);
+    // Two wedges, each 50 m long and 4 m deep at its far end, banks and all.
+    expect(cut).toBeCloseTo(1800, 6);
+    expect(fill).toBeCloseTo(1800, 6);
   });
 
   it('costs a wider road more', () => {
     const natural = ramp(0.3);
     const graded = regradeProfile(natural);
-    const narrow = roadEarthworks(natural, graded, 6);
-    const wide = roadEarthworks(natural, graded, 12);
-
-    expect(wide.cut + wide.fill).toBeCloseTo(2 * (narrow.cut + narrow.fill), 4);
+    const [narrow, middling, wide] = [6, 12, 18].map(width => roadEarthworks(natural, graded, width).fill);
+    expect(middling).toBeGreaterThan(narrow);
+    // By the strip added in the middle: the banks are the same.
+    expect(wide - middling).toBeCloseTo(middling - narrow, 4);
   });
 
   it('is all fill, and digs nothing out', () => {

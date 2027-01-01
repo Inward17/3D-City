@@ -1,10 +1,14 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
-import { Dashboard } from './features/dashboard/Dashboard';
 import { Landing } from './features/landing/Landing';
-import { ProjectCreation } from './components/ProjectCreation';
-import { EditProject } from './components/EditProject';
-import { CityViewer } from './components/CityViewer';
 import { useDarkMode } from './hooks/useDarkMode';
+
+// Only the landing page comes with the first download: the 3D view and the map
+// are most of the code, and it needs neither.
+const Dashboard = lazy(() => import('./features/dashboard/Dashboard').then(m => ({ default: m.Dashboard })));
+const ProjectCreation = lazy(() => import('./components/ProjectCreation').then(m => ({ default: m.ProjectCreation })));
+const EditProject = lazy(() => import('./components/EditProject').then(m => ({ default: m.EditProject })));
+const CityViewer = lazy(() => import('./components/CityViewer').then(m => ({ default: m.CityViewer })));
 
 /**
  * Routes.
@@ -21,6 +25,7 @@ function App() {
 
   return (
     <BrowserRouter>
+      <Suspense fallback={<p role="status" className="grid min-h-screen place-content-center text-sm text-[var(--muted)]">Loading…</p>}>
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/projects" element={<Dashboard />} />
@@ -30,6 +35,7 @@ function App() {
         {/* Anything unknown, including the old /auth path, goes home. */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

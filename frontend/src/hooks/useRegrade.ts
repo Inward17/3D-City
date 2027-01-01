@@ -3,6 +3,7 @@ import { useCityStore } from '../store/cityStore';
 import { earthworksBetween } from '../utils/roadGrading';
 import { buildRoadNetwork } from '../utils/roadNetwork';
 import { useRoadNetwork } from './useRoadNetwork';
+import { useVisibleCity } from './useVisibleCity';
 
 /** The most streets a site may have for the earthworks to be worked out as you go. */
 const COSTED_STREETS = 400;
@@ -14,7 +15,10 @@ const COSTED_STREETS = 400;
  * up with it; cut and fill are null on a site too big for that. Null when none of them is left to regrade.
  */
 export function useRegrade(ids: string[]) {
-  const { locations, roads, crossingStyles, gradedRoads, setGradedRoads } = useCityStore();
+  const { locations, roads } = useVisibleCity();
+  const crossingStyles = useCityStore(s => s.crossingStyles);
+  const gradedRoads = useCityStore(s => s.gradedRoads);
+  const setGradedRoads = useCityStore(s => s.setGradedRoads);
   const network = useRoadNetwork(locations, roads);
   const wanted = [...new Set(ids)].filter(id => !gradedRoads.includes(id)).sort();
   const key = wanted.join();

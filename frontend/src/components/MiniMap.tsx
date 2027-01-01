@@ -1,6 +1,8 @@
 import React, { useMemo, useRef, useEffect, useCallback } from 'react';
+import { addAfterEffect } from '@react-three/fiber';
 import { Compass, ZoomIn, ZoomOut, RotateCcw, ChevronDown } from 'lucide-react';
 import { Location, Road } from '../types/city';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../store/cityStore';
 import { useIsDarkClass } from '../hooks/useIsDarkClass';
 import { boxOf } from '../utils/grid';
@@ -9,13 +11,12 @@ import { boxOf } from '../utils/grid';
 interface MiniMapProps {
   locations: Location[];
   roads: Road[];
-  viewPosition?: [number, number, number];
 }
 
 const CANVAS_W = 208;
 const CANVAS_H = 156;
 
-export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapProps) {
+export function MiniMap({ locations, roads }: MiniMapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [zoom, setZoom] = React.useState(1);
 
@@ -33,7 +34,9 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
     try { localStorage.setItem('minimap-collapsed', collapsed ? '1' : '0'); } catch { /* not persisted */ }
   }, [collapsed]);
   const isDarkMode = useIsDarkClass();
-  const { flyToCameraLocation, selectedLocation } = useCityStore();
+  const { flyToCameraLocation, selectedLocation } = useCityStore(useShallow(s => ({
+    flyToCameraLocation: s.flyToCameraLocation, selectedLocation: s.selectedLocation
+  })));
 
   /** Square bounds keep the aspect ratio honest instead of stretching the city. */
   const bounds = useMemo(() => {
@@ -126,20 +129,20 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
         ctx.stroke();
       }
     });
+  }, [locations, roads, zoom, worldToCanvas, isDarkMode, selectedLocation]);
 
-    // Camera position marker
-    const [vx, vz] = worldToCanvas(viewPosition[0], viewPosition[2]);
-    ctx.strokeStyle = '#f43f5e';
-    ctx.fillStyle = '#f43f5e';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(vx - 6, vz); ctx.lineTo(vx + 6, vz);
-    ctx.moveTo(vx, vz - 6); ctx.lineTo(vx, vz + 6);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(vx, vz, 1.8, 0, Math.PI * 2);
-    ctx.fill();
-  }, [locations, roads, zoom, viewPosition, worldToCanvas, isDarkMode, selectedLocation]);
+  /** Where the camera is, moved by itself: drawing the city again each frame would be a waste. */
+  const marker = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const follow = () => {
+      const at = useCityStore.getState().cameraState.camera?.position;
+      if (!marker.current || !at) return;
+      const [x, y] = worldToCanvas(at.x, at.z);
+      marker.current.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    };
+    follow();
+    return addAfterEffect(follow);
+  }, [worldToCanvas]);
 
   /** Click to fly the camera there — previously this prop was never supplied. */
   const handleCanvasClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
@@ -205,13 +208,17 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
 
       {/* Hidden rather than unmounted, so the drawing survives a fold. */}
       <div className={collapsed ? 'hidden' : ''}>
-      <div className="relative">
+      <div className="relative overflow-hidden rounded-lg">
         <canvas
           ref={canvasRef}
           style={{ width: CANVAS_W, height: CANVAS_H }}
           className="cursor-crosshair rounded-lg ring-1 ring-slate-900/10 dark:ring-white/10"
           onClick={handleCanvasClick}
           title="Click to fly the camera here"
+        />
+        <span
+          ref={marker} aria-hidden="true"
+          className="pointer-events-none absolute -left-1 -top-1 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white/80"
         />
         <div className="pointer-events-none absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-white/85 text-[11px] font-bold text-slate-700 shadow-sm dark:bg-slate-800/85 dark:text-slate-200">
           N

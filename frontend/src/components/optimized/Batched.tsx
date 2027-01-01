@@ -53,7 +53,7 @@ function InstancesTile({ geometry, placed, children, onClick, onPointerOver, ...
   if (count === 0) return null;
   return (
     <instancedMesh
-      key={count} ref={ref} args={[geometry, undefined, count]} dispose={null} {...props}
+      key={count} ref={ref} args={[geometry, undefined, count]} {...props}
       onClick={onClick && (event => onClick(event, placed[event.instanceId ?? -1]))}
       onPointerOver={onPointerOver && (event => onPointerOver(event, placed[event.instanceId ?? -1]))}
     >

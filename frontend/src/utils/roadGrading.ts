@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { DESIGN_GRADE } from './terrain';
-import { ROAD_WIDTH } from './scale';
+import { DESIGN_GRADE, EARTHWORK_BATTER } from './terrain';
+import { corridorSection } from './corridor';
 import { Road } from '../types/city';
 
 /**
@@ -195,9 +195,11 @@ export function roadEarthworks(
   let cut = 0;
   let fill = 0;
 
-  const add = (mean: number, length: number) => {
-    const volume = Math.abs(mean) * length * width;
-    if (mean < 0) cut += volume;
+  // The street itself, and a bank sloping down from each side of it: over a
+  // stretch whose depth runs evenly from a to b, the mean of h² is (a²+ab+b²)/3.
+  const add = (a: number, b: number, length: number) => {
+    const volume = (Math.abs(a + b) / 2 * width + EARTHWORK_BATTER * (a * a + a * b + b * b) / 3) * length;
+    if (a + b < 0) cut += volume;
     else fill += volume;
   };
 
@@ -219,12 +221,12 @@ export function roadEarthworks(
         at the crossing and measure each triangle.
       */
       const crossing = start / (start - end);
-      add(start / 2, crossing * run);
-      add(end / 2, (1 - crossing) * run);
+      add(start, 0, crossing * run);
+      add(0, end, (1 - crossing) * run);
       continue;
     }
 
-    add((start + end) / 2, run);
+    add(start, end, run);
   }
 
   return { cut, fill };
@@ -241,5 +243,5 @@ export function earthworksBetween(
 ): Map<string, Earthworks> {
   const old = new Map(before.map(r => [r.road.id, r.path]));
   return new Map(after.map(({ road, path }) =>
-    [road.id, roadEarthworks(old.get(road.id) ?? path, path, ROAD_WIDTH[road.type])]));
+    [road.id, roadEarthworks(old.get(road.id) ?? path, path, corridorSection(road.type).width)]));
 }

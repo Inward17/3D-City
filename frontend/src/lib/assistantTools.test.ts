@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from 'vitest';
 // The Python service's source, as text, via Vite - no Node APIs in an app test.
 import backendSource from '../../../backend/app/services/assistant.py?raw';
@@ -171,7 +172,7 @@ describe('remove_building', () => {
   it('asks first, and does nothing when the answer is no', async () => {
     let asked = '';
     const outcome = await runTool('remove_building', { building_id: target.id }, {
-      confirm: async q => { asked = q; return false; }
+      confirm: async q => { asked = q.question; return false; }
     });
 
     expect(asked).toContain(target.name);
@@ -207,6 +208,17 @@ describe('the rest of the plan controls', () => {
     expect(useCityStore.getState().gradedRoads).toContain(id);
     expect(parse(outcome.content).earthworks[0]).toMatchObject({ roadId: id, cutM3: expect.any(Number), fillM3: expect.any(Number) });
     expect((await runTool('regrade_roads', { road_ids: ['nope'] }, yes)).isError).toBe(true);
+  });
+
+  it('leaves crossings and grades alone when the person says no', async () => {
+    const [crossing] = parse((await runTool('get_crossings', {}, yes)).content);
+    const styles = useCityStore.getState().crossingStyles;
+    const graded = useCityStore.getState().gradedRoads;
+    const bridge = await runTool('set_crossing_style', { crossing_key: crossing.key, style: 'bridge' }, no);
+    const regrade = await runTool('regrade_roads', { road_ids: [cityPlanningData.roads[1].id] }, no);
+    expect([bridge.change, regrade.change]).toEqual([undefined, undefined]);
+    expect(useCityStore.getState().crossingStyles).toBe(styles);
+    expect(useCityStore.getState().gradedRoads).toBe(graded);
   });
 
   it('sets the scene conditions within their ranges', async () => {

@@ -71,7 +71,7 @@ export function personGeometry(): THREE.BufferGeometry {
       piece(ball(0.044, 0.005, 0.845, side * 0.235, 0.9, 1.35, 0.7), 'skin', arm)
     );
   }
-  const merged = mergeGeometries(parts)!;
+  const merged = mergeGeometries(parts);
   parts.forEach(p => p.dispose());
   return merged;
 }

@@ -17,6 +17,12 @@ export const mirrorUniforms = {
   uMirrorOn: { value: 0 }
 };
 
+/**
+ * Things too fine to make out in moving water, left out of the picture. The
+ * grass alone is as much work as the rest of the city.
+ */
+export const notMirrored = new Set<THREE.Object3D>();
+
 /** Beyond this the reflection is a few pixels tall and not worth a second look. */
 const REACH = 1100;
 
@@ -55,9 +61,10 @@ export class WaterMirror {
     this.reflector.position.set(camera.position.x, level, camera.position.z);
     this.reflector.updateMatrixWorld();
     // The water would otherwise be reading the picture while it is being drawn.
-    water.visible = false;
+    const hidden = [water, ...notMirrored].filter(o => o.visible);
+    for (const o of hidden) o.visible = false;
     this.reflector.onBeforeRender(gl, scene, camera, this.reflector.geometry, this.reflector.material as THREE.Material, null!);
-    water.visible = true;
+    for (const o of hidden) o.visible = true;
     // The helper works in the plane's own coordinates; the shader has world ones.
     const { textureMatrix } = (this.reflector.material as THREE.ShaderMaterial).uniforms;
     mirrorUniforms.uMirrorMatrix.value.copy(textureMatrix.value)

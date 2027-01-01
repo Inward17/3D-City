@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useParams, useNavigate } from 'react-router';
+import { Link, useParams, useNavigate } from 'react-router';
 import { CityScene } from './CityScene';
 import { CityControls } from './CityControls';
 import { AddMenu } from './AddMenu';
@@ -25,16 +25,20 @@ import { useTerrainLoader } from '../hooks/useTerrainLoader';
 import { useWater } from '../hooks/useWater';
 import { TerrainPanel } from './TerrainPanel';
 import { ScenarioPanel } from './ScenarioPanel';
+import { useShallow } from 'zustand/react/shallow';
 import { notSaved, useCityStore } from '../store/cityStore';
 import { savePlanFile } from '../lib/savePlanFile';
 import { ErrorBoundary } from './ErrorBoundary';
+import { onOtherTab } from '../lib/localRepo';
 import { formatSite } from '../utils/formatSite';
 import { selectVisibleCity } from '../utils/selectVisibleCity';
 
 export function CityViewer() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { projects, fetchProjects, updateProject } = useProjectStore();
+  const { projects, unopenable, fetchProjects, updateProject } = useProjectStore();
+  /** Every project here has been read, so one that is missing is not coming. */
+  const [looked, setLooked] = useState(false);
   const {
     locations: userLocations,
     roads: userRoads,
@@ -46,7 +50,12 @@ export function CityViewer() {
     showIntersections,
     setShowIntersections,
     saveProblem
-  } = useCityStore();
+  } = useCityStore(useShallow(s => ({
+    locations: s.locations, roads: s.roads, fetchProjectData: s.fetchProjectData, loading: s.loading,
+    selectedLocation: s.selectedLocation, showGeoMap: s.showGeoMap, setActiveSectors: s.setActiveSectors,
+    showIntersections: s.showIntersections, setShowIntersections: s.setShowIntersections,
+    saveProblem: s.saveProblem
+  })));
   const [showSectorPanel, setShowSectorPanel] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [mobileControls, setMobileControls] = useState(false);
@@ -67,7 +76,7 @@ export function CityViewer() {
     Owned here rather than by the panel, so closing the panel does not end
     the conversation - and a turn already running finishes in the background.
   */
-  const assistant = useAssistant();
+  const assistant = useAssistant(id);
 
   const [showComments, setShowComments] = useState(false);
   const [commentsLocationId, setCommentsLocationId] = useState<string | null>(null);
@@ -89,14 +98,20 @@ export function CityViewer() {
 
   // Initial data fetching
   useEffect(() => {
-    fetchProjects();
+    fetchProjects().catch(error => console.error('Projects could not be read:', error)).finally(() => setLooked(true));
   }, [fetchProjects]);
+
+  // Changed in another tab: read it again, or the next change made here would
+  // put back what this tab remembers.
+  useEffect(() => onOtherTab(changed => {
+    if (changed === id) fetchProjects().catch(notSaved);
+  }), [id, fetchProjects]);
 
   // Refetch when the sector selection changes too: newly activated sectors need
   // their template buildings materialised into storage before they can render.
   useEffect(() => {
     if (id && project) {
-      fetchProjectData(id, project.model_type, project.sectors || []);
+      void fetchProjectData(id, project.model_type, project.sectors || []);
     }
   }, [id, project, fetchProjectData]);
 
@@ -143,6 +158,20 @@ export function CityViewer() {
     const visible = selectVisibleCity(userLocations, userRoads, activeSectors);
     return { combinedLocations: visible.locations, combinedRoads: visible.roads };
   }, [project, userLocations, userRoads, activeSectors]);
+
+  if (!project && looked) {
+    const reason = unopenable.find(p => p.id === id)?.reason;
+    return (
+      <div className="grid min-h-screen place-content-center justify-items-center gap-4 px-6 text-center">
+        <h1 className="page-title">{reason ? 'This project cannot be opened' : 'Project not found'}</h1>
+        <p className="max-w-md text-sm leading-relaxed text-[var(--muted)]">
+          {reason ? `It was made by another version of the planner: ${reason}.`
+            : 'Projects are kept in the browser they were made in. This one is not in this browser, or has been deleted.'}
+        </p>
+        <Link to="/projects" className="btn-primary">All projects</Link>
+      </div>
+    );
+  }
 
   // Wait for the ground too: laying the city out on one landscape and then
   // moving it to another costs twice the work and looks like a fault.
@@ -231,6 +260,7 @@ export function CityViewer() {
             </button>
             <button
               onClick={() => setShowAnalytics(!showAnalytics)}
+              aria-pressed={showAnalytics}
               className={`btn-ghost ${showAnalytics ? 'btn-ghost-active' : ''}`}
             >
               <BarChart3 className="h-4 w-4" />
@@ -247,6 +277,7 @@ export function CityViewer() {
             )}
             <button
               onClick={() => { setShowIntersections(!showIntersections); setShowSectorPanel(false); setShowAssistant(false); setShowChecks(false); }}
+              aria-pressed={showIntersections}
               className={`btn-ghost ${showIntersections ? 'btn-ghost-active' : ''}`}
             >
               <GitFork className="h-4 w-4" />
@@ -268,6 +299,7 @@ export function CityViewer() {
             </button>
             <button
               onClick={() => { setShowSectorPanel(!showSectorPanel); setShowIntersections(false); setShowAssistant(false); setShowChecks(false); }}
+              aria-pressed={showSectorPanel}
               className={`btn-ghost ${showSectorPanel ? 'btn-ghost-active' : ''}`}
             >
               <Layers className="h-4 w-4" />
@@ -373,7 +405,7 @@ export function CityViewer() {
                     onChange={handleSectorChange}
                   />
                   <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                    New buildings you place adopt the first active sector.
+                    A building you place joins the sector that suits it, or else the first one switched on.
                   </p>
                 </div>
               ) : (
@@ -383,7 +415,6 @@ export function CityViewer() {
                 <MiniMap
                   locations={combinedLocations}
                   roads={combinedRoads}
-                  viewPosition={[0, 20, 0]}
                 />
               </div>
             </aside>
@@ -443,6 +474,8 @@ export function CityViewer() {
       {/* Comments Modal */}
       {showComments && commentsLocationId && selectedLocation && (
         <LocationComments
+          key={commentsLocationId}
+          projectId={project.id}
           locationId={commentsLocationId}
           locationName={selectedLocation.name}
           onClose={() => {

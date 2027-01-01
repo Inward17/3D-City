@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, AlertTriangle } from 'lucide-react';
 import { useCityStore } from '../store/cityStore';
 import { useRoadNetwork } from '../hooks/useRoadNetwork';
+import { useVisibleCity } from '../hooks/useVisibleCity';
 import { maxDimensionsFor, MIN_BUILDING_GAP } from '../utils/buildingCollision';
 import { maxBuildableSize } from '../utils/roadNetwork';
 import { Location, RoofStyle } from '../types/city';
@@ -12,6 +13,8 @@ import {
 } from '../utils/buildingDimensions';
 import { buildingCapacity, derivedCapacity } from '../utils/cityMetrics';
 import { PAVEMENT_WIDTH } from '../utils/scale';
+
+const MOST_PEOPLE = 100_000;
 
 const PALETTE = [
   '#60a5fa', '#38bdf8', '#34d399', '#a3e635',
@@ -43,21 +46,31 @@ function Slider({
   onChange: (v: number) => void;
 }) {
   /*
-    The handle moves at once and the city follows when the browser is next
-    free. Rebuilding a city of 600 buildings takes longer than the gap between
-    two steps, and doing it for every step left the slider seconds behind.
+    The handle moves at once and the city follows when it is let go, or rests.
+    Any change to a building means its plot, its streets and the picture of the
+    ground are all made again, which no computer does at every step of a drag.
   */
   const [moved, setMoved] = useState<number | null>(null);
-  const waiting = useRef(0);
+  const waiting = useRef<{ timer: number; finish: () => void } | null>(null);
   const shown = moved ?? value;
+  const settle = () => {
+    const left = waiting.current;
+    if (!left) return;
+    window.clearTimeout(left.timer);
+    waiting.current = null;
+    left.finish();
+  };
   const move = (v: number) => {
     setMoved(v);
-    window.clearTimeout(waiting.current);
-    waiting.current = window.setTimeout(() => {
+    window.clearTimeout(waiting.current?.timer);
+    const finish = () => {
       onChange(v);
       setMoved(null);
-    });
+    };
+    waiting.current = { timer: window.setTimeout(settle, 250), finish };
   };
+  // Closing the panel straight after a drag must not lose it.
+  useEffect(() => () => settle(), []);
 
   return (
     <div>
@@ -74,8 +87,11 @@ function Slider({
         step={step}
         value={shown}
         onChange={(e) => move(parseFloat(e.target.value))}
+        onPointerUp={settle}
+        onKeyUp={settle}
         className="slider w-full cursor-pointer"
         aria-label={label}
+        aria-valuetext={`${shown}${suffix}`}
       />
     </div>
   );
@@ -84,44 +100,12 @@ function Slider({
 export function BuildingDesigner({ location }: { location: Location }) {
   const updateLocationDesign = useCityStore(s => s.updateLocationDesign);
   const locations = useCityStore(s => s.locations);
-  const roads = useCityStore(s => s.roads);
-
-  const crossingStyles = useCityStore(s => s.crossingStyles);
-  const network = useRoadNetwork(locations, roads);
+  const visible = useVisibleCity();
+  const network = useRoadNetwork(visible.locations, visible.roads);
   const dims = getEffectiveDimensions(location);
 
-  /*
-    What everything *else* looks like. Resizing this building changes the
-    `locations` array identity every tick, but only the other buildings can
-    move this building's limits, so the caps below key off this instead.
-  */
-  const othersKey = useMemo(
-    () => locations
-      .filter(l => l.id !== location.id)
-      .map(l => `${l.id}@${l.position[0]},${l.position[2]}:${l.design?.width ?? ''}x${l.design?.depth ?? ''}/${l.design?.angle ?? ''}`)
-      .join('|'),
-    [locations, location.id]
-  );
-
-  /*
-    Solving the buildable size measures against every street, so it is kept
-    off the drag path. Each axis' cap depends on the *other* axis and never
-    on itself, so dragging Width re-solves only Depth's cap — the slider you are
-    holding never moves underneath you.
-  */
-  /* eslint-disable react-hooks/exhaustive-deps -- deps are deliberately narrower
-     than the closure: see the two comments above. */
-  const maxWidth = useMemo(
-    () => maxBuildableSize(location, locations, network).width,
-    [location.id, dims.depth, dims.angle, othersKey, roads, crossingStyles]
-  );
-  const maxDepth = useMemo(
-    () => maxBuildableSize(location, locations, network).depth,
-    [location.id, dims.width, dims.angle, othersKey, roads, crossingStyles]
-  );
-  /* eslint-enable react-hooks/exhaustive-deps */
-
-  const fit = { width: maxWidth, depth: maxDepth };
+  // The streets on screen, but every building: a hidden one is still in the way.
+  const fit = useMemo(() => maxBuildableSize(location, locations, network), [location, locations, network]);
 
   // Parks have no facade to design; the editor is only offered for buildings.
   if (location.type === 'Park') {
@@ -211,6 +195,7 @@ export function BuildingDesigner({ location }: { location: Location }) {
               key={id}
               type="button"
               onClick={() => updateLocationDesign(location.id, { roof: id })}
+              aria-pressed={roof === id}
               className={`segment-item flex-1 justify-center ${
                 roof === id ? 'segment-item-active' : ''
               }`}
@@ -232,6 +217,7 @@ export function BuildingDesigner({ location }: { location: Location }) {
               type="button"
               onClick={() => updateLocationDesign(location.id, { color })}
               aria-label={`Set facade ${color}`}
+              aria-pressed={activeColor.toLowerCase() === color}
               className={`h-6 w-6 rounded-md ring-offset-1 transition-opacity hover:opacity-80
                           dark:ring-offset-slate-900 ${
                 activeColor.toLowerCase() === color
@@ -256,15 +242,21 @@ export function BuildingDesigner({ location }: { location: Location }) {
         </div>
 
         <div className="flex items-center gap-2">
+          {/* Written down when it is finished, or emptying the box to type a
+              new figure would put the old one straight back. */}
           <input
+            key={capacity}
             type="number"
             min={0}
-            max={100000}
-            value={capacity}
-            onChange={(e) => {
+            max={MOST_PEOPLE}
+            defaultValue={capacity}
+            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+            onBlur={(e) => {
               const v = parseInt(e.target.value, 10);
-              updateLocationDesign(location.id, {
-                population: Number.isFinite(v) ? Math.max(0, v) : undefined
+              if (v === capacity) return;
+              if (!Number.isFinite(v) && !isOverridden) e.target.value = String(capacity);
+              else updateLocationDesign(location.id, {
+                population: Number.isFinite(v) ? Math.min(MOST_PEOPLE, Math.max(0, v)) : undefined
               });
             }}
             className="w-full rounded-md border border-slate-200 bg-white px-2 py-1 text-sm
@@ -294,6 +286,7 @@ export function BuildingDesigner({ location }: { location: Location }) {
             width: undefined,
             depth: undefined,
             floors: undefined,
+            angle: undefined,
             color: undefined,
             roof: undefined,
             population: undefined

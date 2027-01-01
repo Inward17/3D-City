@@ -18,7 +18,7 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 
 - [What it does](#what-it-does)
 - [Quick start](#quick-start)
-- [What needs the local server](#what-needs-the-local-server)
+- [What runs where](#what-runs-where)
 - [Configuration](#configuration)
 - [Accessibility](#accessibility)
 - [How it works](#how-it-works)
@@ -85,7 +85,7 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 **Versions, files and assistant**
 - Save a version, change one thing, and compare travel time, floor area and earthworks. Restore any version, or duplicate the project.
 - Export a plan to a file and open it in another browser.
-- A planning assistant (Claude), available on request, works through the same tools you do: add a building, find the steepest streets, compare junction styles. It asks before removing anything.
+- A planning assistant (Claude), available on request, works through the same tools you do: add a building, find the steepest streets, compare junction styles. It asks before it changes or removes anything already built, and its changes to streets and junctions can be undone.
 
 ---
 
@@ -107,7 +107,7 @@ To turn on the planning assistant, put `ANTHROPIC_API_KEY=...` in a `.env` file 
 
 ### Without Docker
 
-Requirements: **Node.js 22.13+**. For the planning assistant, **Python 3.11+** as well.
+Requirements: **Node.js 22.13+**. For the planning assistant, **Python 3.13** as well.
 
 ```bash
 git clone https://github.com/Inward17/3D-City.git
@@ -135,17 +135,9 @@ It listens on <http://localhost:8000>, with API docs at <http://localhost:8000/d
 
 ## What runs where
 
-Everything but the planning assistant runs in the browser: the 3D view, layout, traffic, grading, sun, zoning, versions and plan files. The browser fetches three things itself, with no key: map tiles and rivers from OpenFreeMap, elevation from AWS Terrain Tiles, and streets and buildings from the Overpass API when you import them.
+Everything but the planning assistant runs in the browser: the 3D view, layout, traffic, grading, sun, zoning, versions and plan files. The browser fetches four things itself, with no key: map tiles and rivers from OpenFreeMap, elevation from AWS Terrain Tiles, streets and buildings from the Overpass API when you import them, and the typefaces from Google Fonts. Each of those services sees the visitor's IP address, and the first three the area asked about.
 
 The assistant needs the Python server in `backend/`, because it holds the API key. A site built without `VITE_API_BASE` shows a contact link in its place. The server also still has terrain, scenario and import endpoints, which the front end no longer uses.
-
----|---|
-| Measured elevation | `POST /api/v1/scenarios/{id}/terrain/ingest` |
-| OpenStreetMap import | `POST /api/v1/scenarios/{id}/osm/import` |
-| Saved and forked scenarios, comparison | `/api/v1/scenarios` |
-| Planning assistant | `/api/v1/assistant` |
-
-The live demo has no server behind it, so these are unavailable there.
 
 ---
 
@@ -184,7 +176,8 @@ What is in place:
 - Labels on icon-only buttons for screen readers.
 - A skip-to-content link on the landing page.
 - The landing page's animated site plan stops when the system asks for reduced motion, and pauses whenever it is off screen.
-- The comments dialog closes with Escape and is announced as a dialog.
+- Dialogs hold the focus, close with Escape and are announced as dialogs.
+- Buttons that switch something on say whether it is on.
 - Layouts reflow to a single column at phone width with no sideways scrolling.
 
 Known gaps:
@@ -258,7 +251,8 @@ npm test                  # Vitest
 npm run test:coverage
 
 cd ../backend
-pytest                    # local server
+pip install --require-hashes -r requirements-dev.txt
+pytest                    # local server; add -m network for the tests that use public services
 ```
 
 Notable suites:
@@ -287,7 +281,7 @@ Notable suites:
 - Free elevation has about 30 m between samples over India: right for the slope across a site, too coarse for a kerb or a drain. An uploaded survey is averaged to the 10 m the ground is drawn at (20 m on a ward), so it gives true slopes and levels, not kerbs. It stays in the browser: an exported or copied plan does not carry it.
 - The map says where water is, not how deep. River depth, bank height and bridge clearance are assumed, so this is not a flood model.
 - The zoning rules are a generic code, not any city's regulations.
-- The road checks use the codes' limits for flat ground and treat Main as a sub-arterial, Secondary as a collector and Local as a local street. Slopes are averaged over 40 m. Medians, camber, banking, sight distance, crests and dips, and cycle tracks are not checked.
+- The road checks use the codes' limits for flat ground and treat Main as a sub-arterial, Secondary as a collector and Local as a local street. Slopes are averaged over 40 m. Medians, camber and cycle tracks are not checked.
 - A ward is heavy. With 1,000 streets and 10,000 buildings it takes about 25 seconds to load fully, and each street edit is followed by several seconds of pauses. On a site of more than 400 streets, the earthworks for regrading are not costed in advance. Far from the camera, buildings lose their window frames, trees become plain shapes, and vehicles and people are placed only near where you look.
 - Projects live in the browser's storage. Clearing site data clears them too, so export the ones that matter.
 - A map import is a starting point: streets that would put two junctions within 30 m are left out, which costs an old town about a quarter of its street length and a grid city next to nothing. At most 100 streets and the 600 largest buildings are kept for a district, 400 and 5,000 for a neighbourhood, 1,500 and 15,000 for a ward, and each building is drawn as the rectangle that fits it best, turned the way it really stands.
@@ -321,7 +315,7 @@ Every push to `main` is then checked, and goes live only if everything passes. S
 
 1. Fork the repository and create a branch: `git checkout -b feat/your-change`
 2. In `frontend/`, run `npm run typecheck`, `npm run lint` and `npm test`; in `backend/`, run `pytest`.
-3. Open a pull request describing what changed and why.
+3. Open a pull request describing what changed and why. GitHub runs the same checks on it.
 
 ---
 

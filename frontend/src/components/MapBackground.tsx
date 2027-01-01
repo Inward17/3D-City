@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { addAfterEffect } from '@react-three/fiber';
 import * as THREE from 'three';
 import Map, { AttributionControl, MapRef } from 'react-map-gl/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -19,9 +20,7 @@ export function MapBackground() {
     const map = useRef<MapRef>(null);
 
     useEffect(() => {
-        let frame = 0;
         const follow = () => {
-            frame = requestAnimationFrame(follow);
             const { camera, controls } = useCityStore.getState().cameraState;
             const view = map.current?.getMap();
             if (!view || !(camera instanceof THREE.PerspectiveCamera) || !controls) return;
@@ -31,8 +30,8 @@ export function MapBackground() {
                 view.getContainer().clientHeight, { latitude, longitude }
             ));
         };
-        follow();
-        return () => cancelAnimationFrame(frame);
+        // Straight after each frame of the scene, so the two never part.
+        return addAfterEffect(follow);
     }, [latitude, longitude]);
 
     return (

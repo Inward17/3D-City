@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  summarise, compareScenarios, isImprovement, totalFloorArea
+  summarise, compareScenarios, isImprovement
 } from './scenarioCompare';
 import { Location, Road } from '../types/city';
 import { at, link as street } from './testStreets';
@@ -193,13 +193,31 @@ describe('isImprovement', () => {
   });
 });
 
-describe('totalFloorArea', () => {
-  it('multiplies footprint by storeys', () => {
-    const tower = at('t', 0, 0, { design: { width: 20, depth: 30, floors: 5 } });
-    expect(totalFloorArea([tower])).toBeCloseTo(20 * 30 * 5, 6);
+describe('cutting part of a city off', () => {
+  /** A street with four buildings on it, and a second one across it with two more. */
+  const city = (joined: boolean) => {
+    const locations = [
+      at('a', -250, 20), at('b', -100, 20), at('c', 100, 20), at('d', 250, 20), at('p', 20, 300), at('q', 20, 400),
+      at('w', -300, 0), at('e', 300, 0), at('n', 0, joined ? 0 : 200), at('s', 0, 500)
+    ];
+    const roads = [link('we', 'w', 'e'), link('ns', 'n', 's')];
+    return summarise(locations.slice(0, 6), roads);
+  };
+
+  it('is counted, and its missing traffic is not called an improvement', () => {
+    const [whole, cut] = [city(true), city(false)];
+    expect([whole.cutOff, whole.unservedTrips]).toEqual([0, 0]);
+    expect(cut.cutOff).toBe(2);
+    expect(cut.unservedTrips).toBeGreaterThan(0);
+    expect(cut.vehicleHours).toBeLessThan(whole.vehicleHours);
+
+    const verdict = Object.fromEntries(compareScenarios(whole, cut).map(c => [c.key, isImprovement(c)]));
+    expect(verdict).toMatchObject({ vehicleHours: null, vehicleKm: null, cutOff: false, unservedTrips: false });
   });
 
-  it('is zero for no buildings', () => {
-    expect(totalFloorArea([])).toBe(0);
+  it('a park adds no floorspace', () => {
+    const { locations, roads } = town();
+    const green = at('park', 40, 40, { type: 'Park', zone: 'green' });
+    expect(summarise([...locations, green], roads).floorArea).toBe(summarise(locations, roads).floorArea);
   });
 });

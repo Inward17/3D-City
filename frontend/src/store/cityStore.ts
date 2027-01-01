@@ -62,6 +62,19 @@ const BUILDING_TYPE_COLORS: Partial<Record<Location['type'], string>> = {
   Park: '#4ade80'
 };
 
+/** Where each kind of building belongs, the likeliest first. */
+const ZONES_FOR: Partial<Record<Location['type'], ZoneType[]>> = {
+  Hospital: ['healthcare', 'clinic'],
+  School: ['education', 'research'],
+  Library: ['education', 'research', 'government'],
+  Museum: ['education', 'government', 'commercial'],
+  Hotel: ['commercial', 'conference'],
+  Restaurant: ['commercial', 'cafeteria'],
+  Cafe: ['commercial', 'cafeteria'],
+  Shop: ['commercial'],
+  Park: ['green', 'residential']
+};
+
 export type GraphicsQuality = 'high' | 'low';
 export type WaterStatus = 'generated' | 'loading' | 'mapped' | 'none' | 'unreachable';
 
@@ -253,7 +266,7 @@ interface CityStore {
   // Camera controls state
   cameraState: CameraState;
   cameraController: CameraController | null;
-  setCameraRefs: (camera: THREE.Camera, controls: OrbitControls) => void;
+  setCameraRefs: (camera: THREE.Camera | null, controls: OrbitControls | null) => void;
   registerCameraController: (controller: CameraController | null) => void;
   setCameraTransitioning: (isAnimating: boolean) => void;
   animateToPreset: (preset: CameraPreset) => void;
@@ -366,25 +379,15 @@ export const useCityStore = create<CityStore>((set, get) => ({
     set({ selectedCrossing: key, ...(key ? { ...NO_ROAD, selectedLocation: null } : {}) }),
 
   setCrossingStyle: (key, style) => {
-    const { crossingStyles, currentProjectId } = get();
-    const next = { ...crossingStyles, [key]: style };
-    // Undoing an older change to the streets would take this choice back too.
-    set({ crossingStyles: next, streetHistory: [] });
-
-    if (!currentProjectId) return;
-    void localRepo
-      .setCrossingStyles(currentProjectId, next)
-      .catch(notSaved);
+    const { roads, crossingStyles, gradedRoads } = get();
+    remember();
+    putStreets({ roads, crossingStyles: { ...crossingStyles, [key]: style }, gradedRoads });
   },
 
-  setGradedRoads: (roadIds) => {
-    const { currentProjectId } = get();
-    set({ gradedRoads: roadIds, streetHistory: [] });
-
-    if (!currentProjectId) return;
-    void localRepo
-      .setGradedRoads(currentProjectId, roadIds)
-      .catch(notSaved);
+  setGradedRoads: (gradedRoads) => {
+    const { roads, crossingStyles } = get();
+    remember();
+    putStreets({ roads, crossingStyles, gradedRoads });
   },
 
   // Camera controls state
@@ -464,10 +467,17 @@ export const useCityStore = create<CityStore>((set, get) => ({
   ) => {
     // Reading the open project again must not count as loading: the viewer would
     // take the scene down and build it all again, camera and messages included.
-    set(s => ({
-      loading: s.loading || s.currentProjectId !== projectId, currentProjectId: projectId,
-      saveProblem: s.currentProjectId === projectId ? s.saveProblem : null
-    }));
+    if (get().currentProjectId !== projectId) {
+      // Nothing of the last project comes along: not its city, nor what was
+      // selected in it, nor a street half drawn.
+      set({
+        loading: true, currentProjectId: projectId, saveProblem: null, locations: [], roads: [], streetHistory: [],
+        selectedLocation: null, selectedCrossing: null, isPlacingBuilding: false, buildingTypeToPlace: null,
+        isPlacingRoute: false, routePoints: [], routeProblem: null, ...NO_ROAD
+      });
+    }
+    // Another may have been opened by the time this one has been read.
+    const left = () => get().currentProjectId !== projectId;
     try {
       // Materialise any active sector's template buildings into storage, so
       // everything on screen has a real, stable id.
@@ -476,7 +486,12 @@ export const useCityStore = create<CityStore>((set, get) => ({
         : await localRepo.getCityData(projectId);
       const crossingStyles = await localRepo.getCrossingStyles(projectId);
       const gradedRoads = await localRepo.getGradedRoads(projectId);
-      set({ locations, roads, crossingStyles, gradedRoads, selectedCrossing: null, streetHistory: [], ...NO_ROAD });
+      if (left()) return;
+      const { selectedLocation } = get();
+      set({
+        locations, roads, crossingStyles, gradedRoads, selectedCrossing: null, streetHistory: [], ...NO_ROAD,
+        selectedLocation: locations.find(l => l.id === selectedLocation?.id) ?? null
+      });
 
       /*
         Adopt the site's real latitude, so the sun follows the path it takes
@@ -484,17 +499,19 @@ export const useCityStore = create<CityStore>((set, get) => ({
         had ever read them.
       */
       const project = (await localRepo.listProjects()).find(p => p.id === projectId);
+      if (left()) return;
       if (project?.center_lat != null) get().setLatitude(project.center_lat);
       if (project?.center_lng != null) get().setLongitude(project.center_lng);
     } catch (error) {
       console.error('Error loading project data:', error);
+      if (left()) return;
       // With no project to save to, what is on screen cannot replace what could not be read.
       set({
         currentProjectId: null, locations: [], roads: [],
         saveProblem: 'This project could not be read, so nothing here will be saved. Reload the page to try again.'
       });
     } finally {
-      set({ loading: false });
+      if (!left() || get().currentProjectId === null) set({ loading: false });
     }
   },
 
@@ -509,8 +526,10 @@ export const useCityStore = create<CityStore>((set, get) => ({
 
     // The viewer only renders locations whose zone is in the active sector set,
     // so a zone-less building would be placed and then immediately filtered out
-    // of the scene. Adopt the first active sector by default.
-    const zone = (activeSectors[0] as ZoneType | undefined) ?? undefined;
+    // of the scene. Of the sectors in view it takes the one that suits it, or
+    // the first: a school does not belong to the industrial estate.
+    const zone = (ZONES_FOR[buildingTypeToPlace]?.find(z => activeSectors.includes(z))
+      ?? activeSectors[0]) as ZoneType | undefined;
 
     const draft: Omit<Location, 'id'> = {
       name,
@@ -536,7 +555,8 @@ export const useCityStore = create<CityStore>((set, get) => ({
       }
     }
 
-    set({ locations: [...locations, created] });
+    // The plan as it is now: more may have been built while this was being saved.
+    if (get().currentProjectId === currentProjectId) set(s => ({ locations: [...s.locations, created] }));
   },
 
   removeLocation: async (locationId: string) => {
@@ -575,19 +595,24 @@ export const useCityStore = create<CityStore>((set, get) => ({
     const nextDesign = { ...target.design, ...design };
     const updated = { ...target, design: nextDesign };
     const land = streetKeepOuts(roads);
+    let standing = target;
+    if ('angle' in design && (design.angle ?? 0) !== (target.design?.angle ?? 0)) {
+      const turned = { ...target, design: { ...target.design, angle: design.angle } };
+      const [before, after] = [footprintOf(target), footprintOf(turned)];
+      const runsInto = locations.some(l => l.id !== locationId && [undefined, 0].some(gap =>
+        footprintsIntersect(after, footprintOf(l), gap) && !footprintsIntersect(before, footprintOf(l), gap)));
+      if (!runsInto && !(buildingOn(land, [turned]) && !buildingOn(land, [target]))) standing = turned;
+      // No room to turn: then only whatever else was asked for.
+      else if (Object.keys(design).length === 1) return;
+      else nextDesign.angle = target.design?.angle;
+    }
     if ('width' in design || 'depth' in design) {
       // Of the size it will be drawn: clearing a size goes back to the type's own.
       const wanted = getEffectiveDimensions(updated);
-      const fitted = clampDesignToNeighbours(target, locations, wanted, land);
+      const fitted = clampDesignToNeighbours(standing, locations, wanted, land);
       for (const axis of ['width', 'depth'] as const) {
         if (axis in design && fitted[axis] < wanted[axis]) nextDesign[axis] = fitted[axis];
       }
-    }
-    if (design.angle != null) {
-      const [before, after] = [footprintOf(target), footprintOf(updated)];
-      const runsInto = locations.some(l => l.id !== locationId && [undefined, 0].some(gap =>
-        footprintsIntersect(after, footprintOf(l), gap) && !footprintsIntersect(before, footprintOf(l), gap)));
-      if (runsInto || (buildingOn(land, [updated]) && !buildingOn(land, [target]))) return;
     }
 
     // Update state synchronously so the scene and the analytics respond as the
@@ -722,6 +747,14 @@ function putStreets(streets: Pick<StreetSnapshot, 'roads' | 'crossingStyles' | '
     .catch(notSaved);
 }
 
+/** Keep the streets as they are now, to come back to. */
+function remember() {
+  const { locations, roads, crossingStyles, gradedRoads, streetHistory } = useCityStore.getState();
+  useCityStore.setState({
+    streetHistory: [...streetHistory, { locations, roads, crossingStyles, gradedRoads }].slice(-HISTORY)
+  });
+}
+
 /**
  * The one way the streets change once a project is open, so that every change
  * can be undone and none loses what was chosen for a junction.
@@ -729,10 +762,8 @@ function putStreets(streets: Pick<StreetSnapshot, 'roads' | 'crossingStyles' | '
  * @param origin the street each new one was part of; see carryStyles.
  */
 function changeStreets(roads: Road[], graded?: string[], origin?: Record<string, string>) {
-  const { locations, roads: before, crossingStyles, gradedRoads, streetHistory } = useCityStore.getState();
-  useCityStore.setState({
-    streetHistory: [...streetHistory, { locations, roads: before, crossingStyles, gradedRoads }].slice(-HISTORY)
-  });
+  const { roads: before, crossingStyles, gradedRoads } = useCityStore.getState();
+  remember();
   putStreets({
     roads,
     crossingStyles: carryStyles(before, roads, crossingStyles, origin),

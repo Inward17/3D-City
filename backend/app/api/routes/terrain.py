@@ -13,8 +13,9 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.api.routes.scenarios import ScenarioId
 from app.core.config import settings
-from app.db.relational import get_session
+from app.db.relational import SessionLocal, get_session
 from app.db.tables import Scenario
 from app.services import jobs
 from app.services.terrain import heightfield as hf
@@ -38,7 +39,7 @@ class IngestResponse(BaseModel):
 
 @router.post("/{scenario_id}/terrain/ingest", response_model=IngestResponse)
 def ingest_terrain(
-    scenario_id: str,
+    scenario_id: ScenarioId,
     size: int = Query(DEFAULT_SIZE, ge=2, le=2049),
     force: bool = False,
     session: Session = Depends(get_session),
@@ -67,6 +68,10 @@ def ingest_terrain(
             fetch=fetch_tile,
             progress=ctx.progress,
         )
+        # Deleted meanwhile: its file would never be cleared away.
+        with SessionLocal() as check:
+            if check.get(Scenario, scenario_id) is None:
+                raise RuntimeError("scenario disappeared while its ground was being read")
         hf.save(settings.DATA_DIR, scenario_id, heights, meta)
         return {
             "min_elevation": meta.min_elevation,
@@ -82,7 +87,7 @@ def ingest_terrain(
 
 
 @router.get("/{scenario_id}/terrain/meta")
-def terrain_meta(scenario_id: str):
+def terrain_meta(scenario_id: ScenarioId):
     """
     Grid description: where it is, how big, how coarse, and how much relief.
 
@@ -102,7 +107,7 @@ def terrain_meta(scenario_id: str):
 
 
 @router.get("/{scenario_id}/terrain/heightfield")
-def terrain_heightfield(scenario_id: str):
+def terrain_heightfield(scenario_id: ScenarioId):
     """
     The grid itself: `size * size` little-endian float32 metres, row-major.
 

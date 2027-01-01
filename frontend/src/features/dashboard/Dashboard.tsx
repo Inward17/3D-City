@@ -41,7 +41,7 @@ export function Dashboard() {
         </>
       }
     >
-      {openDropdown && <div className="fixed inset-0 z-10" onClick={() => setOpenDropdown(null)} />}
+      {openDropdown && <button type="button" tabIndex={-1} aria-hidden="true" className="fixed inset-0 z-10 cursor-default" onClick={() => setOpenDropdown(null)} />}
 
       <div className="mb-6 flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
         <h1 className="page-title">Projects</h1>

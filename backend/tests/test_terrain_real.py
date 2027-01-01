@@ -10,6 +10,8 @@ import pytest
 from app.services.terrain.fetch import fetch_tile
 from app.services.terrain.heightfield import build_heightfield, METRES_PER_DEGREE_LAT
 
+pytestmark = pytest.mark.network
+
 # Somewhere well-known, its published elevation, and how far off we accept.
 # Tolerances are wide: the source is ~30 m SRTM, and "the elevation of a city"
 # is a range rather than a number.

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { canUndoStreets, useCityStore } from './cityStore';
@@ -110,11 +111,51 @@ describe('addBuilding', () => {
   });
 });
 
+describe('moving between projects', () => {
+  const make = (name: string) =>
+    localRepo.createProject({ name, description: '', model_type: 'planning', sectors: ['commercial'], theme: 'default' });
+
+  it('leaves the last one behind, with what was selected and half drawn in it', async () => {
+    const [a, b] = [await make('A'), await make('B')];
+    await useCityStore.getState().fetchProjectData(a.id);
+    useCityStore.setState({
+      selectedLocation: useCityStore.getState().locations[0], isPlacingRoute: true, routePoints: [[0, 0]]
+    });
+    const slow = useCityStore.getState().fetchProjectData(a.id);
+    const opened = useCityStore.getState().fetchProjectData(b.id);
+    expect(useCityStore.getState()).toMatchObject({ locations: [], selectedLocation: null, isPlacingRoute: false, routePoints: [] });
+    await Promise.all([slow, opened]);
+    const ids = (await localRepo.getCityData(b.id)).locations.map(l => l.id);
+    expect(useCityStore.getState().locations.map(l => l.id)).toEqual(ids);
+    expect(useCityStore.getState().loading).toBe(false);
+  });
+
+  it('keeps what was built while another building was being saved', async () => {
+    const project = await make('C');
+    useCityStore.setState({ currentProjectId: project.id, activeSectors: ['industrial', 'education'], buildingTypeToPlace: 'School' });
+    const saving = useCityStore.getState().addBuilding([400, 0, 400], 'Slow School');
+    useCityStore.setState(s => ({ locations: [...s.locations, loc({ id: 'meanwhile' })] }));
+    await saving;
+    expect(useCityStore.getState().locations.map(l => l.id)).toContain('meanwhile');
+    expect(useCityStore.getState().locations.at(-1)).toMatchObject({ name: 'Slow School', zone: 'education' });
+  });
+});
+
+it('takes back a crossing style and a regrade', () => {
+  const s = useCityStore.getState();
+  s.setCrossingStyle('a~b', 'bridge');
+  s.setGradedRoads(['a']);
+  s.undoStreets();
+  expect(useCityStore.getState()).toMatchObject({ crossingStyles: { 'a~b': 'bridge' }, gradedRoads: [] });
+  s.undoStreets();
+  expect(useCityStore.getState().crossingStyles).toEqual({});
+});
+
 describe('when storage fails', () => {
   beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); });
 
   it('keeps the change on screen and says it was not saved', async () => {
-    vi.spyOn(localRepo, 'setGradedRoads').mockRejectedValue(new Error('No room left.'));
+    vi.spyOn(localRepo, 'setStreets').mockRejectedValue(new Error('No room left.'));
     useCityStore.setState({ currentProjectId: 'p' });
     useCityStore.getState().setGradedRoads(['r']);
     await vi.waitFor(() => expect(useCityStore.getState().saveProblem).toContain('No room left.'));

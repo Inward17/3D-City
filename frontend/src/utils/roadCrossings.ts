@@ -105,6 +105,11 @@ export const ROUNDABOUT_BUILDING_GAP = 3;
  */
 const MIN_ROUNDABOUT_SCALE = 1.0;
 const NATURAL_ROUNDABOUT_SCALE = 1.5;
+/** Across, metres, for one lane in: the least IRC:65-2017 (Table 6.1) allows. */
+export const ONE_LANE_ROUNDABOUT = 28;
+/** Outer radius where there is all the room in the world. */
+const naturalRoundabout = (junctionWidth: number) =>
+  Math.max(junctionWidth * NATURAL_ROUNDABOUT_SCALE, ONE_LANE_ROUNDABOUT / 2);
 
 /**
  * Roundabout geometry, shared by the renderer and the driving line so the
@@ -140,7 +145,7 @@ export interface RoundaboutFit {
  * @param clearance distance from the crossing point to the nearest building
  */
 export function fitRoundabout(junctionWidth: number, clearance: number): RoundaboutFit {
-  const natural = junctionWidth * NATURAL_ROUNDABOUT_SCALE;
+  const natural = naturalRoundabout(junctionWidth);
   const minimum = junctionWidth * MIN_ROUNDABOUT_SCALE;
   const available = clearance - ROUNDABOUT_BUILDING_GAP;
 
@@ -272,7 +277,7 @@ export function findCrossings(
         const fit = fitRoundabout(
           junctionWidth,
           distanceToNearestBuilding(
-            hit.x, hit.y, buildings, junctionWidth * NATURAL_ROUNDABOUT_SCALE + ROUNDABOUT_BUILDING_GAP
+            hit.x, hit.y, buildings, naturalRoundabout(junctionWidth) + ROUNDABOUT_BUILDING_GAP
           )
         );
 

@@ -95,7 +95,7 @@ function canopyGeometry(kind: PlantKind): THREE.BufferGeometry {
   core.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(p.count * 2).fill(0.5), 2));
   parts.push(core);
 
-  const merged = mergeGeometries(parts.map(g => (g.index ? g.toNonIndexed() : g)))!;
+  const merged = mergeGeometries(parts.map(g => (g.index ? g.toNonIndexed() : g)));
   // Light every leaf by where it is in the canopy, and shade it by how deep.
   const position = merged.attributes.position;
   const normal = merged.attributes.normal;
@@ -138,7 +138,7 @@ function trunkGeometry(kind: PlantKind): THREE.BufferGeometry | null {
     bough.translate(0, form.trunk * (0.78 + i * 0.08), 0);
     return bough;
   });
-  const merged = mergeGeometries([trunk, ...boughs])!;
+  const merged = mergeGeometries([trunk, ...boughs]);
   merged.computeVertexNormals();
   return merged;
 }

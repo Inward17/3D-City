@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { buildingCapacity, occupancyFactor, computeCityMetrics } from './cityMetrics';
+import { at, link } from './testStreets';
+import { buildingCapacity, occupancyFactor, computeCityMetrics as measure } from './cityMetrics';
+import { buildRoadNetwork } from './roadNetwork';
 import { Location, Road } from '../types/city';
 
 const loc = (over: Partial<Location> = {}): Location => ({
@@ -95,6 +97,9 @@ describe('buildingCapacity', () => {
   });
 });
 
+const computeCityMetrics = (locations: Location[], roads: Road[], sectors: string[], hour: number) =>
+  measure(locations, roads, sectors, hour, buildRoadNetwork(locations, roads, {}));
+
 describe('computeCityMetrics', () => {
   const locations: Location[] = [
     loc({ id: 'a', type: 'Building', zone: 'commercial', position: [0, 0, 0] }),
@@ -175,4 +180,14 @@ describe('computeCityMetrics', () => {
     expect(m.totals.averageConnectivity).toBe(0);
     expect(m.sectorData).toEqual([]);
   });
+});
+
+it('a building on a street that leads nowhere is not connected', () => {
+  const locations = [
+    at('a', -200, 15), at('b', 0, 15), at('c', 200, 15), at('far', 0, 515),
+    at('w', -300, 0), at('e', 300, 0), at('fw', -100, 500), at('fe', 100, 500)
+  ].slice(0, 4);
+  const m = computeCityMetrics(locations, [link('main', 'w', 'e'), link('lane', 'fw', 'fe')], ['commercial'], 12);
+  expect(m.totals.isolatedBuildings).toBe(1);
+  expect(m.sectorData[0].isolated).toBe(1);
 });

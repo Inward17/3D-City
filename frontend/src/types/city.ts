@@ -1,5 +1,3 @@
-import { Color } from 'three';
-
 /** An [x, y, z] triple, as three.js and R3F expect for positions and scales. */
 export type Vec3 = [number, number, number];
 
@@ -21,39 +19,6 @@ export type ZoneType =
   | 'clinic'
   | 'parking'
   | 'security';
-
-export interface BuildingDensity {
-  current: number;
-  max: number;
-  utilization: number;
-}
-
-export interface TrafficFlow {
-  volume: number;
-  capacity: number;
-  peakHours: number[];
-}
-
-export interface ZoneStatistics {
-  population?: number;
-  employmentRate?: number;
-  trafficDensity: number;
-  buildingDensity: BuildingDensity;
-  averageHeight: number;
-  landValue: number;
-}
-
-export interface SecurityZone {
-  level: 1 | 2 | 3 | 4 | 5;
-  accessPoints: string[];
-  restrictedAreas: string[];
-}
-
-export interface EmployeeAllocation {
-  capacity: number;
-  current: number;
-  departments: string[];
-}
 
 export type RoofStyle = 'flat' | 'pitched' | 'stepped';
 
@@ -89,24 +54,21 @@ export interface BuildingDesign {
   population?: number;
 }
 
+/** Every kind of building there is. */
+export const BUILDING_TYPES = [
+  'Building', 'Hospital', 'School', 'Library', 'Museum', 'Hotel', 'Restaurant', 'Cafe', 'Shop', 'Park'
+] as const;
+
 export interface Location {
   id: string;
   name: string;
-  type: 'Park' | 'Museum' | 'Restaurant' | 'Building' | 'Shop' | 'School' | 'Hospital' | 'Library' | 'Cafe' | 'Hotel';
+  type: typeof BUILDING_TYPES[number];
   position: [number, number, number];
   description: string;
   color?: string;
   zone?: ZoneType;
   /** User customisations from the design editor. */
   design?: BuildingDesign;
-  statistics?: ZoneStatistics;
-  security?: SecurityZone;
-  employees?: EmployeeAllocation;
-  overlay?: {
-    color: Color;
-    opacity: number;
-    height: number;
-  };
 }
 
 /**
@@ -130,22 +92,10 @@ export interface Road {
   /** Length in metres; see streetLength. */
   distance: number;
   type: 'main' | 'secondary' | 'residential';
-  traffic?: TrafficFlow;
 }
 
 export interface CityData {
   locations: Location[];
   roads: Road[];
   modelType?: 'planning' | 'corporate';
-}
-
-export interface ZoneOverlay {
-  id: string;
-  type: ZoneType;
-  color: string;
-  opacity: number;
-  bounds: {
-    min: [number, number];
-    max: [number, number];
-  };
 }

@@ -1,5 +1,8 @@
 import { Location, Road } from '../types/city';
 
+/** The last answer for each list of buildings, so that asking again gives the same array. */
+const known = new WeakMap<Location[], { sectors: string; visible: Location[] }>();
+
 /**
  * Decide what the viewer actually renders for a given sector selection.
  *
@@ -17,9 +20,12 @@ export function selectVisibleCity(
   roads: Road[],
   activeSectors: string[]
 ): { locations: Location[]; roads: Road[] } {
-  const visibleLocations = locations.filter(
-    location => !location.zone || activeSectors.includes(location.zone)
-  );
-
-  return { locations: visibleLocations, roads };
+  const sectors = activeSectors.join();
+  let answer = known.get(locations);
+  if (answer?.sectors !== sectors) {
+    const visible = locations.filter(location => !location.zone || activeSectors.includes(location.zone));
+    answer = { sectors, visible };
+    known.set(locations, answer);
+  }
+  return { locations: answer.visible, roads };
 }

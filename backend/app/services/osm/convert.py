@@ -36,7 +36,9 @@ def project(
     latitude comes out 5% too wide, which is enough to put a road through a
     building.
     """
-    x = math.radians(lng - center_lng) * EARTH_RADIUS * math.cos(math.radians(center_lat))
+    # The short way round, or a neighbour across the date line is a world away.
+    east = (lng - center_lng + 180.0) % 360.0 - 180.0
+    x = math.radians(east) * EARTH_RADIUS * math.cos(math.radians(center_lat))
     north = math.radians(lat - center_lat) * EARTH_RADIUS
     return x, north
 

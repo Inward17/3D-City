@@ -62,7 +62,7 @@ class FakeClient:
         outer = self
 
         class _Messages:
-            def create(self, **kwargs):
+            async def create(self, **kwargs):
                 outer.calls.append(kwargs)
                 if outer._error:
                     raise outer._error
@@ -87,6 +87,7 @@ def _allow_this_client(monkeypatch):
 def fake(monkeypatch):
     client = FakeClient()
     monkeypatch.setattr(assistant, "_client", lambda: client)
+    route._started.clear()
     _allow_this_client(monkeypatch)
     return client
 

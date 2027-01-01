@@ -2,11 +2,13 @@ import { useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import seedrandom from 'seedrandom';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../store/cityStore';
 import { Location } from '../types/city';
 import { getEffectiveDimensions, turned } from '../utils/buildingDimensions';
 import { groundLevelFor } from '../utils/terrain';
 import { useSun } from '../hooks/useSun';
+import { useUnmirrored } from '../hooks/useUnmirrored';
 import { surfaceUniforms } from '../render/surface';
 import { noiseTexture } from '../render/noiseTexture';
 import { surface } from '../render/surface';
@@ -173,9 +175,9 @@ function seeds(count: number, seed: string, repeat = 1): Float32Array {
   return out;
 }
 
-function useDisposable<T extends { dispose(): void }>(make: () => T, key: unknown): T {
-  /* eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for what `make` reads. */
-  const value = useMemo(make, [key]);
+function useDisposable<T extends { dispose(): void }>(make: () => T, ...keys: unknown[]): T {
+  /* eslint-disable-next-line react-hooks/exhaustive-deps -- `keys` stand for what `make` reads. */
+  const value = useMemo(make, keys);
   useEffect(() => () => value.dispose(), [value]);
   return value;
 }
@@ -213,7 +215,7 @@ function Emitters({ kind, sources, each }: { kind: 'steam' | 'spray'; sources: T
     g.setAttribute('aSource', new THREE.BufferAttribute(at, 3));
     g.setAttribute('aSeed', new THREE.BufferAttribute(seeds(count, kind), 3));
     return g;
-  }, sources);
+  }, sources, each);
   const shader = useDisposable(() => material(emitted(kind)), kind);
   if (sources.length === 0) return null;
   return <points geometry={geometry} material={shader} frustumCulled={false} renderOrder={4} />;
@@ -244,22 +246,25 @@ function Fountain({ at }: { at: THREE.Vector3 }) {
 }
 
 export function Weather({ locations }: { locations: Location[] }) {
-  const { weather, graphics } = useCityStore();
+  const { weather, graphics } = useCityStore(useShallow(s => ({
+    weather: s.weather, graphics: s.graphics
+  })));
   const groundEpoch = useCityStore(s => s.groundEpoch);
   const { size, camera } = useThree();
   const { sun } = useSun();
 
   useEffect(() => {
     uniforms.uNoise.value = noiseTexture();
-    uniforms.uSunDirection.value.set(...(sun.direction as [number, number, number])).normalize();
+    uniforms.uSunDirection.value.set(...(sun.direction)).normalize();
     const low = Math.max(0, 1 - sun.elevation / 28);
     uniforms.uSunlight.value.set('#fff3e2').lerp(new THREE.Color('#ff9a4d'), low)
       .multiplyScalar(sun.isUp ? (weather === 'clear' ? 3 : 0.7) : 0.15);
     uniforms.uAmbient.value.set(sun.isUp ? '#8fa3b5' : '#2c3850').multiplyScalar(weather === 'snow' ? 1.1 : 0.85);
   }, [sun, weather]);
 
-  useFrame(() => {
-    uniforms.uPixels.value = (size.height / 2) * camera.projectionMatrix.elements[5];
+  useFrame(({ gl }) => {
+    // Point sizes are in the screen's own pixels, not the page's.
+    uniforms.uPixels.value = gl.getPixelRatio() * (size.height / 2) * camera.projectionMatrix.elements[5];
   });
 
   const fountains = useMemo(
@@ -282,9 +287,10 @@ export function Weather({ locations }: { locations: Location[] }) {
     [locations, groundEpoch]
   );
 
+  const group = useUnmirrored<THREE.Group>();
   const share = graphics === 'high' ? 1 : 0.4;
   return (
-    <group name="particles">
+    <group name="particles" ref={group}>
       {weather === 'rain' && <Rain count={Math.round(14_000 * share)} />}
       {weather === 'snow' && <Grains kind="snow" count={Math.round(16_000 * share)} />}
       {weather === 'clear' && sun.isUp && graphics === 'high' && <Grains kind="dust" count={800} />}

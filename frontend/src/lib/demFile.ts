@@ -116,13 +116,14 @@ export async function readDem(file: Blob, name: string, site: Site): Promise<Dem
   const [across, down] = [window[2] - window[0], window[3] - window[1]];
   const elsewhere = `That file does not cover this project's site (${site.lat.toFixed(4)}, ${site.lng.toFixed(4)}).`;
   if (across <= 0 || down <= 0) throw new Error(elsewhere);
-  if (across * down > MAX_PIXELS) {
+  // A file is unpacked a tile at a time, and some are one tile from edge to edge.
+  if (across * down > MAX_PIXELS || image.getTileWidth() * image.getTileHeight() > MAX_PIXELS) {
     throw new Error('That file is too detailed to open here. Save a copy at 0.5 m or coarser.');
   }
 
   let raster: ArrayLike<number>;
   try {
-    raster = (await image.readRasters({ window, samples: [0], interleave: true })) as unknown as ArrayLike<number>;
+    raster = await image.readRasters({ window, samples: [0], interleave: true });
   } catch {
     throw new Error('That file is damaged, or packed in a way this planner cannot read.');
   }

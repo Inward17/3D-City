@@ -31,6 +31,7 @@ let told: { projectId?: string; status: Status } = { status: { state: 'idle' } }
 const number = (value: number, unit: string) => {
   if (unit === '%') return `${(value * 100).toFixed(0)}%`;
   if (unit === 'km' || unit === 'h' || unit === 'km/h') return value.toFixed(1);
+  if (unit === '/h') return `${Math.round(value).toLocaleString()}/h`;
   if (value >= 10_000) return `${(value / 1000).toFixed(1)}k`;
   return Math.round(value).toLocaleString();
 };
@@ -128,7 +129,7 @@ export function ScenarioPanel() {
 
   const onCopy = () => run('Copying…', async () => {
     const copy = await createProjectWith({ ...projectDetails(project), name: `${project.name} (copy)` }, city);
-    navigate(`/project/${copy}`);
+    void navigate(`/project/${copy}`);
     return 'This is the copy';
   });
 

@@ -2,9 +2,11 @@ import { useMemo } from 'react';
 import {
   Cloud, Snowflake, Sun, Moon, Sunrise, Map, Gauge, Mountain, Leaf, type LucideIcon
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../store/cityStore';
 import { CONGESTION_BANDS } from '../utils/assignment';
-import { sunPosition, dayLength, shadowRatio, KEY_DAYS } from '../utils/solar';
+import { dayLength, shadowRatio, KEY_DAYS } from '../utils/solar';
+import { useSun } from '../hooks/useSun';
 import { computeTrafficDemand } from '../utils/trafficDemand';
 
 const weatherOptions = [
@@ -32,13 +34,17 @@ export function CityControls() {
     trafficRate, setTrafficRate,
     latitude, dayOfYear, setDayOfYear,
     locations, roads
-  } = useCityStore();
+  } = useCityStore(useShallow(s => ({
+    timeOfDay: s.timeOfDay, setTimeOfDay: s.setTimeOfDay, weather: s.weather, setWeather: s.setWeather,
+    showGeoMap: s.showGeoMap, setShowGeoMap: s.setShowGeoMap, showCongestion: s.showCongestion,
+    setShowCongestion: s.setShowCongestion, showContours: s.showContours,
+    setShowContours: s.setShowContours, graphics: s.graphics, setGraphics: s.setGraphics,
+    trafficRate: s.trafficRate, setTrafficRate: s.setTrafficRate, latitude: s.latitude,
+    dayOfYear: s.dayOfYear, setDayOfYear: s.setDayOfYear, locations: s.locations, roads: s.roads
+  })));
 
   // Where the sun is for this site, date and hour.
-  const sun = useMemo(
-    () => sunPosition(latitude, dayOfYear, timeOfDay),
-    [latitude, dayOfYear, timeOfDay]
-  );
+  const { sun } = useSun();
   const daylight = useMemo(() => dayLength(latitude, dayOfYear), [latitude, dayOfYear]);
 
   // Shown live so the effect of the slider — and of adding buildings — is legible.
@@ -55,8 +61,6 @@ export function CityControls() {
     return `${displayHours}:${minutes.toString().padStart(2, '0')} ${period}`;
   }, [timeOfDay]);
 
-  const isDaytime = timeOfDay >= 6 && timeOfDay <= 18;
-
   return (
     <div
       className="panel custom-scrollbar min-h-0 w-[260px] max-w-full overflow-y-auto p-4"
@@ -66,7 +70,7 @@ export function CityControls() {
         <div className="mb-2 flex items-baseline justify-between">
           <h3 className="panel-heading">Time of day</h3>
           <span className="flex items-center gap-1.5 font-mono text-sm font-medium text-slate-800 dark:text-slate-100">
-            {isDaytime
+            {sun.isUp
               ? <Sun className="h-3.5 w-3.5 text-amber-500" />
               : <Moon className="h-3.5 w-3.5 text-indigo-400" />}
             {timeFormatted}

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { at } from './testStreets';
 import type { Location, Road } from '../types/city';
 import { roundCorners } from './editStreet';
 import { checkRoads, tightestBend } from './irc';
@@ -35,7 +36,7 @@ describe('bends', () => {
   it('are measured whether the line has many points or few', () => {
     expect(tightestBend(arc(80, Math.PI / 2, 40)).radius / 80).toBeCloseTo(1, 1);
     expect(tightestBend(arc(300, 1, 4)).radius / 300).toBeCloseTo(1, 1);
-    expect(tightestBend(roundCorners([[0, 0], [100, 0], [100, 100]], 'secondary').path).radius).toBeLessThan(20);
+    expect(tightestBend(roundCorners([[0, 0], [20, 0], [20, 20]], 'secondary').path).radius).toBeLessThan(25);
   });
 
   it('are tight at a sharp corner, absent on a straight, and wide at a slight kink', () => {
@@ -178,7 +179,11 @@ describe('junctions', () => {
     const cross = (type: Road['type']) =>
       rules([street('a', type, [-300, 0], [300, 0]), street('b', type, [0, -300], [0, 300])], { 'a~b': 'roundabout' });
     expect(cross('main')).toEqual([]);
-    expect(cross('residential')).toEqual(['roundabout']);
+    expect(cross('residential')).toEqual([]);
+    // As wide as it may be with a building so close.
+    const near = at('near', 16, 16, { design: { width: 10, depth: 10, floors: 2 } });
+    expect(check([street('a', 'residential', [-300, 0], [300, 0]), street('b', 'residential', [0, -300], [0, 300])],
+      { 'a~b': 'roundabout' }, [near]).filter(f => f.rule === 'roundabout')).toHaveLength(1);
   });
 });
 
@@ -191,4 +196,12 @@ it('footpaths are held to the buildings that open onto them', () => {
   expect(rules([street('a', 'residential', [-300, 0], [300, 0])], {}, shop('residential'))).toEqual([]);
   expect(rules([street('a', 'secondary', [-300, 0], [300, 0])], {}, shop('commercial'))).toEqual([]);
   expect(rules([street('a', 'residential', [-300, 0], [300, 0])])).toEqual([]);
+});
+
+it('a bend drawn with room for it passes the check', () => {
+  flat();
+  for (const type of ['main', 'secondary', 'residential'] as const) {
+    const { path } = roundCorners([[-400, 0], [0, 0], [250, 300]], type);
+    expect(rules([street('a', type, ...path)]), type).not.toContain('bend');
+  }
 });

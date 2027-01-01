@@ -126,7 +126,7 @@ describe('permittedFloors', () => {
 describe('checkCompliance', () => {
   const tower = (floors: number, width = 30) => at('t', 0, 0, {
     design: { width, depth: width, floors }
-  } as Partial<Location>);
+  });
 
   it('passes a scheme inside the code', () => {
     expect(checkCompliance(tower(3, 20), plot()).breaches).toEqual([]);
@@ -154,7 +154,7 @@ describe('checkCompliance', () => {
   it('holds a park to the green code, not the commercial one', () => {
     const park = at('p', 0, 0, {
       zone: 'green', design: { width: 30, depth: 30, floors: 3 }
-    } as Partial<Location>);
+    });
     expect(checkCompliance(park, plot()).breaches.length).toBeGreaterThan(0);
   });
 });
@@ -235,8 +235,8 @@ describe('parcels follow the layout', () => {
 describe('developmentCapacity', () => {
   it('measures what is built against what the land allows', () => {
     const entries = [
-      { location: at('a', 0, 0, { design: { width: 20, depth: 20, floors: 2 } } as Partial<Location>), parcel: plot() },
-      { location: at('b', 0, 0, { design: { width: 20, depth: 20, floors: 2 } } as Partial<Location>), parcel: plot() }
+      { location: at('a', 0, 0, { design: { width: 20, depth: 20, floors: 2 } }), parcel: plot() },
+      { location: at('b', 0, 0, { design: { width: 20, depth: 20, floors: 2 } }), parcel: plot() }
     ];
 
     const capacity = developmentCapacity(entries);
@@ -247,5 +247,38 @@ describe('developmentCapacity', () => {
 
   it('reports no utilisation rather than dividing by nothing', () => {
     expect(developmentCapacity([]).utilisation).toBe(0);
+  });
+});
+
+describe('the setback line', () => {
+  const house = (x: number, z: number, width = 20, depth = 20) =>
+    at('h', x, z, { design: { width, depth, floors: 2 } });
+  const setback = (l: Location, p: Parcel) => checkCompliance(l, p).breaches.filter(b => /setback/.test(b));
+
+  it('is about where a building stands, not only its size', () => {
+    // Commercial: 4 m from the street to the north, 3 m from the rest.
+    expect(setback(house(0, 0), plot())).toEqual([]);
+    expect(setback(house(0, -16), plot())).toEqual([]);
+    expect(setback(house(0, -18), plot())).toEqual(['stands 2.0 m over the setback line']);
+    expect(setback(house(0, 17), plot())).toEqual([]);
+    expect(setback(house(18, 0), plot())).toHaveLength(1);
+  });
+
+  it('turns with the plot', () => {
+    const turned = { ...house(0, 0, 50, 20), design: { width: 50, depth: 20, floors: 2, angle: 45 } } as Location;
+    const narrow = plot({ width: 60, depth: 30, angle: Math.PI / 4 });
+    expect(setback(turned, narrow)).toEqual([]);
+    expect(setback(turned, { ...narrow, angle: 0 })).toHaveLength(1);
+  });
+
+  it('is not what a building breaks by covering too much of its plot', () => {
+    const wide = checkCompliance(house(0, 0.5, 52, 52), plot());
+    expect(wide.breaches.some(b => /coverage/.test(b))).toBe(true);
+    expect(setback(house(0, 0.5, 52, 52), plot())).toEqual([]);
+  });
+
+  it('does not apply to a park, which has no floorspace either', () => {
+    const park = at('p', 20, 20, { type: 'Park', zone: 'green' });
+    expect(checkCompliance(park, plot())).toMatchObject({ floorArea: 0, breaches: [] });
   });
 });

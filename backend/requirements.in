@@ -1,0 +1,26 @@
+# What the service imports, and nothing else. The versions installed are in
+# requirements.txt, written from this file:
+#
+#   uv pip compile --universal --python-version 3.13 --generate-hashes requirements.in -o requirements.txt
+#   uv pip compile --universal --python-version 3.13 --generate-hashes requirements-dev.in -o requirements-dev.txt
+
+# Web service
+fastapi==0.170.9
+starlette==1.11.2
+uvicorn[standard]==0.58.0
+pydantic==2.13.4
+pydantic-settings==2.16.4
+python-dotenv==1.2.2
+
+# Scenarios and jobs: SQLite by default, any SQLAlchemy URL works.
+SQLAlchemy==2.0.51
+
+# Terrain: Pillow decodes the PNG elevation tiles, numpy holds the heightfield.
+pillow==13.0.0
+numpy==2.5.1
+
+# HTTP client for terrain tiles and Overpass.
+httpx==0.29.0
+
+# Planning assistant. The SDK runs on httpx2, separate from the httpx above.
+anthropic==1.11.0

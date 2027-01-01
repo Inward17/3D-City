@@ -1,5 +1,6 @@
 import { useRef, useEffect, useMemo, useCallback } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../../store/cityStore';
 import type { CameraPreset } from '../../store/cityStore';
 import * as THREE from 'three';
@@ -127,7 +128,11 @@ export function SmoothCameraControls() {
     setCameraTransitioning,
     isPlacingBuilding,
     isPlacingRoute
-  } = useCityStore();
+  } = useCityStore(useShallow(s => ({
+    setCameraRefs: s.setCameraRefs, registerCameraController: s.registerCameraController,
+    setCameraTransitioning: s.setCameraTransitioning, isPlacingBuilding: s.isPlacingBuilding,
+    isPlacingRoute: s.isPlacingRoute
+  })));
 
   // Created eagerly rather than in an effect: useFrame can fire before effects
   // flush, and the registered controller must be usable immediately.
@@ -163,6 +168,12 @@ export function SmoothCameraControls() {
     return controls;
   }, [camera, gl.domElement]);
 
+  // It listens on the page from the moment it is made, until told otherwise.
+  useEffect(() => {
+    controls?.connect(gl.domElement);
+    return () => controls?.dispose();
+  }, [controls, gl.domElement]);
+
   // Update placement restrictions dynamically
   useEffect(() => {
     if (controls) {
@@ -186,6 +197,8 @@ export function SmoothCameraControls() {
   useEffect(() => {
     if (camera && controls) {
       setCameraRefs(camera, controls);
+      // Or the store keeps the whole scene alive after the city is left.
+      return () => setCameraRefs(null, null);
     }
   }, [camera, controls, setCameraRefs]);
 

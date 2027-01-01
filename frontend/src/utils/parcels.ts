@@ -130,7 +130,7 @@ function parcelOn({ ring, area }: Plot, building: Location, streets: Road[]): Pa
   const [minX, maxX, minZ, maxZ] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
   const [x, z] = turned(angle, (minX + maxX) / 2, (minZ + maxZ) / 2);
   return {
-    x, z, width: maxX - minX, depth: maxZ - minZ, area,
+    x, z, width: maxX - minX, depth: maxZ - minZ, area, angle,
     frontage: (['south', 'east', 'north', 'west'] as const)[facing(building, streets)]
   };
 }

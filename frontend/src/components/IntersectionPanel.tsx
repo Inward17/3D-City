@@ -1,9 +1,10 @@
-import { useMemo } from 'react';
-import { GitFork, Info } from 'lucide-react';
+import { GitFork, Info, X } from 'lucide-react';
 import { streetName } from '../utils/streets';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../store/cityStore';
-import { buildRoadNetwork } from '../utils/roadNetwork';
-import { CROSSING_STYLES, CrossingStyle } from '../utils/roadCrossings';
+import { useRoadNetwork } from '../hooks/useRoadNetwork';
+import { useVisibleCity } from '../hooks/useVisibleCity';
+import { CROSSING_STYLES } from '../utils/roadCrossings';
 
 /**
  * Lists every place two roads cross and lets each one be resolved as an
@@ -14,15 +15,13 @@ import { CROSSING_STYLES, CrossingStyle } from '../utils/roadCrossings';
  * drew roundabouts through the middle of City Hall.
  */
 export function IntersectionPanel({ onClose }: { onClose: () => void }) {
-  const {
-    locations, roads, crossingStyles, setCrossingStyle,
-    selectedCrossing, setSelectedCrossing, flyToCameraLocation
-  } = useCityStore();
+  const { locations, roads } = useVisibleCity();
+  const { selectedCrossing, setSelectedCrossing, setCrossingStyle, flyToCameraLocation } = useCityStore(useShallow(s => ({
+    selectedCrossing: s.selectedCrossing, setSelectedCrossing: s.setSelectedCrossing, setCrossingStyle: s.setCrossingStyle,
+    flyToCameraLocation: s.flyToCameraLocation
+  })));
 
-  const crossings = useMemo(
-    () => buildRoadNetwork(locations, roads, crossingStyles).crossings,
-    [locations, roads, crossingStyles]
-  );
+  const { crossings } = useRoadNetwork(locations, roads);
 
   const nameOf = (roadId: string) => streetName(roads.find(r => r.id === roadId));
 
@@ -35,9 +34,10 @@ export function IntersectionPanel({ onClose }: { onClose: () => void }) {
         </h3>
         <button
           onClick={onClose}
-          className="rounded p-0.5 text-slate-400 transition-colors hover:text-slate-700 dark:hover:text-slate-200"
+          aria-label="Close"
+          className="icon-btn"
         >
-          ✕
+          <X size={16} />
         </button>
       </div>
 
@@ -66,6 +66,7 @@ export function IntersectionPanel({ onClose }: { onClose: () => void }) {
               >
                 <button
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => {
                     setSelectedCrossing(isSelected ? null : crossing.key);
                     flyToCameraLocation([crossing.point.x, 0, crossing.point.y]);
@@ -88,8 +89,9 @@ export function IntersectionPanel({ onClose }: { onClose: () => void }) {
                         key={id}
                         type="button"
                         disabled={blocked}
+                        aria-pressed={crossing.style === id}
                         title={blocked ? 'Not enough room — a building is too close' : description}
-                        onClick={() => setCrossingStyle(crossing.key, id as CrossingStyle)}
+                        onClick={() => setCrossingStyle(crossing.key, id)}
                         className={`rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
                           blocked
                             ? 'cursor-not-allowed bg-slate-900/[0.03] text-slate-400 dark:bg-white/[0.03] dark:text-slate-600'

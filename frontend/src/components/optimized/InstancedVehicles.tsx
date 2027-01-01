@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../../store/cityStore';
 import { Location, Road } from '../../types/city';
 import * as THREE from 'three';
@@ -220,20 +221,22 @@ function InstancedVehicleType({
       */}
       <instancedMesh
         ref={body} args={[parts.shape, parts.paint, MAX_VEHICLES]}
-        castShadow receiveShadow frustumCulled={false} dispose={null}
+        castShadow receiveShadow frustumCulled={false}
       />
       {showBeams && (
-        <instancedMesh ref={beams} args={[parts.beam, parts.light, MAX_VEHICLES]} frustumCulled={false} renderOrder={3} dispose={null} />
+        <instancedMesh ref={beams} args={[parts.beam, parts.light, MAX_VEHICLES]} frustumCulled={false} renderOrder={3} />
       )}
       {raining && (
-        <instancedMesh ref={spray} args={[parts.mist, parts.water, MAX_VEHICLES]} frustumCulled={false} renderOrder={4} dispose={null} />
+        <instancedMesh ref={spray} args={[parts.mist, parts.water, MAX_VEHICLES]} frustumCulled={false} renderOrder={4} />
       )}
     </group>
   );
 }
 
 export function InstancedVehicles({ locations, roads }: InstancedVehiclesProps) {
-  const { timeOfDay, trafficRate } = useCityStore();
+  const { timeOfDay, trafficRate } = useCityStore(useShallow(s => ({
+    timeOfDay: s.timeOfDay, trafficRate: s.trafficRate
+  })));
   const { lampsOn } = useSun();
   const raining = useCityStore(s => s.weather === 'rain');
   // Dipped beams in rain as well as after dark, though they show less.

@@ -6,6 +6,7 @@ import { shadowSpread } from '../../render/softShadows';
 import { surfaceUniforms } from '../../render/surface';
 import { Sky, SkyLook } from './Sky';
 import { SkyPalette, skyPalette } from './skyPalette';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../../store/cityStore';
 import { useSun } from '../../hooks/useSun';
 import { PAINTED_EXTENT } from '../../utils/terrain';
@@ -95,7 +96,9 @@ function KeyLight({ direction, intensity, color, size }: {
 }
 
 export function EnvironmentLayer() {
-  const { weather, graphics, showGeoMap } = useCityStore();
+  const { weather, graphics, showGeoMap } = useCityStore(useShallow(s => ({
+    weather: s.weather, graphics: s.graphics, showGeoMap: s.showGeoMap
+  })));
   const { scene } = useThree();
 
   /*
@@ -154,7 +157,7 @@ export function EnvironmentLayer() {
   const look = useMemo<SkyLook>(() => ({
     zenith: config.zenith,
     horizon: config.horizon,
-    direction: direction.toArray() as [number, number, number],
+    direction: direction.toArray(),
     light: new THREE.Color(sunColor).multiplyScalar(sunIntensity),
     night: isNight,
     cloud: weather === 'clear' ? (isNight ? 0.25 : 0.42) : 1

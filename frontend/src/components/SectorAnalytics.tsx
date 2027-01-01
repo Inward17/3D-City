@@ -6,6 +6,7 @@ import {
 import { Users, Building, Activity, MapPin, Route, AlertTriangle, Info } from 'lucide-react';
 import { Location, Road } from '../types/city';
 import { useCityStore } from '../store/cityStore';
+import { useRoadNetwork } from '../hooks/useRoadNetwork';
 import { computeCityMetrics } from '../utils/cityMetrics';
 
 interface SectorAnalyticsProps {
@@ -44,7 +45,7 @@ function MetricCard({
       <div className="text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
         {value}
       </div>
-      {sub && <div className="mt-0.5 text-xs text-slate-400 dark:text-slate-500">{sub}</div>}
+      {sub && <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{sub}</div>}
     </div>
   );
 }
@@ -58,9 +59,11 @@ export function SectorAnalytics({
   // Metrics track the viewer's clock, so the figures match what's on screen.
   const timeOfDay = useCityStore(state => state.timeOfDay);
 
+  const network = useRoadNetwork(locations, roads);
+
   const metrics = useMemo(
-    () => computeCityMetrics(locations, roads, activeSectors, timeOfDay),
-    [locations, roads, activeSectors, timeOfDay]
+    () => computeCityMetrics(locations, roads, activeSectors, timeOfDay, network),
+    [locations, roads, activeSectors, timeOfDay, network]
   );
 
   const peopleLabel = modelType === 'planning' ? 'Population' : 'Employees';

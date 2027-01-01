@@ -1,4 +1,5 @@
 import { Move3D, Eye, Plane, Film, RotateCcw } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../store/cityStore';
 import type { CameraPreset } from '../store/cityStore';
 
@@ -11,7 +12,9 @@ const presets: { id: CameraPreset; label: string; icon: typeof Move3D }[] = [
 ];
 
 export function CameraUIControls() {
-  const { cameraState, animateToPreset } = useCityStore();
+  const { cameraState, animateToPreset } = useCityStore(useShallow(s => ({
+    cameraState: s.cameraState, animateToPreset: s.animateToPreset
+  })));
   const isTransitioning = cameraState.isAnimating;
 
   return (

@@ -1,6 +1,7 @@
 import { useMemo, useState, useEffect } from 'react';
 import { Line } from '@react-three/drei';
 import { useThree } from '@react-three/fiber';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../../store/cityStore';
 import { snapToStreets, streetProblems, TOO_SHORT } from '../../utils/drawStreet';
 import { roundCorners } from '../../utils/editStreet';
@@ -15,7 +16,10 @@ const COLOURS = { main: '#38bdf8', secondary: '#34d399', residential: '#fbbf24' 
  * be built, by the same rule the click is held to.
  */
 export function RoutePreview() {
-  const { isPlacingRoute, routePoints, roadTypeToPlace, locations, roads } = useCityStore();
+  const { isPlacingRoute, routePoints, roadTypeToPlace, locations, roads } = useCityStore(useShallow(s => ({
+    isPlacingRoute: s.isPlacingRoute, routePoints: s.routePoints, roadTypeToPlace: s.roadTypeToPlace,
+    locations: s.locations, roads: s.roads
+  })));
   const { camera, gl } = useThree();
   const [cursor, setCursor] = useState<PlanPoint | null>(null);
 

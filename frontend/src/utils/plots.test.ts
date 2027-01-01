@@ -112,7 +112,7 @@ describe('a new building', () => {
   it('copes with streets at any angle', () => {
     const turned = gridStreets([{ name: 'a', at: 0, type: 'secondary' }, { name: 'b', at: 150, type: 'main' }],
       [{ name: 'c', at: 0, type: 'secondary' }, { name: 'd', at: 130, type: 'secondary' }])
-      .map(r => ({ ...r, path: r.path.map(([x, z]) => [x * 0.8 - z * 0.6, x * 0.6 + z * 0.8]) as Array<[number, number]> }));
+      .map(r => ({ ...r, path: r.path.map(([x, z]): [number, number] => [x * 0.8 - z * 0.6, x * 0.6 + z * 0.8]) }));
     const plots = plotsOf(turned, []);
     expect(plots.length).toBeGreaterThan(5);
     for (const plot of plots) {

@@ -26,7 +26,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional
 
-from sqlalchemy import select
+from fastapi import HTTPException, status as http_status
+from sqlalchemy import func, select, update
 
 from app.db.relational import SessionLocal
 from app.db.tables import Job, JobStatus
@@ -37,11 +38,41 @@ logger = logging.getLogger(__name__)
 # suits both without letting a burst of requests saturate the machine.
 _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="job")
 
+# Overpass and the tile server are shared; a longer queue only keeps people
+# waiting for work they have given up on.
+MAX_WAITING = 20
+
 # Guards the check-then-create in submit(), which is otherwise a race: two
 # simultaneous identical requests would both miss the lookup and both enqueue.
 _submit_lock = threading.Lock()
 
 JobFn = Callable[["JobContext"], dict]
+
+
+class TooManyJobs(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(
+            http_status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Too much work is waiting already. Try again in a few minutes.",
+            headers={"Retry-After": "60"},
+        )
+
+
+def fail_interrupted() -> None:
+    """
+    Close jobs the last run of the server left unfinished.
+
+    Nothing is working on them any more, and an identical request would be
+    handed the dead job for ever instead of starting a new one. Call it once,
+    at start-up, before any job is submitted.
+    """
+    with SessionLocal() as session:
+        session.execute(
+            update(Job)
+            .where(Job.status.in_([JobStatus.queued, JobStatus.running]))
+            .values(status=JobStatus.failed, error="The server restarted before this finished.")
+        )
+        session.commit()
 
 
 def input_key(payload: dict) -> str:
@@ -98,6 +129,13 @@ def submit(
                 )
                 if existing is not None:
                     return existing
+
+            waiting = session.scalar(
+                select(func.count()).select_from(Job)
+                .where(Job.status.in_([JobStatus.queued, JobStatus.running]))
+            )
+            if waiting >= MAX_WAITING:
+                raise TooManyJobs()
 
             job = Job(kind=kind, key=key, scenario_id=scenario_id)
             session.add(job)

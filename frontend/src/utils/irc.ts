@@ -3,7 +3,7 @@ import type { Location, Road, ZoneType } from '../types/city';
 import { Footprint, footprintGrid, footprintsIntersect } from './buildingCollision';
 import type { Grid } from './grid';
 import { pavementWidthFor, ROAD_WIDTH } from './scale';
-import { bridgeSpans, Crossing, riseAt } from './roadCrossings';
+import { bridgeSpans, Crossing, ONE_LANE_ROUNDABOUT, riseAt } from './roadCrossings';
 import type { VerticalCurves } from './roadGrading';
 import type { RoadNetwork } from './roadNetwork';
 import { nearestOnStreet, PlanPoint, simplify } from './streets';
@@ -81,11 +81,14 @@ const BY_SPEED: Record<number, { radius: number; sight: number; unbanked: number
 };
 const MAX_BANKING = 0.07;
 
+/** The tightest bend to draw on a street of this class, on plain ground. A little over, so that rounding does not fail it. */
+export const bendRadius = (type: Road['type']): number => BY_SPEED[SPEEDS[type][0]].radius * 1.05;
+
 const MIN_SPACING: Record<Road['type'], number> = { main: 360, secondary: 150, residential: 0 };
 const MIN_ANGLE = 60;
 
 /** Diameter over the outer kerb, for one lane in and for two. */
-const ROUNDABOUT = { oneLane: 28, twoLane: 40 };
+const ROUNDABOUT = { oneLane: ONE_LANE_ROUNDABOUT, twoLane: 40 };
 
 /** Clear walking width, metres: beside homes, and beside places people gather. */
 const WALKING = { quiet: 2, busy: 2.5 };
@@ -209,6 +212,8 @@ function shortestViews(
 
     for (let i = 0; i + 1 < line.length; i++) {
       const { x, y, z } = line[i];
+      // Few of the buildings along the street can stand in any one view down it.
+      const around = near.filter(box => Math.hypot(x - box.x, z - box.z) < sight + lane + Math.hypot(box.width, box.depth) / 2);
       const note = (look: Look, seen: number) => {
         if (seen < (worst[look]?.seen ?? sight)) worst[look] = { seen, at: [x, z] };
       };
@@ -224,7 +229,7 @@ function shortestViews(
         // On a straight the line of sight stays on the road, and nothing stands there.
         const middle = line[(i + j) >> 1];
         const strays = Math.hypot((x + line[j].x) / 2 - middle.x, (z + line[j].z) / 2 - middle.z) > step;
-        if (open.view && strays && lanes.some(l => hidden(l[i], l[j], near))) { open.view = false; note('view', away - step); }
+        if (open.view && strays && around.length > 0 && lanes.some(l => hidden(l[i], l[j], around))) { open.view = false; note('view', away - step); }
       }
     }
   }

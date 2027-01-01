@@ -1,7 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../store/cityStore';
 import { ThreeEvent } from '@react-three/fiber';
-import { getBuildingDimensions } from '../utils/buildingDimensions';
+import { Instances } from './optimized/Batched';
+import { getBuildingDimensions, getEffectiveDimensions } from '../utils/buildingDimensions';
+import { place, Placed } from '../utils/place';
+import { selectVisibleCity } from '../utils/selectVisibleCity';
 import { usePlots } from '../hooks/usePlots';
 import { Site, siteFor } from '../utils/plots';
 import { corridorSection } from '../utils/corridor';
@@ -18,6 +22,9 @@ import {
 // The mesh's extent and spacing are owned by terrain.ts, which defines the
 // ground as exactly this mesh's surface.
 
+
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+const OUTLINE = new THREE.EdgesGeometry(BOX);
 
 /** Snap placement to a grid so hand-placed buildings line up with each other. */
 const GRID_STEP = 10;
@@ -131,7 +138,11 @@ export function Terrain() {
   const {
     isPlacingBuilding, isPlacingRoute, buildingTypeToPlace, addBuilding, pickRoutePoint,
     showGeoMap, locations, roads
-  } = useCityStore();
+  } = useCityStore(useShallow(s => ({
+    isPlacingBuilding: s.isPlacingBuilding, isPlacingRoute: s.isPlacingRoute,
+    buildingTypeToPlace: s.buildingTypeToPlace, addBuilding: s.addBuilding,
+    pickRoutePoint: s.pickRoutePoint, showGeoMap: s.showGeoMap, locations: s.locations, roads: s.roads
+  })));
   const [ghost, setGhost] = useState<Site | null>(null);
   const placingRef = useRef(false);
 
@@ -158,6 +169,17 @@ export function Terrain() {
   }, [plots, buildingTypeToPlace]);
 
   const streetLand = useMemo(() => streetKeepOuts(roads), [roads]);
+
+  const activeSectors = useCityStore(s => s.activeSectors);
+  const unseen = useMemo<Placed[]>(() => {
+    if (!isPlacingBuilding) return [];
+    const seen = new Set(selectVisibleCity(locations, roads, activeSectors).locations);
+    return locations.filter(l => !seen.has(l)).map(l => {
+      const { width, height, depth, angle } = getEffectiveDimensions(l);
+      const [x, , z] = l.position;
+      return { matrix: place([x, groundLevelFor(l) + height / 2, z], angle, [width, height, depth]) };
+    });
+  }, [isPlacingBuilding, locations, roads, activeSectors]);
 
   /** Does the ghost currently sit clear of every building and street? */
   const ghostIsValid = useMemo(() => {
@@ -235,9 +257,7 @@ export function Terrain() {
         onPointerMove={handlePointerMove}
         onPointerLeave={() => setGhost(null)}
         receiveShadow
-        // The geometry is shared and outlives this component; R3F must not
-        // dispose it when the view unmounts.
-        dispose={null}
+       
       >
         {showGeoMap ? (
           <meshBasicMaterial visible={false} />
@@ -245,6 +265,13 @@ export function Terrain() {
           <meshStandardMaterial vertexColors roughness={0.9} metalness={0} {...surface('ground')} />
         )}
       </mesh>
+
+      {/* Buildings of sectors that are switched off still have their ground. */}
+      {isPlacingBuilding && unseen.length > 0 && (
+        <Instances geometry={BOX} placed={unseen}>
+          <meshBasicMaterial color="#94a3b8" transparent opacity={0.25} depthWrite={false} />
+        </Instances>
+      )}
 
       {/* Placement ghost. Red means the footprint would overlap a neighbour, so
           the click will be ignored. */}
@@ -254,8 +281,7 @@ export function Terrain() {
           groundLevelFor({ position: ghost.position, design: { width: dims.w, depth: dims.d, angle: ghost.angle } }),
           ghost.position[2]
         ]} rotation={[0, ((ghost.angle ?? 0) * Math.PI) / 180, 0]}>
-          <mesh position={[0, dims.h / 2, 0]}>
-            <boxGeometry args={[dims.w, dims.h, dims.d]} />
+          <mesh position={[0, dims.h / 2, 0]} geometry={BOX} scale={[dims.w, dims.h, dims.d]}>
             <meshStandardMaterial
               color={ghostIsValid ? '#38bdf8' : '#f87171'}
               transparent
@@ -266,10 +292,7 @@ export function Terrain() {
             />
           </mesh>
           {/* Footprint outline on the ground */}
-          <lineSegments position={[0, 0.15, 0]}>
-            <edgesGeometry
-              args={[new THREE.BoxGeometry(dims.w, 0.1, dims.d)]}
-            />
+          <lineSegments position={[0, 0.15, 0]} geometry={OUTLINE} scale={[dims.w, 0.1, dims.d]}>
             <lineBasicMaterial color={ghostIsValid ? '#7dd3fc' : '#fca5a5'} />
           </lineSegments>
 

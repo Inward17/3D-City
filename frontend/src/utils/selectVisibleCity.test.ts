@@ -34,6 +34,13 @@ describe('selectVisibleCity', () => {
     expect(visible.map(l => l.id)).toEqual(['placed']);
   });
 
+  it('gives the same array for the same city, so nothing built from it is built twice', () => {
+    const locations = [loc('a', 'commercial'), loc('b', 'healthcare')];
+    const first = selectVisibleCity(locations, [], ['commercial']).locations;
+    expect(selectVisibleCity(locations, [], ['commercial']).locations).toBe(first);
+    expect(selectVisibleCity(locations, [], ['healthcare']).locations.map(l => l.id)).toEqual(['b']);
+  });
+
   it('shows zone-less locations even when no sectors are active', () => {
     const { locations: visible } = selectVisibleCity([loc('placed', undefined)], [], []);
     expect(visible).toHaveLength(1);

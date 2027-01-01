@@ -125,7 +125,11 @@ def mosaic(
     if not tiles:
         raise ValueError("no tiles to assemble")
 
-    width = max(t.x for t in tiles) - x0 + 1
+    def column(tile: TileRef) -> int:
+        # Counted eastward from the first, past the date line and round again.
+        return (tile.x - x0) % (2 ** tile.z)
+
+    width = max(column(t) for t in tiles) + 1
     height = max(t.y for t in tiles) - y0 + 1
 
     # Nothing sensible to interpolate from where a tile is missing, so start at
@@ -137,7 +141,7 @@ def mosaic(
         if data is None:
             continue
         row = (tile.y - y0) * TILE_PIXELS
-        col = (tile.x - x0) * TILE_PIXELS
+        col = column(tile) * TILE_PIXELS
         out[row:row + TILE_PIXELS, col:col + TILE_PIXELS] = data
 
     return out

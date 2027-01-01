@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Building, Trees, Landmark, UtensilsCrossed, Store, School,
   Cross as Hospital, Library, Coffee, Hotel, Route, Plus,
   ChevronDown, MousePointerClick, Undo2, X
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { canUndoStreets, useCityStore } from '../store/cityStore';
 import { ROAD_TYPES } from './roadTypes';
 
@@ -35,7 +36,14 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
     finishRoute,
     routeProblem,
     undoStreets
-  } = useCityStore();
+  } = useCityStore(useShallow(s => ({
+    isPlacingBuilding: s.isPlacingBuilding, setIsPlacingBuilding: s.setIsPlacingBuilding,
+    buildingTypeToPlace: s.buildingTypeToPlace, setBuildingTypeToPlace: s.setBuildingTypeToPlace,
+    isPlacingRoute: s.isPlacingRoute, setIsPlacingRoute: s.setIsPlacingRoute,
+    roadTypeToPlace: s.roadTypeToPlace, setRoadTypeToPlace: s.setRoadTypeToPlace,
+    routePoints: s.routePoints, setRoutePoints: s.setRoutePoints, finishRoute: s.finishRoute,
+    routeProblem: s.routeProblem, undoStreets: s.undoStreets
+  })));
   const canUndo = useCityStore(canUndoStreets);
 
   // Drawing is done with the pointer on the ground; the keys save going back to
@@ -62,6 +70,16 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
   const [showPlan, setShowPlan] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [showBuildingPanel, setShowBuildingPanel] = useState(false);
+
+  // Escape closes whichever list is open and goes back to the button it came from.
+  const opener = useRef<HTMLButtonElement>(null);
+  const closeLists = (event: React.KeyboardEvent) => {
+    if (event.key !== 'Escape' || (!isDropdownOpen && !showBuildingPanel)) return;
+    event.stopPropagation();
+    setIsDropdownOpen(false);
+    setShowBuildingPanel(false);
+    opener.current?.focus();
+  };
 
   const cancelPlacement = () => {
     setIsPlacingBuilding(false);
@@ -93,7 +111,9 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
   const isPlacingAnything = isPlacingBuilding || isPlacingRoute;
 
   return (
-    <div className="flex min-h-0 w-[290px] max-w-full flex-col items-start gap-2">
+    // Keys pressed on the buttons inside come up to here.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div onKeyDown={closeLists} className="flex min-h-0 w-[290px] max-w-full flex-col items-start gap-2">
       <div className="relative z-10 w-full shrink-0">
         {isPlacingAnything ? (
           <button
@@ -105,6 +125,10 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
           </button>
         ) : (
           <button
+            ref={opener}
+            type="button"
+            aria-expanded={isDropdownOpen}
+            aria-controls="add-menu"
             onClick={() => {
               setIsDropdownOpen(!isDropdownOpen);
               setShowBuildingPanel(false);
@@ -122,7 +146,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
         )}
 
         {isDropdownOpen && !isPlacingAnything && (
-          <div className="panel absolute left-0 top-full z-30 mt-2 w-full overflow-hidden p-1">
+          <div id="add-menu" className="panel absolute left-0 top-full z-30 mt-2 w-full overflow-hidden p-1">
             <button
               onClick={handleAddBuildingClick}
               className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left
@@ -219,6 +243,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
                 key={id}
                 type="button"
                 onClick={() => setRoadTypeToPlace(id)}
+                aria-pressed={roadTypeToPlace === id}
                 className={`segment-item flex-1 justify-center ${
                   roadTypeToPlace === id ? 'segment-item-active' : ''
                 }`}

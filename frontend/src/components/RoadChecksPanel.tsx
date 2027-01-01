@@ -1,6 +1,7 @@
 import { ChevronRight, ClipboardCheck, Wrench, X } from 'lucide-react';
 import { useRegrade, volume } from '../hooks/useRegrade';
 import { useRoadChecks } from '../hooks/useRoadChecks';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../store/cityStore';
 import { Finding, RuleId, RULES } from '../utils/irc';
 import { streetName } from '../utils/streets';
@@ -9,7 +10,11 @@ import { DESIGN_GRADE } from '../utils/terrain';
 /** Every street and junction outside the Indian road codes, rule by rule. */
 export function RoadChecksPanel({ onClose }: { onClose: () => void }) {
   const findings = useRoadChecks();
-  const { roads, selectedRoad, selectedCrossing, setSelectedRoad, setSelectedCrossing, flyToCameraLocation } = useCityStore();
+  const { roads, selectedRoad, selectedCrossing, setSelectedRoad, setSelectedCrossing, flyToCameraLocation } = useCityStore(useShallow(s => ({
+    roads: s.roads, selectedRoad: s.selectedRoad, selectedCrossing: s.selectedCrossing,
+    setSelectedRoad: s.setSelectedRoad, setSelectedCrossing: s.setSelectedCrossing,
+    flyToCameraLocation: s.flyToCameraLocation
+  })));
 
   const streetOf = (id: string) => streetName(roads.find(r => r.id === id));
   const nameOf = ({ roadId, crossingKey }: Finding) =>

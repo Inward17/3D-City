@@ -1,5 +1,6 @@
 import { Location, ZoneType } from '../types/city';
-import { STOREY_HEIGHT, getEffectiveDimensions } from './buildingDimensions';
+import { STOREY_HEIGHT, getEffectiveDimensions, turned } from './buildingDimensions';
+import { footprintCorners, footprintOf } from './buildingCollision';
 
 /**
  * Land, and what may be built on it.
@@ -85,6 +86,8 @@ export interface Parcel {
   frontage: 'north' | 'south' | 'east' | 'west';
   /** Its true area, where it is not a rectangle. */
   area?: number;
+  /** How far the plot is turned, radians about Y. None outside a block. */
+  angle?: number;
 }
 
 export const parcelArea = (parcel: Parcel): number => parcel.area ?? parcel.width * parcel.depth;
@@ -100,19 +103,7 @@ export function buildableFootprint(parcel: Parcel, rule: ZoningRule): {
   width: number;
   depth: number;
 } {
-  const frontOnDepth = parcel.frontage === 'north' || parcel.frontage === 'south';
-
-  // The frontage takes the deeper setback once; the opposite boundary and both
-  // flanks take the side setback.
-  const acrossFront = frontOnDepth
-    ? parcel.depth - rule.frontSetback - rule.sideSetback
-    : parcel.width - rule.frontSetback - rule.sideSetback;
-  const acrossSide = frontOnDepth
-    ? parcel.width - 2 * rule.sideSetback
-    : parcel.depth - 2 * rule.sideSetback;
-
-  let width = Math.max(0, frontOnDepth ? acrossSide : acrossFront);
-  let depth = Math.max(0, frontOnDepth ? acrossFront : acrossSide);
+  let { width, depth } = insideSetbacks(parcel, rule);
 
   const allowed = parcelArea(parcel) * rule.maxCoverage;
   if (width * depth > allowed && width * depth > 0) {
@@ -124,6 +115,37 @@ export function buildableFootprint(parcel: Parcel, rule: ZoningRule): {
   }
 
   return { width, depth };
+}
+
+/** The part of a plot inside its setback lines. */
+function insideSetbacks(parcel: Parcel, rule: ZoningRule): { width: number; depth: number } {
+  const frontOnDepth = parcel.frontage === 'north' || parcel.frontage === 'south';
+
+  // The frontage takes the deeper setback once; the opposite boundary and both
+  // flanks take the side setback.
+  const acrossFront = frontOnDepth
+    ? parcel.depth - rule.frontSetback - rule.sideSetback
+    : parcel.width - rule.frontSetback - rule.sideSetback;
+  const acrossSide = frontOnDepth
+    ? parcel.width - 2 * rule.sideSetback
+    : parcel.depth - 2 * rule.sideSetback;
+
+  return {
+    width: Math.max(0, frontOnDepth ? acrossSide : acrossFront),
+    depth: Math.max(0, frontOnDepth ? acrossFront : acrossSide)
+  };
+}
+
+/** How far a building reaches over the setback lines of its plot, metres. */
+function overSetback(location: Pick<Location, 'id' | 'type' | 'design' | 'position'>, parcel: Parcel, rule: ZoningRule): number {
+  const { width, depth } = insideSetbacks(parcel, rule);
+  // The side on the street stands further back, so the middle moves away from it.
+  const shift = (rule.frontSetback - rule.sideSetback) / 2;
+  const [cx, cz] = { north: [0, shift], south: [0, -shift], east: [-shift, 0], west: [shift, 0] }[parcel.frontage];
+  return Math.max(...footprintCorners(footprintOf(location)).map(([x, z]) => {
+    const [dx, dz] = turned(-(parcel.angle ?? 0), x - parcel.x, z - parcel.z);
+    return Math.max(Math.abs(dx - cx) - width / 2, Math.abs(dz - cz) - depth / 2);
+  }));
 }
 
 /**
@@ -168,10 +190,14 @@ export interface Compliance {
  * should say so plainly instead of quietly preventing it.
  */
 export function checkCompliance(
-  location: Pick<Location, 'id' | 'type' | 'design' | 'zone'>,
+  location: Pick<Location, 'id' | 'type' | 'design' | 'zone' | 'position'>,
   parcel: Parcel
 ): Compliance {
   const rule = ruleFor(location);
+  if (location.type === 'Park') {
+    // Open ground. The size it has is only how much of it is laid out.
+    return { floorArea: 0, permittedFloorArea: 0, floorAreaRatio: 0, coverage: 0, height: 0, breaches: [] };
+  }
   const dims = getEffectiveDimensions(location);
 
   const footprint = dims.width * dims.depth;
@@ -181,7 +207,7 @@ export function checkCompliance(
   const floorAreaRatio = area > 0 ? floorArea / area : 0;
   const coverage = area > 0 ? footprint / area : 0;
 
-  const allowed = buildableFootprint(parcel, rule);
+  const over = overSetback(location, parcel, rule);
   const breaches: string[] = [];
 
   if (floorAreaRatio > rule.maxFloorAreaRatio + 1e-6) {
@@ -197,9 +223,7 @@ export function checkCompliance(
       `site coverage ${(coverage * 100).toFixed(0)}% over the ${(rule.maxCoverage * 100).toFixed(0)}% limit`
     );
   }
-  if (dims.width > allowed.width + 1e-6 || dims.depth > allowed.depth + 1e-6) {
-    breaches.push('footprint crosses the setback line');
-  }
+  if (over > 0.05) breaches.push(`stands ${over.toFixed(1)} m over the setback line`);
 
   return {
     floorArea,
@@ -220,7 +244,7 @@ export function checkCompliance(
  * where a plan is under-using its own allocation.
  */
 export function developmentCapacity(
-  parcels: Array<{ location: Pick<Location, 'id' | 'type' | 'design' | 'zone'>; parcel: Parcel }>
+  parcels: Array<{ location: Pick<Location, 'id' | 'type' | 'design' | 'zone' | 'position'>; parcel: Parcel }>
 ): { built: number; permitted: number; utilisation: number } {
   let built = 0;
   let permitted = 0;

@@ -95,6 +95,46 @@ export function pathLength(path: THREE.Vector3[]): number {
   return total;
 }
 
+/** Kerb to kerb length of all the streets, metres, climbs included. */
+export const networkLength = (network: RoadNetwork): number =>
+  network.roads.reduce((sum, { path }) => sum + pathLength(path), 0);
+
+/**
+ * The buildings that can be driven to from most of the city, and how many
+ * people an hour have nowhere they could reach.
+ *
+ * Trips that cannot be made are not in the assignment at all, so cutting a
+ * building off takes its traffic away: fewer vehicle-hours, and a plan that
+ * looked better for it.
+ */
+export function reachable(graph: TripGraph, ends: TripEnd[]): { ids: Set<string>; unserved: number } {
+  const groups: TripEnd[][] = [];
+  const endOf = new Map(ends.map(e => [e.id, e]));
+  const seen = new Set<string>();
+  for (const end of ends) {
+    if (seen.has(end.id)) continue;
+    const group: TripEnd[] = [];
+    const waiting = [end.id];
+    seen.add(end.id);
+    for (let at = waiting.pop(); at !== undefined; at = waiting.pop()) {
+      const here = endOf.get(at);
+      if (here) group.push(here);
+      for (const { to } of graph.get(at) ?? []) {
+        if (!seen.has(to)) { seen.add(to); waiting.push(to); }
+      }
+    }
+    groups.push(group);
+  }
+
+  const drawnTo = (group: TripEnd[]) => group.reduce((sum, e) => sum + e.attraction, 0);
+  const everywhere = drawnTo(ends);
+  // Each group's people wanted to go all over the city, in proportion to its pull.
+  const unserved = everywhere === 0 ? 0 : groups.reduce((sum, group) =>
+    sum + group.reduce((people, e) => people + e.production, 0) * (1 - drawnTo(group) / everywhere), 0);
+  const largest = groups.reduce<TripEnd[]>((most, g) => (g.length > most.length ? g : most), []);
+  return { ids: new Set(largest.length > 1 ? largest.map(e => e.id) : []), unserved };
+}
+
 export interface Route {
   /** Links traversed, in order, with the direction each is driven. */
   legs: { linkId: string; roadId: string; reversed: boolean }[];

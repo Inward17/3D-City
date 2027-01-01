@@ -4,7 +4,7 @@ import { assignCity, Weather } from './assignment';
 import { PEOPLE_PER_CAR } from './trafficDemand';
 import { parcelsFor } from './parcels';
 import { developmentCapacity } from './zoning';
-import { getEffectiveDimensions } from './buildingDimensions';
+import { buildTripGraph, networkLength, reachable, tripEnds } from './tripModel';
 import { CrossingStyle } from './roadCrossings';
 
 /**
@@ -42,6 +42,11 @@ export interface ScenarioSummary {
   meanSpeed: number;
   /** Share of links carrying more than their capacity, 0..1. */
   overCapacityShare: number;
+
+  /** Buildings nobody can drive to from most of the city. */
+  cutOff: number;
+  /** People an hour whose trip has no road to take. */
+  unservedTrips: number;
 
   /** Roads too steep to build on the current terrain. */
   unbuildableRoads: number;
@@ -105,15 +110,8 @@ export function summarise(
     Links are directional — a two-way street is two of them — so summing link
     lengths would report every road twice and halve the apparent density.
   */
-  let networkLength = 0;
-
-  for (const entry of network.roads) {
-    let length = 0;
-    for (let i = 1; i < entry.path.length; i++) {
-      length += entry.path[i].distanceTo(entry.path[i - 1]);
-    }
-    networkLength += length;
-  }
+  const carriageway = networkLength(network);
+  const { ids, unserved } = reachable(buildTripGraph(network), tripEnds(locations, settings.hour));
 
   let vehicleKm = 0;
   let overCapacity = 0;
@@ -134,7 +132,7 @@ export function summarise(
     landUtilisation: capacity.utilisation,
 
     roads: network.roads.length,
-    networkLength,
+    networkLength: carriageway,
 
     vehicleKm,
     vehicleHours,
@@ -144,6 +142,9 @@ export function summarise(
     meanSpeed: vehicleHours > 0 ? vehicleKm / vehicleHours : 0,
     overCapacityShare:
       assignment.links.length > 0 ? overCapacity / assignment.links.length : 0,
+
+    cutOff: locations.length - ids.size,
+    unservedTrips: Math.round(unserved * settings.trafficRate),
 
     unbuildableRoads: steepRoads(network).length
   };
@@ -183,8 +184,15 @@ const MEASURES: Array<{
   { key: 'vehicleHours', label: 'Vehicle-hours', betterWhen: 'lower', unit: 'h' },
   { key: 'meanSpeed', label: 'Mean speed', betterWhen: 'higher', unit: 'km/h' },
   { key: 'overCapacityShare', label: 'Links over capacity', betterWhen: 'lower', unit: '%' },
+  { key: 'cutOff', label: 'Buildings cut off', betterWhen: 'lower', unit: '' },
+  { key: 'unservedTrips', label: 'Trips with no way there', betterWhen: 'lower', unit: '/h' },
   { key: 'unbuildableRoads', label: 'Unbuildable roads', betterWhen: 'lower', unit: '' }
 ];
+
+/** What falls by itself when people cannot make their trips. */
+const TRAVEL: ReadonlySet<keyof ScenarioSummary> = new Set<keyof ScenarioSummary>([
+  'vehicleKm', 'vehicleHours', 'meanSpeed', 'overCapacityShare'
+]);
 
 /** Every measure that differs between two plans, largest relative change first. */
 export function compareScenarios(
@@ -198,6 +206,9 @@ export function compareScenarios(
 
       return {
         ...measure,
+        // Less traffic because people are cut off is no improvement.
+        betterWhen: TRAVEL.has(measure.key) && variant.unservedTrips > baseline.unservedTrips
+          ? 'neutral' as const : measure.betterWhen,
         baseline: from,
         variant: to,
         delta: to - from,
@@ -218,12 +229,4 @@ export function compareScenarios(
 export function isImprovement(change: Change): boolean | null {
   if (change.betterWhen === 'neutral' || change.delta === 0) return null;
   return change.betterWhen === 'higher' ? change.delta > 0 : change.delta < 0;
-}
-
-/** Total floorspace, for callers that only want the headline. */
-export function totalFloorArea(locations: Location[]): number {
-  return locations.reduce((sum, location) => {
-    const dims = getEffectiveDimensions(location);
-    return sum + dims.width * dims.depth * dims.floors;
-  }, 0);
 }

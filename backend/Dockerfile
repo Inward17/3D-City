@@ -1,4 +1,5 @@
-FROM python:3.13-slim
+# Pinned by digest, so a build tomorrow uses what was tested today.
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -8,7 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+# Each file must match the hash written down for it.
+RUN pip install --require-hashes -r requirements.txt
 
 COPY app ./app
 

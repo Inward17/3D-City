@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCityStore } from '../store/cityStore';
 import { GROUND_EXTENT, setWater } from '../utils/terrain';
 import { DryPad, GENERATED_RIVER, isNearWater, WaterShape } from '../utils/water';
@@ -14,7 +14,13 @@ import { fetchWater } from '../lib/waterTiles';
  * river on a real site would be worse than none.
  */
 export function useWater(site: { lat: number; lng: number } | null) {
-  const measured = useCityStore(s => s.terrain.state === 'measured');
+  const state = useCityStore(s => s.terrain.state);
+  // While other ground is being fetched the old is still there, and so is its
+  // water. Null before there has been any.
+  const ground = useRef({ site, measured: null as boolean | null });
+  if (ground.current.site !== site) ground.current = { site, measured: null };
+  if (state !== 'loading') ground.current.measured = state === 'measured';
+  const { measured } = ground.current;
   const locations = useCityStore(s => s.locations);
   const setWaterStatus = useCityStore(s => s.setWaterStatus);
   const [mapped, setMapped] = useState<WaterShape[] | null>(null);
@@ -34,7 +40,7 @@ export function useWater(site: { lat: number; lng: number } | null) {
     return () => { current = false; };
   }, [measured, site, setWaterStatus]);
 
-  const shapes = measured ? mapped : GENERATED_RIVER;
+  const shapes = measured === null ? null : measured ? mapped : GENERATED_RIVER;
 
   /*
     Plots by the water, which it has to go round. Compared by value: moving a

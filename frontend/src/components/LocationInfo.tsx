@@ -1,5 +1,6 @@
 import { frontagesOf } from '../utils/streets';
 import { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../store/cityStore';
 import { Building, Trees, Landmark, UtensilsCrossed, Store, School, Cross as Hospital, Library, Coffee, Hotel, X, Trash2, Route } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
@@ -54,8 +55,10 @@ function generateOccupancyData(location: Location, currentTime: number): Occupan
 }
 
 export function LocationInfo() {
-  const { selectedLocation, setSelectedLocation, timeOfDay, roads, removeLocation } =
-    useCityStore();
+  const { selectedLocation, setSelectedLocation, timeOfDay, roads, removeLocation } = useCityStore(useShallow(s => ({
+    selectedLocation: s.selectedLocation, setSelectedLocation: s.setSelectedLocation,
+    timeOfDay: s.timeOfDay, roads: s.roads, removeLocation: s.removeLocation
+  })));
   /** The building asked about, so that selecting another does not carry the question over. */
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const [tab, setTab] = useState<'info' | 'design'>('info');
@@ -119,8 +122,9 @@ export function LocationInfo() {
 
       {tab === 'design' ? (
         <div className="border-t border-slate-900/[0.07] dark:border-white/[0.08]">
-          <BuildingDesigner location={selectedLocation} />
-          <ZoningNotice location={selectedLocation} />
+          <BuildingDesigner key={selectedLocation.id} location={selectedLocation} />
+          {/* A park is open ground: there is nothing for the code to permit. */}
+          {selectedLocation.type !== 'Park' && <ZoningNotice location={selectedLocation} />}
         </div>
       ) : (
       <>

@@ -3,7 +3,7 @@ import { RoadNetwork } from './roadNetwork';
 import { Heap } from './heap';
 import { SIGNAL_CYCLE_TIME, EFFECTIVE_GREEN_SHARE } from './signalController';
 import { Crossing, CrossingStyle } from './roadCrossings';
-import { buildTripGraph, tripEnds, zonesOf, buildTrips, pathLength, Trip } from './tripModel';
+import { buildTripGraph, tripEnds, zonesOf, buildTrips, pathLength, Trip, TripGraph } from './tripModel';
 import { FREE_FLOW_SPEED } from './scale';
 import { gradeOf, gradeFactors } from './terrain';
 
@@ -165,8 +165,10 @@ export interface Link {
   freeFlowTime: number;
   /** Vehicles per hour, after any junction restriction. */
   capacity: number;
-  /** Waits at the junction it runs into. */
-  delays: ((saturation: number) => number)[];
+  /** What is built at the junction it runs into, if it runs into one. */
+  junction?: CrossingStyle;
+  /** What the capacity would be with each kind of junction there. */
+  withJunction: Record<CrossingStyle, number>;
 }
 
 export function linkId(streetLinkId: string, reversed: boolean): string {
@@ -209,12 +211,11 @@ export function buildLinks(network: RoadNetwork, weather: Weather = 'clear'): Li
 
       let capacity = SATURATION_FLOW_PER_LANE * lanes;
       if (type === 'residential') capacity *= RESIDENTIAL_CAPACITY_FACTOR;
-      const delays: Link['delays'] = [];
-      if (ahead !== undefined) {
-        const effect = crossingEffect(styleOf.get(ahead)!, lanes);
-        capacity = Math.min(capacity, effect.capacity);
-        delays.push(effect.delayAt);
-      }
+      // Weather is applied after the junction cap: bad weather slows the
+      // approach to a set of signals as well as the open road before it.
+      const given = (style: CrossingStyle) =>
+        Math.min(capacity, crossingEffect(style, lanes).capacity) * conditions.capacity * climb.capacity;
+      const junction = ahead === undefined ? undefined : styleOf.get(ahead)!;
 
       links.push({
         id: linkId(street.id, reversed),
@@ -225,10 +226,13 @@ export function buildLinks(network: RoadNetwork, weather: Weather = 'clear'): Li
         to: reversed ? street.from : street.to,
         length,
         freeFlowTime: freeFlowTime / climb.speed,
-        // Weather is applied after the junction cap: bad weather slows the
-        // approach to a set of signals as well as the open road before it.
-        capacity: capacity * conditions.capacity * climb.capacity,
-        delays
+        // With no junction ahead it runs as freely as under a bridge.
+        capacity: given(junction ?? 'bridge'),
+        junction,
+        withJunction: {
+          signals: given('signals'), roundabout: given('roundabout'),
+          bridge: given('bridge'), underpass: given('underpass')
+        }
       });
     }
   }
@@ -239,9 +243,8 @@ export function buildLinks(network: RoadNetwork, weather: Weather = 'clear'): Li
 /** Travel time on a link carrying `volume` vehicles per hour. */
 export function linkTime(link: Link, volume: number): number {
   const saturation = link.capacity > 0 ? volume / link.capacity : 1;
-  let time = bprTime(link.freeFlowTime, volume, link.capacity);
-  for (const delay of link.delays) time += delay(saturation);
-  return time;
+  const time = bprTime(link.freeFlowTime, volume, link.capacity);
+  return link.junction ? time + crossingEffect(link.junction, 1).delayAt(saturation) : time;
 }
 
 /** Origin-destination demand, independent of which way anyone drives. */
@@ -342,6 +345,8 @@ export interface LinkFlow {
   /** Vehicles per hour at equilibrium. */
   volume: number;
   capacity: number;
+  /** What the capacity would be with each kind of junction ahead. */
+  withJunction: Record<CrossingStyle, number>;
   /** volume / capacity. Above 1 the road is over capacity. */
   saturation: number;
   /** Seconds to drive it at that load. */
@@ -366,6 +371,15 @@ export interface Assignment {
   totalTravelTime: number;
 }
 
+/** The equilibrium itself, in plain lists: what the worker sends back. */
+export interface Solution {
+  volumes: number[];
+  relativeGap: number;
+  iterations: number;
+  /** For each movement that can be made: its number, its time, and its links' numbers. */
+  routes: Array<{ movement: number; time: number; path: Uint16Array | Uint32Array }>;
+}
+
 export const MAX_ITERATIONS = 40;
 export const CONVERGENCE_GAP = 1e-4;
 
@@ -382,17 +396,37 @@ export function assignTraffic(
   demand: Demand[],
   options: { maxIterations?: number; tolerance?: number; weather?: Weather } = {}
 ): Assignment {
+  const links = buildLinks(network, options.weather ?? 'clear');
+  return describe(links, demand, solve(links, demand, options));
+}
+
+/** The part that takes the time, on plain data, so that it can run in a worker. */
+export function solve(
+  links: Link[], demand: Demand[], options: { maxIterations?: number; tolerance?: number } = {}
+): Solution {
   const maxIterations = options.maxIterations ?? MAX_ITERATIONS;
   const tolerance = options.tolerance ?? CONVERGENCE_GAP;
 
-  const links = buildLinks(network, options.weather ?? 'clear');
   const load = loader(links, demand);
   const timesAt = (volumes: number[]) => links.map((link, i) => linkTime(link, volumes[i]));
 
   // Start from an empty network: everyone on their free-flow quickest path.
   let volumes = load(timesAt(links.map(() => 0)));
 
-  let relativeGap = Infinity;
+  /*
+    Relative gap: how much travel time everyone would save by all switching to
+    the current quickest paths. At equilibrium nobody can improve, so it is
+    zero.
+  */
+  const gapAt = (times: number[], target: number[]) => {
+    let current = 0;
+    let ideal = 0;
+    times.forEach((t, i) => {
+      current += t * volumes[i];
+      ideal += t * target[i];
+    });
+    return current > 0 ? (current - ideal) / current : 0;
+  };
   let iterations = 0;
 
   for (let i = 0; i < maxIterations; i++) {
@@ -400,20 +434,7 @@ export function assignTraffic(
 
     const times = timesAt(volumes);
     const target = load(times);
-
-    /*
-      Relative gap: how much travel time everyone would save by all switching to
-      the current quickest paths. At equilibrium nobody can improve, so it is
-      zero.
-    */
-    let current = 0;
-    let ideal = 0;
-    times.forEach((t, i) => {
-      current += t * volumes[i];
-      ideal += t * target[i];
-    });
-    relativeGap = current > 0 ? (current - ideal) / current : 0;
-    if (relativeGap <= tolerance) break;
+    if (gapAt(times, target) <= tolerance) break;
 
     // Directional derivative of the Beckmann objective at step size `step`.
     const slopeAt = (step: number) => {
@@ -444,25 +465,37 @@ export function assignTraffic(
   // draw a journey. Frank-Wolfe converges on link flows, not on a single route
   // per movement, so this is a reasonable stand-in rather than the real split.
   const finalTimes = timesAt(volumes);
-  const trips: Trip[] = [];
-  load(finalTimes, (movement, path, time) => {
-    const taken = path.map(i => links[i]);
-    trips.push({
-      fromId: movement.fromId,
-      toId: movement.toId,
+  const numberOf = new Map(demand.map((movement, i) => [movement, i]));
+  const routes: Solution['routes'] = [];
+  const target = load(finalTimes, (movement, path, time) => routes.push({
+    movement: numberOf.get(movement)!, time, path: links.length < 65536 ? Uint16Array.from(path) : Uint32Array.from(path)
+  }));
+
+  // Of these volumes, not of the ones before the last step.
+  return { volumes, relativeGap: gapAt(finalTimes, target), iterations, routes };
+}
+
+/** A solution in terms of streets and journeys. */
+export function describe(links: Link[], demand: Demand[], { volumes, routes, relativeGap, iterations }: Solution): Assignment {
+  // One of each: thousands of journeys share the same few hundred stretches.
+  const legs = links.map(l => ({ linkId: l.id.slice(0, -2), roadId: l.roadId, reversed: l.reversed }));
+  const trips: Trip[] = routes.map(({ movement, time, path }) => {
+    const { fromId, toId, flow } = demand[movement];
+    const taken = Array.from(path);
+    return {
+      fromId, toId, flow,
       route: {
-        legs: taken.map(l => ({ linkId: l.id.slice(0, -2), roadId: l.roadId, reversed: l.reversed })),
-        nodes: [movement.fromId, ...taken.map(l => l.to)],
-        length: taken.reduce((sum, l) => sum + l.length, 0),
+        legs: taken.map(i => legs[i]),
+        nodes: [fromId, ...taken.map(i => links[i].to)],
+        length: taken.reduce((sum, i) => sum + links[i].length, 0),
         time
-      },
-      flow: movement.flow
-    });
+      }
+    };
   });
 
   const flows: LinkFlow[] = links.map((link, i) => {
     const volume = volumes[i];
-    const time = finalTimes[i];
+    const time = linkTime(link, volume);
     return {
       linkId: link.id,
       roadId: link.roadId,
@@ -473,6 +506,7 @@ export function assignTraffic(
       to: link.to,
       volume,
       capacity: link.capacity,
+      withJunction: link.withJunction,
       saturation: link.capacity > 0 ? volume / link.capacity : 0,
       time,
       freeFlowTime: link.freeFlowTime,
@@ -501,7 +535,13 @@ export function demandForHour(
   occupantsPerVehicle: number,
   rate = 1
 ): Demand[] {
-  const graph = buildTripGraph(network);
+  return demandOver(buildTripGraph(network), locations, hour, occupantsPerVehicle, rate);
+}
+
+/** The same, for a graph already built. */
+export function demandOver(
+  graph: TripGraph, locations: Location[], hour: number, occupantsPerVehicle: number, rate = 1
+): Demand[] {
   const trips = buildTrips(graph, zonesOf(tripEnds(locations, hour), locations, graph), occupantsPerVehicle);
   return trips.map(t => ({
     fromId: t.fromId,
@@ -588,18 +628,16 @@ export function busiestThrough(crossing: Crossing, assignment: Assignment): Link
  */
 export function compareCrossingStyles(
   crossing: Crossing,
-  assignment: Assignment,
-  roadType: string
+  assignment: Assignment
 ): { style: CrossingStyle; capacity: number; delay: number; saturation: number }[] {
-  const lanes = LANES_PER_DIRECTION[roadType] ?? 1;
-
   // Busiest direction through this crossing sets the delay each style implies.
-  const volume = busiestThrough(crossing, assignment)?.volume ?? 0;
+  const busiest = busiestThrough(crossing, assignment);
+  const volume = busiest?.volume ?? 0;
 
   return (['signals', 'roundabout', 'bridge', 'underpass'] as CrossingStyle[]).map(style => {
-    const effect = crossingEffect(style, lanes);
-    const capacity = effect.capacity;
-    const saturation = Number.isFinite(capacity) ? volume / capacity : 0;
-    return { style, capacity, delay: effect.delayAt(saturation), saturation };
+    // The same figures the assignment itself works with: hill, weather and lanes included.
+    const capacity = busiest?.withJunction[style] ?? 0;
+    const saturation = capacity > 0 ? volume / capacity : 0;
+    return { style, capacity, delay: crossingEffect(style, 1).delayAt(saturation), saturation };
   });
 }

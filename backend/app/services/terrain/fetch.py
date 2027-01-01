@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import httpx
 
 from app.core.config import settings
@@ -12,6 +14,9 @@ class TileFetchError(RuntimeError):
     pass
 
 
+# The ground does not change, and another grid of the same site needs the same
+# tiles. About 100 KB each. Failures are not kept.
+@lru_cache(maxsize=256)
 def fetch_tile(tile: TileRef) -> bytes:
     """
     Download one terrain tile.

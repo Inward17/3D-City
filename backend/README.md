@@ -1,8 +1,8 @@
 # 3D City Planner — local server
 
-FastAPI service behind the features that need more than the browser: measured
-elevation, OpenStreetMap import, saved and forked scenarios, and the planning
-assistant. The 3D view, traffic model and everything else run without it.
+FastAPI service behind the planning assistant. It also has terrain, scenario and
+OpenStreetMap import endpoints, which the front end no longer uses: the browser
+does that work itself.
 
 ## Run it
 
@@ -27,7 +27,7 @@ All under `/api/v1`.
 
 | Method and path | What it does |
 |---|---|
-| `GET /scenarios`, `POST /scenarios` | List and create scenarios |
+| `GET /scenarios`, `POST /scenarios` | List (`limit`, `offset`; without the cities) and create scenarios |
 | `GET /scenarios/{id}`, `PATCH /scenarios/{id}`, `DELETE /scenarios/{id}` | Read, update (including its buildings and roads) or delete a scenario |
 | `POST /scenarios/{id}/fork` | Copy a scenario to try a change |
 | `POST /scenarios/{id}/terrain/ingest` | Fetch elevation for the site (runs as a job) |
@@ -63,6 +63,7 @@ The API key never leaves the server.
 app/
 ├── main.py              App, CORS, routers
 ├── core/config.py       Settings
+├── core/guard.py        Body size, and who may ask for changes
 ├── db/                  SQLAlchemy tables and session
 ├── api/routes/          scenarios, terrain, osm, jobs, assistant
 └── services/
@@ -79,7 +80,19 @@ tests/                   pytest; never touches data/
 pytest
 ```
 
-`tests/conftest.py` points the database and data directory at a temporary
-folder, so the suite never writes to `data/`. `test_terrain_real.py` fetches
-real tiles, so it needs network access; leave it out offline with
-`pytest --ignore=tests/test_terrain_real.py`.
+Install `requirements-dev.txt` first. `tests/conftest.py` points the database
+and data directory at a temporary folder, so the suite never writes to `data/`.
+Tests that fetch real tiles are skipped; run them with `pytest -m network`.
+
+## Dependencies
+
+`requirements.in` lists what the service imports. `requirements.txt` is written
+from it, with every version and hash; the commands are at the top of the former.
+
+## What it refuses
+
+- Bodies over 2 MB, and changes asked for by pages of other sites.
+- More than 20 jobs waiting. Jobs cut off by a restart are marked failed.
+- More than 30 assistant turns a minute, or one longer than 240 seconds.
+- An OpenStreetMap import over a plan changed since it was asked for. Map data
+  is kept for an hour; `force=true` asks again.

@@ -189,13 +189,19 @@ TOOLS: list[dict] = [
 # cannot run up a large bill on someone's key.
 MAX_MESSAGES = 200
 MAX_REQUEST_BYTES = 400_000
+# Turns the whole service will start in a minute. Each one costs money, and a
+# page stuck in a loop would spend it all night.
+MAX_TURNS_PER_MINUTE = 30
+# Less than the browser (280 s) and the proxy (300 s) wait, so that whoever
+# asked hears why.
+TURN_SECONDS = 240
 
 
 class AssistantNotConfigured(Exception):
     """No usable credentials for the Claude API."""
 
 
-def _client() -> anthropic.Anthropic:
+def _client() -> anthropic.AsyncAnthropic:
     """
     A key from backend/.env when there is one; otherwise the SDK's own lookup.
 
@@ -206,8 +212,8 @@ def _client() -> anthropic.Anthropic:
     `ant auth login` profile.
     """
     if settings.ANTHROPIC_API_KEY:
-        return anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
-    return anthropic.Anthropic()
+        return anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
+    return anthropic.AsyncAnthropic()
 
 
 def is_configured() -> bool:
@@ -225,7 +231,7 @@ def is_configured() -> bool:
     )
 
 
-def respond(messages: list[dict]) -> dict:
+async def respond(messages: list[dict]) -> dict:
     """
     One turn from Claude: the conversation so far in, the assistant's reply out.
 
@@ -238,7 +244,7 @@ def respond(messages: list[dict]) -> dict:
             "No Claude API credentials. Set ANTHROPIC_API_KEY in backend/.env."
         )
 
-    response = _client().beta.messages.create(
+    response = await _client().beta.messages.create(
         model=settings.ASSISTANT_MODEL,
         max_tokens=16000,
         system=SYSTEM_PROMPT,

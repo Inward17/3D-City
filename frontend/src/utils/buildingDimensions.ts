@@ -23,10 +23,9 @@ const clamp = (v: number, min: number, max: number) =>
 /**
  * Footprint per building type, in world units.
  *
- * Single source of truth. This table previously existed in four places
- * (Buildings, MergedBuildingGeometry, LODBuildings, InstancedWindows) and the
- * copies had drifted, so windows were being placed against different
- * dimensions than the walls they were meant to sit on.
+ * Single source of truth. This table used to be copied wherever buildings were
+ * drawn and the copies had drifted, so windows were being placed against
+ * different dimensions than the walls they were meant to sit on.
  */
 export function getBuildingDimensions(type: Location['type'] | string): Dimensions {
   switch (type) {

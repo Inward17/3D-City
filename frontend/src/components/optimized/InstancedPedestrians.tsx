@@ -1,4 +1,4 @@
-import { useRef, useMemo, useEffect } from 'react';
+import { useRef, useMemo, useEffect, useLayoutEffect } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { Location, Road } from '../../types/city';
@@ -48,7 +48,8 @@ export function InstancedPedestrians({
   locations: Location[];
   roads: Road[];
 }) {
-  const timeOfDay = useCityStore(s => s.timeOfDay);
+  // Who is out goes by the hour, so a running clock changes nothing in between.
+  const hour = useCityStore(s => Math.floor(s.timeOfDay));
   const trafficRate = useCityStore(s => s.trafficRate);
   const network = useRoadNetwork(locations, roads);
   const spot = useSpot(300);
@@ -76,12 +77,12 @@ export function InstancedPedestrians({
   const upVector = useMemo(() => new THREE.Vector3(0, 1, 0), []);
 
   const footways = useMemo<Footway[]>(
-    () => footwaysFor(network, locations, timeOfDay, trafficRate),
+    () => footwaysFor(network, locations, hour, trafficRate),
   /* eslint-disable-next-line react-hooks/exhaustive-deps --
      groundEpoch is not read here: it is the version of the module-level
      terrain that `elevationAt` samples, which the linter cannot see. Without
      it this memo never notices the ground being excavated underneath it. */
-    [network, locations, timeOfDay, trafficRate, groundEpoch]
+    [network, locations, hour, trafficRate, groundEpoch]
   );
 
   /*
@@ -90,8 +91,12 @@ export function InstancedPedestrians({
     Seeded deterministically from an index rather than at random, so the crowd
     does not reshuffle every time the hour changes — only its size does.
   */
+  const last = useRef({ network, people: new Map<string, Walker>() });
   const walkers = useMemo<Walker[]>(() => {
     const out: Walker[] = [];
+    // Whoever is still out carries on from where they are.
+    const before = last.current.network === network ? last.current.people : new Map<string, Walker>();
+    const people = new Map<string, Walker>();
 
     // On a big site the nearest streets have the people; see useSpot.
     const order = footways.map((_, f) => f);
@@ -104,8 +109,9 @@ export function InstancedPedestrians({
       if (out.length >= MAX_PEOPLE) break;
       const footway = footways[f];
       for (let i = 0; i < footway.walkers && out.length < MAX_PEOPLE; i++) {
-        const unit = hashUnit(`${f}:${i}`);
-        out.push({
+        const id = `${f}:${i}`;
+        const unit = hashUnit(id);
+        const walker = before.get(id) ?? {
           footway: f,
           // Spread along the length, not bunched at the start.
           distance: (i / Math.max(1, footway.walkers)) * footway.length,
@@ -113,12 +119,22 @@ export function InstancedPedestrians({
           pace: paceFor(unit) * (i % 2 === 0 ? 1 : -1),
           seed: hashUnit(`person ${f}:${i}`),
           colour: new THREE.Color(COAT_COLOURS[Math.floor(unit * COAT_COLOURS.length)])
-        });
+        };
+        people.set(id, walker);
+        out.push(walker);
       }
     }
 
+    last.current = { network, people };
     return out;
-  }, [footways, spot]);
+  }, [network, footways, spot]);
+
+  useLayoutEffect(() => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    walkers.forEach((walker, i) => mesh.setColorAt(i, walker.colour));
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [walkers]);
 
   useFrame((_state, delta) => {
     if (!meshRef.current || walkers.length === 0) return;
@@ -150,13 +166,11 @@ export function InstancedPedestrians({
       const travelled = walker.pace >= 0 ? walker.distance : -walker.distance;
       walk.setXYZ(i, (((travelled / (STRIDE * height)) + seed) % 1) * Math.PI * 2, seed, 1);
       meshRef.current.setMatrixAt(i, tempMatrix);
-      meshRef.current.setColorAt(i, walker.colour);
     }
 
     meshRef.current.count = walkers.length;
     meshRef.current.instanceMatrix.needsUpdate = true;
     walk.needsUpdate = true;
-    if (meshRef.current.instanceColor) meshRef.current.instanceColor.needsUpdate = true;
   });
 
   if (walkers.length === 0) return null;

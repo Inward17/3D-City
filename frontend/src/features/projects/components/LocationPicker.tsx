@@ -32,7 +32,11 @@ export function LocationPicker({ lat, lng, zoom, onChange }: LocationPickerProps
             <Map
                 {...viewState}
                 onMove={evt => setViewState(evt.viewState)}
-                onClick={(evt) => onChange(evt.lngLat.lat, evt.lngLat.lng, viewState.zoom)}
+                onClick={(evt) => {
+                    // The map goes round and round; a place is only ever in one of them.
+                    const at = evt.lngLat.wrap();
+                    onChange(at.lat, at.lng, viewState.zoom);
+                }}
                 onZoomEnd={(evt) => onChange(lat, lng, evt.viewState.zoom)}
                 mapStyle={isDark ? BASEMAP.dark : BASEMAP.streets}
                 cursor="crosshair"

@@ -26,7 +26,7 @@ function frameGeometry(): THREE.BufferGeometry {
     bar(-0.5, 0, 0.09, 0.07, 1.06, 0.18), bar(0.5, 0, 0.09, 0.07, 1.06, 0.18),
     bar(0, 0.5, 0.09, 1.07, 0.06, 0.18), bar(0, 0, 0.06, 0.035, 1, 0.1),
     bar(0, -0.53, 0.15, 1.2, 0.06, 0.34)
-  ])!;
+  ]);
 }
 
 const FRAME = frameGeometry();
@@ -123,7 +123,7 @@ function Windows({ tile }: { tile: Tile<Fronts> }) {
   if (count === 0) return null;
   return (
     <>
-      <instancedMesh key={`glass-${count}`} ref={glass} args={[geometry, undefined, count]} dispose={null}>
+      <instancedMesh key={`glass-${count}`} ref={glass} args={[geometry, undefined, count]}>
         <meshStandardMaterial
           color="#64747f" metalness={0.72} roughness={0.07} envMapIntensity={1.15}
           onBeforeCompile={patchGlass} customProgramCacheKey={() => 'glass'}
@@ -131,7 +131,7 @@ function Windows({ tile }: { tile: Tile<Fronts> }) {
       </instancedMesh>
       {graphics === 'high' && (
         <Within tile={tile} reach={FRAMES_SEEN}>
-        <instancedMesh key={`frame-${count}`} ref={frame} args={[FRAME, undefined, count]} receiveShadow dispose={null}>
+        <instancedMesh key={`frame-${count}`} ref={frame} args={[FRAME, undefined, count]} receiveShadow>
           <meshStandardMaterial color="#d8d5cd" roughness={0.6} metalness={0.1} />
         </instancedMesh>
         </Within>
@@ -172,7 +172,7 @@ function PartsTile({ own, shape }: { own: FacadePart[]; shape: FacadePart['shape
   return (
     <instancedMesh
       key={`${shape}-${own.length}`} ref={ref} args={[shape === 'box' ? BOX : TANK, undefined, own.length]}
-      castShadow receiveShadow dispose={null}
+      castShadow receiveShadow
     >
       <meshStandardMaterial roughness={shape === 'box' ? 0.82 : 0.5} {...surface('plaster')} />
     </instancedMesh>

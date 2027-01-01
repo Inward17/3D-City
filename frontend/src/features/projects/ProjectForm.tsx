@@ -54,7 +54,8 @@ export function ProjectForm({ mode, initialData }: { mode: 'create' | 'edit'; in
             />
           </div>
 
-          <fieldset>
+          {/* Only to start from: a city's streets do not become a campus's. */}
+          {creating && <fieldset>
             <legend className={LABEL}>Start from</legend>
             <div className="grid gap-1.5 sm:grid-cols-2">
               {TYPES.map(({ id, label, note }) => (
@@ -73,7 +74,7 @@ export function ProjectForm({ mode, initialData }: { mode: 'create' | 'edit'; in
                 </label>
               ))}
             </div>
-          </fieldset>
+          </fieldset>}
 
           <div>
             <div className="flex items-baseline justify-between gap-4">

@@ -6,7 +6,9 @@ self.onmessage = async ({ data: { file, name, site, scale } }) => {
   // A worker has its own copy of everything, the size of the ground included.
   setSiteScale(scale);
   try {
-    self.postMessage({ patch: await readDem(file, name, site) });
+    const patch = await readDem(file, name, site);
+    // Handed over, not copied.
+    self.postMessage({ patch }, { transfer: [patch.heights.buffer] });
   } catch (error) {
     self.postMessage({ problem: error instanceof Error ? error.message : String(error) });
   }

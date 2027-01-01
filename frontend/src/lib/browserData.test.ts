@@ -43,7 +43,7 @@ async function png(width: number, height: number, rgb: (x: number, y: number) =>
   return new Uint8Array([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
     ...chunk('IHDR', [...word(width), ...word(height), 8, 2, 0, 0, 0]), ...chunk('IDAT', packed), ...chunk('IEND', [])
-  ]).buffer as ArrayBuffer;
+  ]).buffer;
 }
 
 const PUNE = { lat: 18.5204, lng: 73.8567 };
@@ -232,6 +232,19 @@ describe('versions and plan files', () => {
     expect(() => readPlanFile(JSON.stringify({ ...file, version: 2 }))).toThrow('newer version');
     expect(readPlanFile(JSON.stringify({ ...file, project: { ...file.project, scale: 'ward' } })).project.scale).toBe('ward');
     expect(readPlanFile(JSON.stringify({ ...file, project: { ...file.project, scale: 'planet' } })).project.scale).toBeUndefined();
+    const withCity = (change: (city: typeof file.city) => void) => {
+      const copy = structuredClone(file);
+      change(copy.city);
+      return () => readPlanFile(JSON.stringify(copy));
+    };
+    expect(withCity(c => { c.locations[1].id = c.locations[0].id; })).toThrow('same id');
+    expect(withCity(c => { c.locations[0].position[0] = 1e9; })).toThrow('kilometres');
+    const [odd] = withCity(c => {
+      Object.assign(c.locations[0], { name: 7, color: 'url(x)', zone: {}, extra: 1, design: { width: 'wide', floors: 9e9, roof: 'dome' } });
+    })().city.locations;
+    expect(odd).toMatchObject({ name: odd.type, design: { floors: 60 } });
+    expect(Object.keys(odd).sort()).toEqual(['description', 'design', 'id', 'name', 'position', 'type']);
+    expect(odd.design).toEqual({ floors: 60 });
     file.city.roads[0].path = 'nowhere';
     expect(() => readPlanFile(JSON.stringify(file))).toThrow('cannot be opened');
   });

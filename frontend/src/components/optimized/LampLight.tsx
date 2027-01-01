@@ -88,8 +88,8 @@ export function LampLight({ positions }: { positions: THREE.Vector3[] }) {
   if (positions.length === 0) return null;
   return (
     <>
-      <instancedMesh key={`beam-${positions.length}`} ref={beam} args={[CONE, BEAM, positions.length]} dispose={null} renderOrder={3} />
-      <instancedMesh key={`pool-${positions.length}`} ref={pool} args={[DISC, POOL, positions.length]} dispose={null} renderOrder={2} />
+      <instancedMesh key={`beam-${positions.length}`} ref={beam} args={[CONE, BEAM, positions.length]} renderOrder={3} />
+      <instancedMesh key={`pool-${positions.length}`} ref={pool} args={[DISC, POOL, positions.length]} renderOrder={2} />
     </>
   );
 }

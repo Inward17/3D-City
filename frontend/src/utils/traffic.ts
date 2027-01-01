@@ -32,6 +32,12 @@ const HEADROOM = 3;
 /** Standing this long, seconds, is a knot and not a queue: longer than a red light. */
 const STUCK = 120;
 
+/** Side of the squares vehicles are looked up by, metres. */
+const SQUARE = 40;
+const squareOf = (i: number, j: number) => i * 65536 + j;
+/** No vehicle is longer than this, metres. */
+const LONGEST = 20;
+
 export interface Vehicle extends Pose, Box {
   pathIndex: number;
   /** The journey after this one, known early so the driver can see into it. */
@@ -163,6 +169,8 @@ export class Traffic {
   private lanes = new Map<number, Lane>();
   private passes: JunctionPass[][] = [];
   private turns = 0;
+  /** Who is in each square of ground, as of the start of this step. */
+  private squares = new Map<number, Vehicle[]>();
 
   constructor(
     private paths: DrivablePath[],
@@ -204,8 +212,10 @@ export class Traffic {
   private clear(v: Vehicle, room: number): boolean {
     return this.vehicles.every(o => {
       if (o === v || !o.active || Math.abs(o.y - v.y) > HEADROOM) return true;
-      const [x, z] = [o.x - v.x, o.z - v.z];
-      if (Math.hypot(x, z) > (o.length + v.length) / 2 + room) return true;
+      const x = o.x - v.x;
+      const z = o.z - v.z;
+      const near = (o.length + v.length) / 2 + room;
+      if (x * x + z * z > near * near) return true;
       const across = Math.abs(x * v.dz - z * v.dx);
       const aligned = Math.abs(o.dx * v.dx + o.dz * v.dz) > 0.95;
       return aligned && across > (o.width + v.width) / 2 + ELBOW;
@@ -334,18 +344,35 @@ export class Traffic {
     return Math.hypot(ax - bx, az - bz) < 2.5;
   }
 
+  private sort() {
+    for (const square of this.squares.values()) square.length = 0;
+    for (const v of this.vehicles) {
+      if (!v.active) continue;
+      const key = squareOf(Math.floor(v.x / SQUARE), Math.floor(v.z / SQUARE));
+      const square = this.squares.get(key);
+      if (square) square.push(v);
+      else this.squares.set(key, [v]);
+    }
+  }
+
   /** Bumper to bumper to whatever is ahead in the lane, and how fast that is going. */
   private ahead(v: Vehicle, look: number): Leader {
     const near: Vehicle[] = [];
-    for (const o of this.vehicles) {
-      if (o === v || !o.active || Math.abs(o.y - v.y) > HEADROOM * 2) continue;
-      const reach = look + v.length + o.length;
-      const [x, z] = [o.x - v.x, o.z - v.z];
-      if (x * x + z * z > reach * reach) continue;
-      const facing = o.dx * v.dx + o.dz * v.dz;
-      // Close by and going the same way, the one in front goes first.
-      if (facing > 0 && x * v.dx + z * v.dz <= 0 && Math.hypot(x, z) < (v.length + o.length) / 2 + 3) continue;
-      near.push(o);
+    const furthest = look + v.length + LONGEST;
+    for (let i = Math.floor((v.x - furthest) / SQUARE); i <= (v.x + furthest) / SQUARE; i++) {
+      for (let j = Math.floor((v.z - furthest) / SQUARE); j <= (v.z + furthest) / SQUARE; j++) {
+        for (const o of this.squares.get(squareOf(i, j)) ?? []) {
+          if (o === v || Math.abs(o.y - v.y) > HEADROOM * 2) continue;
+          const reach = look + v.length + o.length;
+          const x = o.x - v.x;
+          const z = o.z - v.z;
+          if (x * x + z * z > reach * reach) continue;
+          const facing = o.dx * v.dx + o.dz * v.dz;
+          // Close by and going the same way, the one in front goes first.
+          if (facing > 0 && x * v.dx + z * v.dz <= 0 && Math.hypot(x, z) < (v.length + o.length) / 2 + 3) continue;
+          near.push(o);
+        }
+      }
     }
     if (near.length === 0) return OPEN_ROAD;
 
@@ -425,6 +452,7 @@ export class Traffic {
       else if (!v.active && tries < 40) { tries++; this.spawn(v); }
     }
 
+    this.sort();
     const moves: Array<{ v: Vehicle; speed: number; travelled: number }> = [];
     for (const v of this.vehicles) {
       if (!v.active) continue;

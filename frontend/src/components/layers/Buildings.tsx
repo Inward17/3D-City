@@ -1,5 +1,6 @@
 import { GROUND_LAYER, groundLayer } from '../../utils/groundLayers';
 import { useEffect, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useCityStore } from '../../store/cityStore';
 import { groundLevelFor } from '../../utils/terrain';
 import { createTerrainDisc, parkOuterRadius, PARK_PATH_WIDTH } from '../../utils/roadGeometry';
@@ -122,7 +123,7 @@ function Highlight({ location, selected }: { location: Location; selected: boole
   const { width, height, depth, angle } = getEffectiveDimensions(location);
   return (
     <group position={[location.position[0], groundLevelFor(location), location.position[2]]} rotation={[0, angle, 0]}>
-      <mesh geometry={BOX} position={[0, height / 2 + PLINTH, 0]} scale={[width, height, depth]} raycast={() => null} dispose={null}>
+      <mesh geometry={BOX} position={[0, height / 2 + PLINTH, 0]} scale={[width, height, depth]} raycast={() => null}>
         <meshBasicMaterial
           color={selected ? '#38bdf8' : '#7dd3fc'} opacity={selected ? 0.55 : 0.25}
           transparent blending={THREE.AdditiveBlending} depthWrite={false} fog={false}
@@ -140,7 +141,10 @@ function Highlight({ location, selected }: { location: Location; selected: boole
 }
 
 function Park({ location, outer }: { location: Location; outer: number }) {
-  const { selectedLocation, setSelectedLocation, isPlacingBuilding } = useCityStore();
+  const { selectedLocation, setSelectedLocation, isPlacingBuilding } = useCityStore(useShallow(s => ({
+    selectedLocation: s.selectedLocation, setSelectedLocation: s.setSelectedLocation,
+    isPlacingBuilding: s.isPlacingBuilding
+  })));
   const isSelected = selectedLocation?.id === location.id;
 
   const level = groundLevelFor(location);

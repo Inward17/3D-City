@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import tempfile
+import threading
 from dataclasses import dataclass, asdict
 from pathlib import Path
 
@@ -160,6 +163,30 @@ def paths_for(data_dir: Path, scenario_id: str) -> tuple[Path, Path]:
     return directory / f"{scenario_id}.f32", directory / f"{scenario_id}.json"
 
 
+#: One writer at a time, so the grid and its description are of the same ground.
+#: ponytail: one lock for every scenario; the writes take milliseconds.
+_writing = threading.Lock()
+
+
+def _replace(path: Path, data: bytes) -> None:
+    """Write a file whole or not at all: a reader never meets half of one."""
+    handle, temporary = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def remove(data_dir: Path, scenario_id: str) -> None:
+    """Delete a scenario's ground, if it has any."""
+    with _writing:
+        for path in paths_for(data_dir, scenario_id):
+            path.unlink(missing_ok=True)
+
+
 def save(data_dir: Path, scenario_id: str, heights: np.ndarray, meta: HeightfieldMeta):
     """
     Write the grid as raw little-endian float32 plus JSON metadata.
@@ -169,8 +196,9 @@ def save(data_dir: Path, scenario_id: str, heights: np.ndarray, meta: Heightfiel
     fixed so it does not depend on the machine that wrote it.
     """
     binary_path, meta_path = paths_for(data_dir, scenario_id)
-    heights.astype("<f4").tofile(binary_path)
-    meta_path.write_text(json.dumps(asdict(meta), indent=2))
+    with _writing:
+        _replace(binary_path, heights.astype("<f4").tobytes())
+        _replace(meta_path, json.dumps(asdict(meta), indent=2).encode())
     return binary_path, meta_path
 
 

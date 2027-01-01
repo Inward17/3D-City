@@ -16,6 +16,29 @@ import os
 import tempfile
 from pathlib import Path
 
+import pytest
+
 _tmp = Path(tempfile.mkdtemp(prefix="citytest-"))
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{(_tmp / 'test.db').as_posix()}")
 os.environ.setdefault("DATA_DIR", str(_tmp))
+
+
+@pytest.fixture(autouse=True)
+def _ask_the_map_again():
+    """Answers are kept between imports; one test's must not reach the next."""
+    from app.services.osm import overpass
+
+    overpass._kept.clear()
+
+
+def pytest_collection_modifyitems(config, items):
+    """
+    Tests marked `network` use public services that are slow, shared and
+    sometimes down, so they run only when asked for: pytest -m network
+    """
+    if config.option.markexpr:
+        return
+    skip = pytest.mark.skip(reason="needs the network; run with -m network")
+    for item in items:
+        if "network" in item.keywords:
+            item.add_marker(skip)
