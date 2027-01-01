@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import type { Location, Road, ZoneType } from '../types/city';
-import { Footprint, footprintOf, footprintsIntersect } from './buildingCollision';
+import { Footprint, footprintGrid, footprintsIntersect } from './buildingCollision';
+import type { Grid } from './grid';
 import { pavementWidthFor, ROAD_WIDTH } from './scale';
 import { bridgeSpans, Crossing, riseAt } from './roadCrossings';
 import type { VerticalCurves } from './roadGrading';
@@ -186,13 +187,16 @@ type Look = 'crest' | 'dip' | 'view';
  * hide. Only shortfalls within the stopping distance are returned.
  */
 function shortestViews(
-  length: number, pointAt: (along: number) => THREE.Vector3, sight: number, lane: number, buildings: Location[]
+  length: number, pointAt: (along: number) => THREE.Vector3, sight: number, lane: number, buildings: Grid<Footprint>
 ): Partial<Record<Look, { seen: number; at: PlanPoint }>> {
   const worst: Partial<Record<Look, { seen: number; at: PlanPoint }>> = {};
   // About every four metres, and exactly at the stopping distance.
   const step = sight / Math.round(sight / 4);
   const forward = Array.from({ length: Math.floor(length / step) + 1 }, (_, i) => pointAt(i * step));
-  const near = buildings.map(footprintOf).filter(box =>
+  const [xs, zs] = [forward.map(p => p.x), forward.map(p => p.z)];
+  const near = buildings.near(
+    Math.min(...xs) - sight / 2, Math.min(...zs) - sight / 2, Math.max(...xs) + sight / 2, Math.max(...zs) + sight / 2
+  ).filter(box =>
     forward.some(p => Math.hypot(p.x - box.x, p.z - box.z) < sight / 2 + Math.hypot(box.width, box.depth) / 2));
 
   for (const line of [forward, [...forward].reverse()]) {
@@ -243,7 +247,7 @@ export function checkRoads(network: RoadNetwork, locations: Location[]): Finding
     .filter(l => BUSY.has(l.zone))
     .map(l => network.access.get(l.id)?.roadId));
   // A park is open ground: it hides nothing.
-  const solid = locations.filter(l => l.type !== 'Park');
+  const solid = footprintGrid(locations.filter(l => l.type !== 'Park'));
   const served = new Set([...network.access.values()].map(a => a.roadId));
 
   for (const { road, path, bridges } of network.roads) {

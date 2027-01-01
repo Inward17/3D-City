@@ -124,12 +124,18 @@ export function footwaysFor(
     .filter(c => c.style === 'roundabout')
     .map(c => ({ x: c.point.x, z: c.point.y, radius: roundaboutRadii(c).outer + 1.5 }));
 
+  // People on the street are a share of the people in the buildings along
+  // it, at this hour, divided between its two footways.
+  const activityOn = new Map<string, number>();
+  for (const building of locations) {
+    const roadId = network.access.get(building.id)?.roadId;
+    if (roadId === undefined) continue;
+    const inside = buildingCapacity(building) * occupancyFactor(building.type, Math.floor(hour), building.zone);
+    activityOn.set(roadId, (activityOn.get(roadId) ?? 0) + inside);
+  }
+
   for (const entry of network.roads) {
-    // People on the street are a share of the people in the buildings along
-    // it, at this hour, divided between its two footways.
-    const activity = locations.reduce((sum, building) =>
-      network.access.get(building.id)?.roadId !== entry.road.id ? sum
-        : sum + buildingCapacity(building) * occupancyFactor(building.type, Math.floor(hour), building.zone), 0);
+    const activity = activityOn.get(entry.road.id) ?? 0;
 
     /*
       Nobody walks on a bridge or its ramps in this model: that implies a

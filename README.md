@@ -39,7 +39,7 @@ Plan a district on the ground it stands on. Lay out buildings and streets on rea
 - Upload your own elevation file, such as a drone survey, as a GeoTIFF in WGS 84 or UTM. The free data fills the ground around it, moved to match its heights.
 - Rivers and lakes come with it, from the map: real ones on measured ground, a generated river on generated ground. Roads bridge them, and buildings cannot be placed in them.
 - Turn on the street map to see the plan over the real place, to scale.
-- Import the real streets and largest buildings within 500 m from OpenStreetMap, or start from a city or campus template laid out on a street grid.
+- Import the real streets and largest buildings from OpenStreetMap for a district (1 km across), a neighbourhood (2 km) or a ward (5 km), or start from a city or campus template laid out on a street grid.
 
 **Streets and junctions**
 - Streets come first and buildings stand in the blocks between them. Draw one by clicking its start, its bends and its end. It snaps to existing streets, forms a junction wherever it meets one, and is refused if a building is in the way, a bend is too sharp or two junctions would be too close.
@@ -116,7 +116,7 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:5173>. Projects save to the browser's local storage; there is no account and no sign-in.
+Open <http://localhost:5173>. Projects save in the browser (IndexedDB); there is no account and no sign-in.
 
 To run the assistant's server as well:
 
@@ -283,12 +283,13 @@ Notable suites:
 ## Limits
 
 - The numbers are estimates for comparing options. They do not replace a survey, a traffic count or an engineer's sign-off.
-- Free elevation has about 30 m between samples over India: right for the slope across a site, too coarse for a kerb or a drain. An uploaded survey is averaged to the 10 m the ground is drawn at, so it gives true slopes and levels, not kerbs. It stays in the browser: an exported or copied plan does not carry it.
+- Free elevation has about 30 m between samples over India: right for the slope across a site, too coarse for a kerb or a drain. An uploaded survey is averaged to the 10 m the ground is drawn at (20 m on a ward), so it gives true slopes and levels, not kerbs. It stays in the browser: an exported or copied plan does not carry it.
 - The map says where water is, not how deep. River depth, bank height and bridge clearance are assumed, so this is not a flood model.
 - The zoning rules are a generic code, not any city's regulations.
 - The road checks use the codes' limits for flat ground and treat Main as a sub-arterial, Secondary as a collector and Local as a local street. Slopes are averaged over 40 m. Medians, camber, banking, sight distance, crests and dips, and cycle tracks are not checked.
+- A ward is heavy. With 1,000 streets and 10,000 buildings it takes about 25 seconds to load fully, and each street edit is followed by several seconds of pauses. On a site of more than 400 streets, the earthworks for regrading are not costed in advance. Far from the camera, buildings lose their window frames, trees become plain shapes, and vehicles and people are placed only near where you look.
 - Projects live in the browser's storage. Clearing site data clears them too, so export the ones that matter.
-- A map import is a starting point: streets that would put two junctions within 30 m are left out, which costs an old town about a quarter of its street length and a grid city next to nothing. At most 100 streets and the 600 largest buildings are kept, and each building is drawn as the rectangle that fits it best, turned the way it really stands.
+- A map import is a starting point: streets that would put two junctions within 30 m are left out, which costs an old town about a quarter of its street length and a grid city next to nothing. At most 100 streets and the 600 largest buildings are kept for a district, 400 and 5,000 for a neighbourhood, 1,500 and 15,000 for a ward, and each building is drawn as the rectangle that fits it best, turned the way it really stands.
 
 ---
 

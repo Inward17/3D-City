@@ -1,6 +1,7 @@
 import type { Location, Road } from '../types/city';
 import { corridorSection } from './corridor';
 import { distanceToFootprint, footprintOf, KeepOut } from './buildingCollision';
+import { boxOf, Grid, toBox } from './grid';
 
 /**
  * Streets in plan: their length, what fronts them, and the land they take.
@@ -80,11 +81,28 @@ export interface Frontage extends OnStreet {
   roadId: string;
 }
 
+const filed = new WeakMap<object, Grid<unknown>>();
+
+/** The streets that may pass within `reach` of a point. The list is filed once, so never one that is added to. */
+export function roadsNear<R extends Pick<Road, 'path'>>(roads: R[], x: number, z: number, reach: number): R[] {
+  let grid = filed.get(roads) as Grid<R> | undefined;
+  if (!grid) {
+    filed.set(roads, grid = new Grid(100));
+    for (const road of roads) {
+      const b = boxOf(road.path);
+      grid.add(road, b.x0, b.z0, b.x1, b.z1);
+    }
+  }
+  return grid.around(x, z, reach);
+}
+
 /** Every street a building fronts, nearest first. A corner plot has two. */
 export function frontagesOf(location: Location, roads: Road[]): Frontage[] {
   const box = footprintOf(location);
   const [x, , z] = location.position;
-  return roads
+  const furthest = ACCESS_REACH + Math.hypot(box.width, box.depth) / 2;
+  return roadsNear(roads, x, z, furthest)
+    .filter(road => toBox(boxOf(road.path), x, z) <= furthest)
     .map(road => ({ roadId: road.id, ...nearestOnStreet(road.path, x, z) }))
     .filter(f => distanceToFootprint(f.x, f.z, box) <= ACCESS_REACH)
     .sort((a, b) => a.distance - b.distance);
@@ -108,6 +126,13 @@ export function streetKeepOuts(roads: Array<Pick<Road, 'path' | 'type'>>): KeepO
     }
   }
   return out;
+}
+
+/** Circles of land, filed by where they are. */
+export function keepOutGrid(keepOuts: KeepOut[]): Grid<KeepOut> {
+  const grid = new Grid<KeepOut>(40);
+  for (const k of keepOuts) grid.add(k, k.x - k.radius, k.z - k.radius, k.x + k.radius, k.z + k.radius);
+  return grid;
 }
 
 /** The first building standing on this land, if any. */

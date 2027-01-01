@@ -4,7 +4,8 @@ import { getBuildingDimensions, turned } from './buildingDimensions';
 import { distanceToFootprint, footprintCorners, footprintOf, KeepOut, MIN_BUILDING_GAP } from './buildingCollision';
 import { roundaboutRadii } from './roadCrossings';
 import type { RoadNetwork } from './roadNetwork';
-import { nearestOnStreet, PlanPoint, streetKeepOuts } from './streets';
+import { Box, boxOf, Grid, toBox } from './grid';
+import { keepOutGrid, nearestOnStreet, PlanPoint, roadsNear, streetKeepOuts } from './streets';
 
 /**
  * Blocks and plots: the land the streets leave, and how it divides.
@@ -44,6 +45,14 @@ export function ringArea(ring: Array<{ x: number; z: number }>): number {
   }, 0) / 2;
 }
 
+const ringBoxes = new WeakMap<object, Box>();
+/** The box round a piece of land. */
+function ringBox(ring: Array<{ x: number; z: number }>): Box {
+  let box = ringBoxes.get(ring);
+  if (!box) ringBoxes.set(ring, box = boxOf(ring.map(p => [p.x, p.z])));
+  return box;
+}
+
 export function insideRing(ring: Array<{ x: number; z: number }>, x: number, z: number): boolean {
   let inside = false;
   ring.forEach((p, i) => {
@@ -64,9 +73,11 @@ function streetGraph(roads: Array<Pick<Road, 'path' | 'type'>>) {
     return { a, b, length: Math.hypot(b[0] - a[0], b[1] - a[1]), half: corridorSection(type).edge, cuts: [0, 1] };
   })).filter(s => s.length > 0);
 
-  for (let i = 0; i < segments.length; i++) {
-    for (let j = i + 1; j < segments.length; j++) {
-      const [s, o] = [segments[i], segments[j]];
+  const filed = new Grid<(typeof segments)[number]>(60);
+  for (const o of segments) {
+    const [x0, x1] = [Math.min(o.a[0], o.b[0]) - JOIN, Math.max(o.a[0], o.b[0]) + JOIN];
+    const [z0, z1] = [Math.min(o.a[1], o.b[1]) - JOIN, Math.max(o.a[1], o.b[1]) + JOIN];
+    for (const s of filed.near(x0, z0, x1, z1)) {
       const [sx, sz, ox, oz] = [s.b[0] - s.a[0], s.b[1] - s.a[1], o.b[0] - o.a[0], o.b[1] - o.a[1]];
       const cross = sx * oz - sz * ox;
       if (Math.abs(cross) < 1e-6 * s.length * o.length) continue;
@@ -78,14 +89,17 @@ function streetGraph(roads: Array<Pick<Road, 'path' | 'type'>>) {
       s.cuts.push(Math.max(0, Math.min(1, t)));
       o.cuts.push(Math.max(0, Math.min(1, u)));
     }
+    filed.add(o, x0, z0, x1, z1);
   }
 
   const nodes: PlanPoint[] = [];
   const links: Side[][] = [];
+  const places = new Grid<number>(20);
   const nodeAt = (x: number, z: number) => {
-    const found = nodes.findIndex(n => Math.hypot(n[0] - x, n[1] - z) < JOIN);
-    if (found >= 0) return found;
+    const found = places.around(x, z, JOIN).find(n => Math.hypot(nodes[n][0] - x, nodes[n][1] - z) < JOIN);
+    if (found !== undefined) return found;
     links.push([]);
+    places.add(nodes.length, x, z);
     return nodes.push([x, z]) - 1;
   };
   for (const { a, b, half, cuts } of segments) {
@@ -228,6 +242,8 @@ export function blocksOf(roads: Array<Pick<Road, 'path' | 'type'>>): Corner[][] 
   // ponytail: a dead end is cut right across its block, so the strip past its
   // turning head belongs to nobody. Stop the cut at the head if that shows.
   return spurs.reduce((all, { from, to, half }) => all.flatMap(block => {
+    const box = ringBox(block);
+    if (toBox(box, to[0], to[1]) > 0 && toBox(box, (from[0] + to[0]) / 2, (from[1] + to[1]) / 2) > 0) return [block];
     if (!insideRing(block, (from[0] + to[0]) / 2, (from[1] + to[1]) / 2) && !insideRing(block, to[0], to[1])) return [block];
     const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
     const [nx, nz] = [-(to[1] - from[1]) / length, (to[0] - from[0]) / length];
@@ -254,7 +270,8 @@ const frontageOf = (ring: Corner[]) => ring.reduce((sum, p, i) => {
 const span = (values: number[]): [number, number] => [Math.min(...values), Math.max(...values)];
 
 function divide(ring: Corner[], buildings: Location[]): Plot[] {
-  const whole = (): Plot[] => [{ ring, area: ringArea(ring), building: buildings[0] }];
+  const area = ringArea(ring);
+  const whole = (): Plot[] => [{ ring, area, building: buildings[0] }];
   // Nobody builds along the edge of a park: it keeps whatever land it has.
   if (buildings.length === 1 && buildings[0].type === 'Park') return whole();
   // Square to the longest street side, as plots are.
@@ -287,6 +304,8 @@ function divide(ring: Corner[], buildings: Location[]): Plot[] {
       const { below, above } = cutRing(ring, nx, nz, at);
       const pieces = [...below, ...above];
       if (pieces.some(p => frontageOf(p) < MIN_SIDE - 2)) continue;
+      // Land that doubles back on itself can come out of a cut no smaller, and be cut for ever.
+      if (pieces.some(p => ringArea(p) > area - 1)) continue;
       const owner = buildings.map(b => pieces.findIndex(p => insideRing(p, b.position[0], b.position[2])));
       return pieces.flatMap((p, i) => divide(p, buildings.filter((_, b) => owner[b] === i)));
     }
@@ -312,10 +331,16 @@ export function plotsOf(
 
   // A street that is in a loop of its own inside a block, or strays off its
   // line, still must not run through a plot.
-  const streets = streetKeepOuts(roads);
+  const streets = keepOutGrid(streetKeepOuts(roads));
+  const buildings = new Grid<Location>(60);
+  for (const l of locations) buildings.add(l, l.position[0], l.position[2]);
+  const on = <T,>(grid: Grid<T>, ring: Corner[]) => {
+    const { x0, z0, x1, z1 } = ringBox(ring);
+    return grid.near(x0, z0, x1, z1);
+  };
   return land
-    .flatMap(ring => divide(ring, locations.filter(l => insideRing(ring, l.position[0], l.position[2]))))
-    .filter(plot => !streets.some(s => insideRing(plot.ring, s.x, s.z)));
+    .flatMap(ring => divide(ring, on(buildings, ring).filter(l => insideRing(ring, l.position[0], l.position[2]))))
+    .filter(plot => !on(streets, plot.ring).some(s => insideRing(plot.ring, s.x, s.z)));
 }
 
 export const plotAt = (plots: Plot[], x: number, z: number): Plot | undefined =>
@@ -334,7 +359,12 @@ export function facing(location: Location, roads: Array<Pick<Road, 'path'>>): Tu
   const [x, , z] = location.position;
   let best = Infinity;
   let turn: Turn = 0;
-  for (const { path } of roads) {
+  const half = Math.hypot(box.width, box.depth) / 2;
+  // Nearly always there is a street close by, and the rest need not be looked at.
+  const close = roadsNear(roads, x, z, half + 60);
+  const within = close.some(({ path }) => nearestOnStreet(path, x, z).distance < 60);
+  for (const { path } of within ? close : roads) {
+    if (toBox(boxOf(path), x, z) - half >= best) continue;
     const on = nearestOnStreet(path, x, z);
     const distance = distanceToFootprint(on.x, on.z, box);
     if (distance >= best) continue;

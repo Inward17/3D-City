@@ -6,6 +6,8 @@ export interface DemPatch {
   name: string;
   /** Where the project was when the file was read: the heights fit only there. */
   site: Site;
+  /** Metres between corners of the ground it was read for; 10 if not said. */
+  sample?: number;
   /** Metres, as the file has them; NaN where it has none. */
   heights: Float32Array;
   /** Metres between the file's own measurements. */

@@ -5,7 +5,7 @@ import { SUN_HAZE_GLSL } from '../../render/atmosphere';
 import { noiseTexture } from '../../render/noiseTexture';
 import { surfaceUniforms } from '../../render/surface';
 
-/** Comfortably inside the camera's 6000 m far plane, outside the ground mesh. */
+/** Drawn round the eye and behind everything, so its size only has to fit between the camera's planes. */
 const DOME_RADIUS = 4500;
 
 export interface SkyLook {

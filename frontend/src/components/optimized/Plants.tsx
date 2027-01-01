@@ -2,11 +2,39 @@ import { useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { leafMaterial, Plant, plantLibrary, PlantKind } from '../../render/foliage';
 import { surface } from '../../render/surface';
+import { Tile, tilesOf } from '../../utils/tiles';
+import { Within } from './Tiles';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
-/** Every plant of one kind, in two draw calls however many there are. */
+/** How far off leaves are smaller than a pixel, metres. */
+const LEAVES_SEEN = 450;
+
+/** What a plant is from further away: a lump of the size of its canopy. */
+const lumps = new Map<PlantKind, THREE.BufferGeometry>();
+function lumpOf(kind: PlantKind): THREE.BufferGeometry {
+  let lump = lumps.get(kind);
+  if (!lump) {
+    const { canopy } = plantLibrary()[kind];
+    canopy.computeBoundingBox();
+    const [size, middle] = [canopy.boundingBox!.getSize(new THREE.Vector3()), canopy.boundingBox!.getCenter(new THREE.Vector3())];
+    // Leaves thin out towards the edge, so a solid shape has to be smaller to look as big.
+    lump = new THREE.IcosahedronGeometry(0.42, 0).scale(size.x, size.y, size.z).translate(middle.x, middle.y, middle.z);
+    lumps.set(kind, lump);
+  }
+  return lump;
+}
+
+
+/** Every plant of one kind, in two draw calls a tile however many there are. */
 export function Plants({ kind, plants }: { kind: PlantKind; plants: Plant[] }) {
+  const tiles = useMemo(() => tilesOf(plants, p => [p.x, p.z]), [plants]);
+  return <group name={`plants-${kind}`}>{tiles.map(tile => <PlantsTile key={tile.key} kind={kind} tile={tile} />)}</group>;
+}
+
+function PlantsTile({ kind, tile }: { kind: PlantKind; tile: Tile<Plant> }) {
+  const plants = tile.items;
+  const lumpRef = useRef<THREE.InstancedMesh>(null);
   const canopyRef = useRef<THREE.InstancedMesh>(null);
   const trunkRef = useRef<THREE.InstancedMesh>(null);
   const { canopy, trunk } = plantLibrary()[kind];
@@ -27,7 +55,7 @@ export function Plants({ kind, plants }: { kind: PlantKind; plants: Plant[] }) {
 
   useLayoutEffect(() => {
     const colour = new THREE.Color();
-    for (const mesh of [canopyRef.current, trunkRef.current]) {
+    for (const mesh of [canopyRef.current, trunkRef.current, lumpRef.current]) {
       if (!mesh) continue;
       matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
       mesh.instanceMatrix.needsUpdate = true;
@@ -43,7 +71,14 @@ export function Plants({ kind, plants }: { kind: PlantKind; plants: Plant[] }) {
 
   if (count === 0) return null;
   return (
-    <group name={`plants-${kind}`}>
+    <Within
+      tile={tile} reach={LEAVES_SEEN}
+      far={(
+        <instancedMesh key={`lumps-${count}`} ref={lumpRef} args={[lumpOf(kind), undefined, count]} dispose={null}>
+          <meshStandardMaterial color="#56663a" roughness={1} />
+        </instancedMesh>
+      )}
+    >
       <instancedMesh
         key={`leaves-${count}`} ref={canopyRef} args={[canopy, leafMaterial(), count]}
         castShadow receiveShadow dispose={null}
@@ -53,6 +88,6 @@ export function Plants({ kind, plants }: { kind: PlantKind; plants: Plant[] }) {
           <meshStandardMaterial color="#6b5642" roughness={0.9} {...surface('bark')} />
         </instancedMesh>
       )}
-    </group>
+    </Within>
   );
 }

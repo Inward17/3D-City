@@ -151,7 +151,7 @@ export async function readDem(file: Blob, name: string, site: Site): Promise<Dem
   }
   if (inCity === 0) throw new Error(elsewhere);
 
-  return { name, site, heights, spacing: GROUND_SAMPLE / pixels, cover: covered / heights.length };
+  return { name, site, sample: GROUND_SAMPLE, heights, spacing: GROUND_SAMPLE / pixels, cover: covered / heights.length };
 }
 
 type Reader = (x: number, y: number) => number;

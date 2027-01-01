@@ -100,9 +100,9 @@ export function CityViewer() {
   // Memoised, because a new object would mean a new site and a new download.
   const site = useMemo(
     () => (project?.center_lat != null && project?.center_lng != null
-      ? { lat: project.center_lat, lng: project.center_lng }
+      ? { lat: project.center_lat, lng: project.center_lng, scale: project.scale ?? 'district' as const }
       : null),
-    [project?.center_lat, project?.center_lng]
+    [project?.center_lat, project?.center_lng, project?.scale]
   );
   const streetSelected = useCityStore(s => s.selectedRoad !== null);
   const terrain = useTerrainLoader(site, project?.id);

@@ -3,6 +3,7 @@ import { Compass, ZoomIn, ZoomOut, RotateCcw, ChevronDown } from 'lucide-react';
 import { Location, Road } from '../types/city';
 import { useCityStore } from '../store/cityStore';
 import { useIsDarkClass } from '../hooks/useIsDarkClass';
+import { boxOf } from '../utils/grid';
 
 
 interface MiniMapProps {
@@ -39,15 +40,12 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
     if (locations.length === 0 && roads.length === 0) {
       return { minX: -300, maxX: 300, minZ: -300, maxZ: 300 };
     }
-    const xs = [...locations.map(l => l.position[0]), ...roads.flatMap(r => r.path.map(p => p[0]))];
-    const zs = [...locations.map(l => l.position[2]), ...roads.flatMap(r => r.path.map(p => p[1]))];
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-    const cz = (Math.min(...zs) + Math.max(...zs)) / 2;
-    const half = Math.max(
-      60,
-      (Math.max(...xs) - Math.min(...xs)) / 2,
-      (Math.max(...zs) - Math.min(...zs)) / 2
-    ) * 1.05;
+    const { x0, z0, x1, z1 } = boxOf([
+      ...locations.map(({ position: [x, , z] }): [number, number] => [x, z]), ...roads.flatMap(r => r.path)
+    ]);
+    const cx = (x0 + x1) / 2;
+    const cz = (z0 + z1) / 2;
+    const half = Math.max(60, (x1 - x0) / 2, (z1 - z0) / 2) * 1.05;
     return { minX: cx - half, maxX: cx + half, minZ: cz - half, maxZ: cz + half };
   }, [locations, roads]);
 
@@ -104,7 +102,8 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
       ctx.stroke();
     });
 
-    // Locations
+    // Locations. Thousands at the usual size would hide the streets.
+    const dot = locations.length > 1000 ? 1.2 : 5;
     locations.forEach(location => {
       const [x, z] = worldToCanvas(location.position[0], location.position[2]);
       const isSel = selectedLocation?.id === location.id;
@@ -112,10 +111,10 @@ export function MiniMap({ locations, roads, viewPosition = [0, 0, 0] }: MiniMapP
 
       if (location.type === 'Park') {
         ctx.beginPath();
-        ctx.arc(x, z, isSel ? 5 : 3.5, 0, Math.PI * 2);
+        ctx.arc(x, z, isSel ? 5 : dot * 0.7, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        const s = isSel ? 7 : 5;
+        const s = isSel ? 7 : dot;
         ctx.fillRect(x - s / 2, z - s / 2, s, s);
       }
 

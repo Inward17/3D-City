@@ -10,7 +10,7 @@ import { distanceToFootprint, footprintOf } from '../../utils/buildingCollision'
 import { Plot } from '../../utils/plots';
 import { yardKind } from '../../utils/yards';
 import { surfaceUniforms } from '../../render/surface';
-import { elevationAt, slopeAt, waterscape } from '../../utils/terrain';
+import { elevationAt, GROUND_EXTENT, GROUND_SAMPLE, PAINTED_EXTENT, slopeAt, waterscape } from '../../utils/terrain';
 import { hashUnit } from '../../utils/buildingDimensions';
 import { parkOuterRadius } from '../../utils/roadGeometry';
 import { GroundMask, paintGroundMask } from '../../render/groundMask';
@@ -18,10 +18,6 @@ import { Plant, PlantKind } from '../../render/foliage';
 import { Plants } from './Plants';
 import { GrassField } from './GrassField';
 
-/** Woodland reaches this far out; beyond it haze hides single trees. */
-const WILD_EXTENT = 1100;
-/** Kept clearer than this round the middle, so the city itself stays visible. */
-const TOWN = 340;
 
 /**
  * Plant everything that is not on a street.
@@ -32,6 +28,12 @@ const TOWN = 340;
  */
 function plant(mask: GroundMask, locations: Location[], plots: Plot[]): Record<PlantKind, Plant[]> {
   const out: Record<PlantKind, Plant[]> = { broadleaf: [], columnar: [], bush: [] };
+  // Woodland reaches this far out; beyond it haze hides single trees.
+  const WILD_EXTENT = PAINTED_EXTENT * 0.6875;
+  // Kept clearer than this round the middle, so the city itself stays visible.
+  const TOWN = PAINTED_EXTENT * 0.2125;
+  // Thinner over a bigger site: a ward's woods at a district's density would be a hundred thousand trees.
+  const stretch = PAINTED_EXTENT / 1600;
   const rng = seedrandom('planting');
   const wood = createNoise2D(seedrandom('woodland'));
 
@@ -45,7 +47,7 @@ function plant(mask: GroundMask, locations: Location[], plots: Plot[]): Record<P
     out[kind].push({ x, z, y: elevationAt(x, z) - 0.15, scale, turn, tint });
   };
 
-  for (let i = 0; i < 9000; i++) {
+  for (let i = 0; i < 9000 * stretch; i++) {
     const x = (rng() - 0.5) * 2 * WILD_EXTENT;
     const z = (rng() - 0.5) * 2 * WILD_EXTENT;
     const chance = rng();
@@ -62,14 +64,14 @@ function plant(mask: GroundMask, locations: Location[], plots: Plot[]): Record<P
 
   // Trees come down to drink.
   const water = waterscape();
-  for (let i = 0; water && i < 1500; i++) {
+  for (let i = 0; water && i < 1500 * stretch; i++) {
     const x = (rng() - 0.5) * 2 * WILD_EXTENT;
     const z = (rng() - 0.5) * 2 * WILD_EXTENT;
     const size = rng();
     const n = Math.sqrt(water.shore.length);
-    const node = Math.round((z + 2000) / 10) * n + Math.round((x + 2000) / 10);
+    const node = Math.round((z + GROUND_EXTENT / 2) / GROUND_SAMPLE) * n + Math.round((x + GROUND_EXTENT / 2) / GROUND_SAMPLE);
     const shore = water.shore[node];
-    if (shore > -6 || shore < -34) continue;
+    if (shore === undefined || shore > -6 || shore < -34) continue;
     put(size < 0.4 ? 'bush' : 'broadleaf', x, z, 0.8 + size * 0.5);
   }
 
@@ -130,6 +132,7 @@ export function InstancedVegetation({ locations, roads }: { locations: Location[
     texture.flipY = false;
     texture.anisotropy = 4;
     surfaceUniforms.uPlots.value = texture;
+    surfaceUniforms.uPlotsSide.value = PAINTED_EXTENT;
     return () => { surfaceUniforms.uPlots.value = null; texture.dispose(); };
   }, [mask]);
 

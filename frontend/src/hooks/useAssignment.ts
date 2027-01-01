@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { useDeferredValue, useMemo } from 'react';
 import { Location, Road } from '../types/city';
 import { useCityStore } from '../store/cityStore';
+import { RoadNetwork } from '../utils/roadNetwork';
 import { useRoadNetwork } from './useRoadNetwork';
 import { assignCity, Assignment, Weather } from '../utils/assignment';
 import { OCCUPANTS_PER_VEHICLE } from '../utils/trafficDemand';
@@ -14,19 +15,27 @@ import { OCCUPANTS_PER_VEHICLE } from '../utils/trafficDemand';
  * the same answer. Solving it separately per component would also be wasteful,
  * since an assignment costs far more than a road layout.
  */
+/** An assignment, and the network its trips run over. */
+type Routed = Assignment & { network: RoadNetwork };
+
 let cache: {
-  network: unknown;
+  network: RoadNetwork;
   locations: Location[];
   hour: number;
   rate: number;
   weather: Weather;
   /** Ground version: road gradients feed link speed and capacity. */
   epoch: number;
-  result: Assignment;
+  result: Routed;
 } | null = null;
 
-export function useAssignment(locations: Location[], roads: Road[]): Assignment {
-  const network = useRoadNetwork(locations, roads);
+/**
+ * After an edit this is the traffic of the city as it was, until the new city
+ * has been drawn. Its trips go with its own network, not the latest one.
+ */
+export function useAssignment(latest: Location[], roads: Road[]): Routed {
+  const now = useRoadNetwork(latest, roads);
+  const { network, locations } = useDeferredValue(useMemo(() => ({ network: now, locations: latest }), [now, latest]));
   const timeOfDay = useCityStore(s => s.timeOfDay);
   const trafficRate = useCityStore(s => s.trafficRate);
   const weather = useCityStore(s => s.weather);
@@ -46,9 +55,9 @@ export function useAssignment(locations: Location[], roads: Road[]): Assignment 
       return cache.result;
     }
 
-    const result = assignCity(
+    const result = { ...assignCity(
       network, locations, hour, OCCUPANTS_PER_VEHICLE, trafficRate, weather
-    );
+    ), network };
     cache = { network, locations, hour, rate: trafficRate, weather, epoch, result };
     return result;
   }, [network, locations, hour, trafficRate, weather, epoch]);

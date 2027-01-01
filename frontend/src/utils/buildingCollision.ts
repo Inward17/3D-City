@@ -1,5 +1,6 @@
 import { Location } from '../types/city';
 import { getEffectiveDimensions, getBuildingDimensions, DESIGN_LIMITS, turned } from './buildingDimensions';
+import { Grid } from './grid';
 import { waterDepthAt } from './terrain';
 
 /**
@@ -45,17 +46,35 @@ export function distanceToFootprint(x: number, z: number, box: Footprint): numbe
   return Math.hypot(Math.max(Math.abs(dx) - box.width / 2, 0), Math.max(Math.abs(dz) - box.depth / 2, 0));
 }
 
-/** Distance from a point to the closest building, or Infinity if there are none. */
+const filed = new WeakMap<Location[], Grid<Footprint>>();
+
+/** Footprints by where they are, worked out once for each list of buildings. */
+export function footprintGrid(buildings: Location[]): Grid<Footprint> {
+  let grid = filed.get(buildings);
+  if (!grid) {
+    grid = new Grid(60);
+    for (const building of buildings) {
+      const box = footprintOf(building);
+      const half = Math.hypot(box.width, box.depth) / 2;
+      grid.add(box, box.x - half, box.z - half, box.x + half, box.z + half);
+    }
+    filed.set(buildings, grid);
+  }
+  return grid;
+}
+
+/** Distance from a point to the closest building, or Infinity if none is within `reach`. */
 export function distanceToNearestBuilding(
   x: number,
   z: number,
-  buildings: Location[]
+  buildings: Location[],
+  reach: number
 ): number {
   let best = Infinity;
-  for (const building of buildings) {
-    best = Math.min(best, distanceToFootprint(x, z, footprintOf(building)));
+  for (const box of footprintGrid(buildings).around(x, z, reach)) {
+    best = Math.min(best, distanceToFootprint(x, z, box));
   }
-  return best;
+  return best <= reach ? best : Infinity;
 }
 
 export function footprintsIntersect(a: Footprint, b: Footprint, gap = MIN_BUILDING_GAP): boolean {

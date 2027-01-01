@@ -4,6 +4,7 @@ import { useCityStore } from '../../store/cityStore';
 import type { CameraPreset } from '../../store/cityStore';
 import * as THREE from 'three';
 import { OrbitControls } from 'three-stdlib';
+import { PAINTED_EXTENT } from '../../utils/terrain';
 
 interface CameraTransition {
   from: {
@@ -146,7 +147,7 @@ export function SmoothCameraControls() {
     // of 50, so OrbitControls shoved it back on the first frame. It also made
     // the walkthrough preset (distance ~10) unreachable.
     controls.minDistance = 8;
-    controls.maxDistance = 1600;
+    controls.maxDistance = PAINTED_EXTENT;
     // Stop just short of horizontal so the camera can't drop under the ground.
     controls.maxPolarAngle = Math.PI / 2 - 0.05;
 
@@ -202,7 +203,7 @@ export function SmoothCameraControls() {
         fov: 45
       },
       aerial: {
-        position: new THREE.Vector3(0, 620, 1),
+        position: new THREE.Vector3(0, 0.3875 * PAINTED_EXTENT, 1),
         target: new THREE.Vector3(0, 0, 0),
         fov: 55
       },
@@ -280,6 +281,16 @@ export function SmoothCameraControls() {
   useFrame(() => {
     if (controls) {
       controls.update();
+      /*
+        Depth is measured far more finely near the eye. From the height a ward
+        is looked at from, a near plane at one metre leaves none for telling
+        kerbs, tarmac and paint apart, and they flicker through one another.
+      */
+      const near = camera.position.distanceTo(controls.target) > 1200 ? 12 : 1;
+      if (camera instanceof THREE.PerspectiveCamera && camera.near !== near) {
+        camera.near = near;
+        camera.updateProjectionMatrix();
+      }
       stateManagerRef.current.update(camera, controls);
       // setCameraTransitioning bails out when the value is unchanged, so this is
       // a no-op on all but the two frames where a transition starts or ends.

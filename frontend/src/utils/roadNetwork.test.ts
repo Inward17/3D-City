@@ -150,7 +150,7 @@ describe('findCrossings', () => {
 
       const crossing = net.crossings[0];
       const { outer } = roundaboutRadii(crossing);
-      const clearance = distanceToNearestBuilding(crossing.point.x, crossing.point.y, locations);
+      const clearance = distanceToNearestBuilding(crossing.point.x, crossing.point.y, locations, 1000);
 
       expect(crossing.style).toBe('roundabout');
       expect(outer).toBeLessThan(crossing.junctionWidth * 1.5); // shrunk
@@ -194,7 +194,7 @@ describe('findCrossings', () => {
 
         const { outer } = roundaboutRadii(crossing);
         const clearance = distanceToNearestBuilding(
-          crossing.point.x, crossing.point.y, locations
+          crossing.point.x, crossing.point.y, locations, 1000
         );
         expect(outer, `overlap at building distance ${d}`)
           .toBeLessThanOrEqual(clearance - ROUNDABOUT_BUILDING_GAP + 0.001);

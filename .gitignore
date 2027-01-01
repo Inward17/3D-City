@@ -27,6 +27,7 @@ build
 
 # Vite and Wrangler caches
 .vite/
+.vitest/
 .wrangler/
 vite.config.ts.timestamp-*
 

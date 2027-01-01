@@ -84,8 +84,8 @@ export function RoadChecksPanel({ onClose }: { onClose: () => void }) {
         {regrade && (
           <div className="mt-3 rounded-md bg-slate-900/[0.04] p-2.5 dark:bg-white/[0.05]">
             <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-              Regrading {regrade.streets === 1 ? 'one street' : `${regrade.streets} streets`} to {DESIGN_GRADE.street * 100}% takes{' '}
-              <span className="font-medium tabular-nums">{volume(regrade.fill)}</span> of fill.
+              Regrade {regrade.streets === 1 ? 'one street' : `${regrade.streets} streets`} to {DESIGN_GRADE.street * 100}%
+              {regrade.fill !== null && <>, with <span className="font-medium tabular-nums">{volume(regrade.fill)}</span> of fill</>}.
             </p>
             <button type="button" onClick={regrade.apply} className="btn-small btn-small-strong mt-2 w-full">
               <Wrench className="h-3 w-3" /> Regrade

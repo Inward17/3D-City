@@ -12,10 +12,13 @@ import { useSun } from '../../hooks/useSun';
 import { computeTrafficDemand, MAX_VEHICLES } from '../../utils/trafficDemand';
 import { CAR, BUS, TRUCK } from '../../utils/scale';
 import { Traffic, Vehicle } from '../../utils/traffic';
-import { tripsToDrivablePaths } from '../../utils/tripModel';
+import { busiestTrips, tripsToDrivablePaths } from '../../utils/tripModel';
 import { drivingSide } from '../../utils/drivingSide';
-import { useRoadNetwork } from '../../hooks/useRoadNetwork';
 import { useAssignment } from '../../hooks/useAssignment';
+import { useSpot } from '../../hooks/useSpot';
+
+/** Journeys from each place that vehicles are put on. */
+const TRIPS_DRIVEN = 12;
 
 interface InstancedVehiclesProps {
   locations: Location[];
@@ -238,8 +241,6 @@ export function InstancedVehicles({ locations, roads }: InstancedVehiclesProps) 
     vehicleUniforms.uLamps.value = lampsOn ? 1 : raining ? 0.35 : 0;
   }, [lampsOn, raining]);
 
-  // Same network the road ribbons are drawn from, including bridge elevation.
-  const network = useRoadNetwork(locations, roads);
   // Where in the world this site is decides which side its traffic keeps to.
   const driveOn = useCityStore(s => s.driveOn);
   const side = drivingSide(driveOn);
@@ -254,10 +255,20 @@ export function InstancedVehicles({ locations, roads }: InstancedVehiclesProps) 
     junction change redirects them.
   */
   const assignment = useAssignment(locations, roads);
-  const trafficPaths = useMemo(
-    () => tripsToDrivablePaths(assignment.trips, network, driveOn),
-    [assignment, network, driveOn]
-  );
+  // The one the road ribbons are drawn from, including bridge elevation.
+  const { network } = assignment;
+  // On a big site, the journeys that pass where the viewer is; see useSpot.
+  const spot = useSpot(1000);
+  const trafficPaths = useMemo(() => {
+    let { trips } = assignment;
+    if (spot) {
+      const here = new Set(network.links.filter(({ path }) =>
+        path.some(p => Math.hypot(p.x - spot[0], p.z - spot[1]) < 600)).map(l => l.id));
+      const passing = trips.filter(t => t.route.legs.some(l => here.has(l.linkId)));
+      if (passing.length > 0) trips = passing;
+    }
+    return tripsToDrivablePaths(busiestTrips(trips, TRIPS_DRIVEN), network, driveOn);
+  }, [assignment, network, driveOn, spot]);
 
   /*
     How many vehicles to show. Previously a hard-coded 60/15/25 regardless of

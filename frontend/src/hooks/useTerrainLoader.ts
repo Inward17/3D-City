@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useCityStore } from '../store/cityStore';
-import { setHeightfield, setGeneratedSite } from '../utils/terrain';
+import { GROUND_SAMPLE, setHeightfield, setGeneratedSite, setSiteScale } from '../utils/terrain';
 import { fetchHeights, levelGround, MeasuredGround, Site, TERRAIN_CREDIT, TERRAIN_NOTE } from '../lib/terrainTiles';
 import { DemPatch, fillAround } from '../lib/demGround';
 import { demStore } from '../lib/demStore';
+import { SiteScale } from '../utils/siteScale';
+
+/** Where a project is and how much ground it needs. */
+export interface ProjectSite extends Site { scale: SiteScale }
 
 /**
  * Put the viewer on the ground that is really at the project's location.
@@ -19,15 +23,16 @@ import { demStore } from '../lib/demStore';
  * `settled` turns true once the first attempt has ended, either way: the viewer
  * waits for it rather than building the city on one ground and then another.
  */
-export function useTerrainLoader(site: Site | null, projectId: string | undefined) {
+export function useTerrainLoader(site: ProjectSite | null, projectId: string | undefined) {
   const setTerrainStatus = useCityStore(s => s.setTerrainStatus);
   const status = useCityStore(s => s.terrain);
-  const [settled, setSettled] = useState<Site | null>(null);
+  const [settled, setSettled] = useState<ProjectSite | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!site) return;
     let current = true;
+    setSiteScale(site.scale);
     setGeneratedSite(site);
     setTerrainStatus({ state: 'loading' });
 
@@ -51,6 +56,7 @@ export function useTerrainLoader(site: Site | null, projectId: string | undefine
       current = false;
       // The next project must not stand on this one's hills, even briefly.
       setHeightfield(null);
+      setSiteScale('district');
     };
   }, [site, projectId, attempt, setTerrainStatus]);
 
@@ -81,12 +87,12 @@ export function useTerrainLoader(site: Site | null, projectId: string | undefine
   return { status, settled: !site || settled === site, fetchTerrain, useSynthetic, uploadTerrain, removeUpload };
 }
 
-function readInBackground(file: File, site: Site): Promise<DemPatch> {
+function readInBackground(file: File, site: ProjectSite): Promise<DemPatch> {
   const worker = new Worker(new URL('../lib/demWorker.ts', import.meta.url), { type: 'module' });
   return new Promise<DemPatch>((resolve, reject) => {
     worker.onmessage = ({ data }) => (data.patch ? resolve(data.patch) : reject(new Error(data.problem)));
     worker.onerror = () => reject(new Error('That file could not be read. It may be too large for this computer.'));
-    worker.postMessage({ file, name: file.name, site });
+    worker.postMessage({ file, name: file.name, site: { lat: site.lat, lng: site.lng }, scale: site.scale });
   }).finally(() => worker.terminate());
 }
 
@@ -97,14 +103,15 @@ async function groundFor(
   const patch = projectId ? await demStore.get(projectId).catch(() => undefined) : undefined;
   if (!patch) return { ground: levelGround(await fetchHeights(site), TERRAIN_NOTE(site)), source: TERRAIN_CREDIT };
 
-  if (patch.site.lat !== site.lat || patch.site.lng !== site.lng) {
-    const note = `The project has moved since ${patch.name} was added, so that file is not used. Upload it again for this site. ${TERRAIN_NOTE(site)}`;
+  const moved = patch.site.lat !== site.lat || patch.site.lng !== site.lng;
+  if (moved || (patch.sample ?? 10) !== GROUND_SAMPLE) {
+    const note = `The project has ${moved ? 'moved' : 'changed size'} since ${patch.name} was added, so that file is not used. Upload it again for this site. ${TERRAIN_NOTE(site)}`;
     return { ground: levelGround(await fetchHeights(site), note), source: TERRAIN_CREDIT, file: patch.name };
   }
 
   const whole = patch.cover > 0.995;
   const around = whole ? null : await fetchHeights(site).catch(() => null);
-  const spacing = patch.spacing < 10 ? 'averaged to the 10 m the ground is drawn at' : 'blended between';
+  const spacing = patch.spacing < GROUND_SAMPLE ? `averaged to the ${GROUND_SAMPLE} m the ground is drawn at` : 'blended between';
   const note = `The file has a height every ${patch.spacing < 1 ? patch.spacing.toFixed(2) : Math.round(patch.spacing)} m, ${spacing}. ` +
     (whole ? 'It covers all the ground shown.'
       : `It covers ${Math.max(1, Math.round(patch.cover * 100))}% of the ground shown; the rest is ${around ? `${TERRAIN_CREDIT}, moved to match` : 'level, because the elevation service could not be reached'}.`);

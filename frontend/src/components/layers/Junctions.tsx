@@ -6,6 +6,7 @@ import { Crossing, roundaboutRadii } from '../../utils/roadCrossings';
 import { RoadNetwork } from '../../utils/roadNetwork';
 import { corridorSection, levelAtNearest, pathsNear } from '../../utils/corridor';
 import { junctionArms } from '../../utils/junctionArms';
+import { roadIn } from '../../utils/signalStops';
 import { aspectFor } from '../../utils/signalController';
 import {
   createJunctionMarkings, createJunctionKerbs, stopBarDistance,
@@ -17,9 +18,11 @@ import { surface } from '../../render/surface';
 import { Plants } from '../optimized/Plants';
 import { Instances, Merged } from '../optimized/Batched';
 import { place, Placed } from '../../utils/place';
+import { tilesOf } from '../../utils/tiles';
+import { Within } from '../optimized/Tiles';
 import { KERB_HEIGHT } from '../../utils/footpath';
 import { approachSide } from '../../utils/drivingSide';
-import { elevationAt } from '../../utils/terrain';
+import { elevationAt, GROUND_SAMPLE } from '../../utils/terrain';
 import { ROAD_SURFACE_Y } from '../../utils/scale';
 
 /**
@@ -52,7 +55,7 @@ const SIGNAL_SCALE = 1.69;
  */
 function armPathsOf(crossing: Crossing, network: RoadNetwork): THREE.Vector3[][] {
   return [crossing.primaryId, crossing.secondaryId]
-    .map(id => network.roads.find(r => r.road.id === id)?.path)
+    .map(id => roadIn(network, id)?.path)
     .filter((path): path is THREE.Vector3[] => path !== undefined);
 }
 
@@ -280,7 +283,7 @@ function dropOntoRoads(
 /** Tarmac, kerbs, paint and signals of one signalised crossing, where they stand. */
 function crossingParts(crossing: Crossing, network: RoadNetwork, approach: 1 | -1) {
   const roadFor = (roadId: string) =>
-    network.roads.find(r => r.road.id === roadId)?.road.type ?? 'secondary';
+    roadIn(network, roadId)?.road.type ?? 'secondary';
   const primaryType = roadFor(crossing.primaryId);
   const secondaryType = roadFor(crossing.secondaryId);
   // The platform reaches to the outer edge of the widest corridor meeting here.
@@ -341,18 +344,69 @@ function crossingParts(crossing: Crossing, network: RoadNetwork, approach: 1 | -
   };
 }
 
+/** Furthest a junction's own surfaces come from its middle, metres. */
+const JUNCTION_REACH = 45;
+
+const kept = new Map<string, { made: string; parts: unknown }>();
+
+/**
+ * What a junction is made of, made again only if something under it changed.
+ * An edit rebuilds the network whole, but leaves nearly every junction as it was.
+ */
+function remembered<T>(crossing: Crossing, network: RoadNetwork, approach: 1 | -1, make: () => T): T {
+  const { key, style, point: { x, y: z }, roundaboutOuter } = crossing;
+  const under: number[] = [];
+  for (let i = Math.floor((x - JUNCTION_REACH) / GROUND_SAMPLE); i * GROUND_SAMPLE <= x + JUNCTION_REACH + GROUND_SAMPLE; i++) {
+    for (let j = Math.floor((z - JUNCTION_REACH) / GROUND_SAMPLE); j * GROUND_SAMPLE <= z + JUNCTION_REACH + GROUND_SAMPLE; j++) {
+      under.push(elevationAt(i * GROUND_SAMPLE, j * GROUND_SAMPLE));
+    }
+  }
+  const made = JSON.stringify([
+    style, x, z, roundaboutOuter, approach, under, [crossing.primaryId, crossing.secondaryId].map(id => {
+      const entry = roadIn(network, id);
+      return entry && [entry.road.type, entry.road.path, pathsNear([entry.path], x, z, JUNCTION_REACH)];
+    })
+  ]);
+  const last = kept.get(key);
+  if (last?.made === made) return last.parts as T;
+  const parts = make();
+  // More than any one site has, so these are left from others.
+  if (kept.size > 5000) kept.clear();
+  kept.set(key, { made, parts });
+  return parts;
+}
+
 const present = <T,>(value: T | null): value is T => value !== null;
 
-/** All the junctions' surfaces and furniture, one draw call for each material. */
+/** How far off a junction is no more than two streets crossing, metres. */
+const JUNCTIONS_SEEN = 900;
+
+/** All the junctions, those far from the camera left until it comes near. */
 function JunctionSurfaces({ network }: { network: RoadNetwork }) {
+  const tiles = useMemo(() => tilesOf(
+    network.crossings.filter(c => c.style === 'signals' || c.style === 'roundabout'), c => [c.point.x, c.point.y]
+  ), [network]);
+  return (
+    <>
+      {tiles.map(tile => (
+        <Within key={tile.key} tile={tile} reach={JUNCTIONS_SEEN} lazy>
+          <JunctionTile crossings={tile.items} network={network} />
+        </Within>
+      ))}
+    </>
+  );
+}
+
+/** Some junctions' surfaces and furniture, one draw call for each material. */
+function JunctionTile({ crossings, network }: { crossings: Crossing[]; network: RoadNetwork }) {
   const groundEpoch = useCityStore(s => s.groundEpoch);
   // Which side of the road this site drives on decides which half of each arm
   // the paint goes on and which kerb the signals stand on.
   const approach = approachSide(useCityStore(s => s.driveOn));
 
   const parts = useMemo(() => {
-    const signalised = network.crossings.filter(c => c.style === 'signals').map(c => crossingParts(c, network, approach));
-    const round = network.crossings.filter(c => c.style === 'roundabout').map(c => roundaboutParts(c, network));
+    const signalised = crossings.filter(c => c.style === 'signals').map(c => remembered(c, network, approach, () => crossingParts(c, network, approach)));
+    const round = crossings.filter(c => c.style === 'roundabout').map(c => remembered(c, network, approach, () => roundaboutParts(c, network)));
     return {
       tarmac: [...signalised.map(p => p.tarmac), ...round.map(p => p.carriageway)],
       kerbs: signalised.map(p => p.kerbs).filter(present),
@@ -366,7 +420,7 @@ function JunctionSurfaces({ network }: { network: RoadNetwork }) {
     /* eslint-disable-next-line react-hooks/exhaustive-deps --
        groundEpoch is not read here: it is the version of the module-level
        terrain these vertices are dropped onto, which the linter cannot see. */
-  }, [network, approach, groundEpoch]);
+  }, [crossings, network, approach, groundEpoch]);
 
   return (
     <>
@@ -393,6 +447,10 @@ function JunctionSurfaces({ network }: { network: RoadNetwork }) {
     </>
   );
 }
+
+const DISC = new THREE.CircleGeometry(1, 24);
+const RING = new THREE.RingGeometry(0.82, 1, 32);
+const PIN = new THREE.CylinderGeometry(0.25, 0.25, 8, 6);
 
 /**
  * Selectable marker for a crossing.
@@ -431,6 +489,7 @@ function CrossingMarker({ crossing, network, selected, visible }: {
     <group position={[crossing.point.x, base, crossing.point.y]}>
       {/* Hit target */}
       <mesh
+        geometry={DISC} scale={radius} dispose={null}
         position={[0, ROAD_SURFACE_Y + 0.3, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
         onClick={select}
@@ -438,17 +497,16 @@ function CrossingMarker({ crossing, network, selected, visible }: {
         onPointerOut={() => { document.body.style.cursor = 'auto'; }}
         visible={false}
       >
-        <circleGeometry args={[radius, 24]} />
         <meshBasicMaterial />
       </mesh>
 
+      {visible && (
       <mesh
+        geometry={RING} scale={radius} dispose={null}
         position={[0, ROAD_SURFACE_Y + 0.25, 0]}
         rotation={[-Math.PI / 2, 0, 0]}
         raycast={() => null}
-        visible={visible}
       >
-        <ringGeometry args={[radius * 0.82, radius, 32]} />
         <meshBasicMaterial
           color={selected ? '#38bdf8' : '#94a3b8'}
           transparent
@@ -457,10 +515,11 @@ function CrossingMarker({ crossing, network, selected, visible }: {
           depthTest={false}
         />
       </mesh>
+      )}
 
       {/* Post, so the marker is visible from a low angle too. */}
-      <mesh position={[0, 4, 0]} raycast={() => null} visible={visible}>
-        <cylinderGeometry args={[0.25, 0.25, 8, 6]} />
+      {visible && (
+      <mesh geometry={PIN} position={[0, 4, 0]} raycast={() => null} dispose={null}>
         <meshBasicMaterial
           color={selected ? '#38bdf8' : '#94a3b8'}
           transparent
@@ -468,6 +527,7 @@ function CrossingMarker({ crossing, network, selected, visible }: {
           depthTest={false}
         />
       </mesh>
+      )}
     </group>
   );
 }

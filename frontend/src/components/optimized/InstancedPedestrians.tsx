@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { Location, Road } from '../../types/city';
 import { useCityStore } from '../../store/cityStore';
 import { useRoadNetwork } from '../../hooks/useRoadNetwork';
+import { useSpot } from '../../hooks/useSpot';
 import { footwaysFor, walkAlong, paceFor, Footway } from '../../utils/footpath';
 import { hashUnit } from '../../utils/buildingDimensions';
 import { personGeometry, STRIDE } from '../../utils/personGeometry';
@@ -50,6 +51,7 @@ export function InstancedPedestrians({
   const timeOfDay = useCityStore(s => s.timeOfDay);
   const trafficRate = useCityStore(s => s.trafficRate);
   const network = useRoadNetwork(locations, roads);
+  const spot = useSpot(300);
   // Footways sit on the finished ground, so they move when it is excavated.
   const groundEpoch = useCityStore(s => s.groundEpoch);
 
@@ -91,7 +93,15 @@ export function InstancedPedestrians({
   const walkers = useMemo<Walker[]>(() => {
     const out: Walker[] = [];
 
-    for (let f = 0; f < footways.length && out.length < MAX_PEOPLE; f++) {
+    // On a big site the nearest streets have the people; see useSpot.
+    const order = footways.map((_, f) => f);
+    if (spot) {
+      const away = footways.map(({ line }) => Math.min(...line.map(p => Math.hypot(p.x - spot[0], p.z - spot[1]))));
+      order.sort((a, b) => away[a] - away[b]);
+    }
+
+    for (const f of order) {
+      if (out.length >= MAX_PEOPLE) break;
       const footway = footways[f];
       for (let i = 0; i < footway.walkers && out.length < MAX_PEOPLE; i++) {
         const unit = hashUnit(`${f}:${i}`);
@@ -108,7 +118,7 @@ export function InstancedPedestrians({
     }
 
     return out;
-  }, [footways]);
+  }, [footways, spot]);
 
   useFrame((_state, delta) => {
     if (!meshRef.current || walkers.length === 0) return;

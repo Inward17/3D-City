@@ -2,9 +2,7 @@ import { useMemo } from 'react';
 import { useCityStore } from '../../store/cityStore';
 import { BoxGeometry, BufferGeometry } from 'three';
 import { Location, Road } from '../../types/city';
-import {
-  createRoadRibbon, createCentreLine, createSideRibbon, createEmbankment, createDeckSlab
-} from '../../utils/roadGeometry';
+import { createDeckSlab } from '../../utils/roadGeometry';
 import { corridorSection } from '../../utils/corridor';
 import { elevationAt } from '../../utils/terrain';
 import { useRoadNetwork } from '../../hooks/useRoadNetwork';
@@ -12,90 +10,26 @@ import { useAssignment } from '../../hooks/useAssignment';
 import { congestionColour, worstSaturationByLink } from '../../utils/assignment';
 import { structureSpans, pointAlong } from '../../utils/roadCrossings';
 import { GROUND_LAYER, groundLayer } from '../../utils/groundLayers';
+import { Stretch, streetsBuilt } from '../../utils/streetShapes';
 import { surface as pbr } from '../../render/surface';
-import { NetworkRoad, RoadGaps, roadGaps, RoadNetwork } from '../../utils/roadNetwork';
+import { NetworkRoad, RoadNetwork } from '../../utils/roadNetwork';
 import { JunctionsLayer } from './Junctions';
 import { Instances, Merged } from '../optimized/Batched';
 import { place, Placed } from '../../utils/place';
-import { ROAD_SURFACE_Y, ROAD_MARKING_Y } from '../../utils/scale';
 
 interface RoadsLayerProps {
   locations: Location[];
   roads: Road[];
 }
 
-/** Part of a street, in metres along it, and how full it is. */
-interface Stretch { from: number; to: number; saturation: number }
-
 /** Data colours are read off, so the overlay gets no texture. */
 const PLAIN = {};
 
 const BOX = new BoxGeometry(1, 1, 1);
 
-/**
- * The shapes one street is made of.
- *
- * @param congestion volume over capacity for each stretch, or null with the
- *   overlay off.
- * @param gaps stretches where another road at the same level owns the ground:
- *   the footways, centre line and banks stop there, and at a building the
- *   lesser road's carriageway too. See roadGaps.
- */
-function streetShapes({ road, path, bridges }: NetworkRoad, congestion: Stretch[] | null, gaps: RoadGaps) {
-  const section = corridorSection(road.type);
-  const sides = [1, -1] as const;
-  // `null` height means "use each point's own y", so a road that has been
-  // lifted over a crossing carries its deck profile into the geometry.
-  return {
-    // One ribbon, or one per stretch with the overlay on: each is the whole
-    // street with everything but its own stretch left out.
-    surfaces: (congestion ?? [{ from: 0, to: Infinity, saturation: 0 }]).flatMap(({ from, to, saturation }) => {
-      const geometry = createRoadRibbon(
-        path, section.carriagewayWidth, null, [...gaps.carriageway, [-1, from], [to, Infinity]], gaps.raised
-      );
-      return geometry ? [{ geometry, saturation }] : [];
-    }),
-    markings: road.type === 'residential'
-      ? null
-      : createCentreLine(path, ROAD_MARKING_Y - ROAD_SURFACE_Y, undefined, undefined, undefined, gaps.sides),
-    /*
-      The bank holding the road up where it has been graded above the ground.
-      Null on a road that lies on the ground, which is most of them.
-
-      Only a bridge's span stands on piers; its approach ramps are ninety metres
-      of embankment either side, as any road climbing to a bridge is. Banking
-      the whole road filled in the gap the bridge exists to leave and buried the
-      road beneath it — and leaving the whole road unbanked was no better, since
-      the ramps then ran through the air on nothing.
-    */
-    banks: sides.map(side => createEmbankment(
-      path,
-      section.edge * side,
-      section.batter,
-      [...structureSpans(path, bridges).map(span => [span.from, span.to] as [number, number]), ...gaps.banks],
-      gaps.toeLimit
-    )),
-    /*
-      A footway each side, sized to the road it serves: a residential lane
-      gets a domestic pavement, an arterial one sized for the crowds an
-      arterial carries.
-
-      Two ribbons beside the carriageway rather than one slab beneath it.
-      The single-slab version spanned the whole corridor and only showed at
-      the margins because it sat *below* the tarmac — so the moment it was
-      raised to kerb height it covered the road and turned every street
-      grey. Separate ribbons can stand a kerb proud of the carriageway,
-      which is what a pavement does, without ever overlapping it.
-    */
-    footways: sides.map(side => createSideRibbon(
-      path, section.kerb * side, section.edge * side, section.kerbHeight, gaps.sides
-    ))
-  };
-}
-
 const present = <T,>(value: T | null): value is T => value !== null;
 
-/** Every street in the city, one draw call for each material. */
+/** Every street in the city, one draw call for each material and tile. */
 function Streets({ network, locations, congestion }: {
   network: RoadNetwork; locations: Location[]; congestion: Map<string, Stretch[]> | null
 }) {
@@ -112,13 +46,7 @@ function Streets({ network, locations, congestion }: {
   const groundEpoch = useCityStore(s => s.groundEpoch);
 
   const { surfaces, markings, banks, footways, lanes } = useMemo(() => {
-    const gapsByRoad = roadGaps(network, locations);
-    const built = network.roads
-      .filter(entry => entry.path.length >= 2)
-      .map(entry => ({
-        type: entry.road.type,
-        ...streetShapes(entry, congestion?.get(entry.road.id) ?? null, gapsByRoad.get(entry.road.id) ?? NO_GAPS)
-      }));
+    const built = streetsBuilt(network, locations, congestion, groundEpoch);
 
     // By road type, or with the overlay on by how full the stretch is.
     const surfaces = new Map<string, BufferGeometry[]>();
@@ -135,10 +63,6 @@ function Streets({ network, locations, congestion }: {
       footways: built.filter(b => b.type !== 'residential').flatMap(b => b.footways).filter(present),
       lanes: built.filter(b => b.type === 'residential').flatMap(b => b.footways).filter(present)
     };
-  /* eslint-disable-next-line react-hooks/exhaustive-deps --
-     groundEpoch is not read here: it is the version of the module-level
-     terrain that `elevationAt` samples, which the linter cannot see. Without
-     it this memo never notices the ground being excavated underneath it. */
   }, [network, locations, congestion, groundEpoch]);
 
   return (
@@ -181,8 +105,6 @@ function Streets({ network, locations, congestion }: {
     </>
   );
 }
-
-const NO_GAPS: RoadGaps = { sides: [], banks: [], carriageway: [], raised: [], toeLimit: (_x, _z, _nx, _nz, reach) => reach };
 
 /** Longest clear bay between piers before the deck wants another one. */
 const BRIDGE_BAY = 32;

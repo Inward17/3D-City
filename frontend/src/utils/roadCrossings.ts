@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Grid } from './grid';
 import { Location, Road } from '../types/city';
 import { ROAD_WIDTH, ROAD_SURFACE_Y } from './scale';
 import { elevationAt, waterDepthAt, EARTHWORK_BATTER } from './terrain';
@@ -203,8 +204,12 @@ export function findCrossings(
   const boxes = roads.map(r => new THREE.Box2()
     .setFromPoints(r.path.map(p => new THREE.Vector2(p.x, p.z))).expandByScalar(1));
 
+  const filed = new Grid<number>(100);
+  boxes.forEach(({ min, max }, i) => filed.add(i, min.x, min.y, max.x, max.y));
+
   for (let i = 0; i < roads.length; i++) {
-    for (let j = i + 1; j < roads.length; j++) {
+    for (const j of filed.near(boxes[i].min.x, boxes[i].min.y, boxes[i].max.x, boxes[i].max.y)) {
+      if (j <= i) continue;
       // Primary is the lower id, so the meaning of "bridge" is stable, and so is
       // the order of the crossings along it.
       const [first, second] = roads[i].road.id < roads[j].road.id ? [i, j] : [j, i];
@@ -232,7 +237,14 @@ export function findCrossings(
         if (Math.max(a1.x, a2.x) < boxB.min.x || Math.min(a1.x, a2.x) > boxB.max.x ||
           Math.max(a1.y, a2.y) < boxB.min.y || Math.min(a1.y, a2.y) > boxB.max.y) continue;
 
+        // A metre more than the piece itself, for the grace segmentIntersection allows.
+        const [west, east] = [Math.min(a1.x, a2.x) - 1, Math.max(a1.x, a2.x) + 1];
+        const [north, south] = [Math.min(a1.y, a2.y) - 1, Math.max(a1.y, a2.y) + 1];
         for (let t = 0; t < b.path.length - 1; t++) {
+          // Nearly every piece is somewhere else; say so before measuring.
+          const [p, q] = [b.path[t], b.path[t + 1]];
+          if (Math.max(p.x, q.x) < west || Math.min(p.x, q.x) > east ||
+            Math.max(p.z, q.z) < north || Math.min(p.z, q.z) > south) continue;
           const b1 = new THREE.Vector2(b.path[t].x, b.path[t].z);
           const b2 = new THREE.Vector2(b.path[t + 1].x, b.path[t + 1].z);
 
@@ -259,7 +271,9 @@ export function findCrossings(
         // A roundabout has to physically fit between the buildings around it.
         const fit = fitRoundabout(
           junctionWidth,
-          distanceToNearestBuilding(hit.x, hit.y, buildings)
+          distanceToNearestBuilding(
+            hit.x, hit.y, buildings, junctionWidth * NATURAL_ROUNDABOUT_SCALE + ROUNDABOUT_BUILDING_GAP
+          )
         );
 
         // Fall back to signals rather than drawing an island through a building.
@@ -308,9 +322,8 @@ export function findCrossings(
   */
   for (const c of crossings) {
     if (c.style !== 'roundabout') continue;
-    const nearest = Math.min(...crossings
-      .filter(o => o !== c && o.overId === null)
-      .map(o => c.point.distanceTo(o.point)));
+    const nearest = crossings.reduce((least, o) =>
+      (o !== c && o.overId === null ? Math.min(least, c.point.distanceTo(o.point)) : least), Infinity);
     const available = nearest / 2 - ROUNDABOUT_JUNCTION_GAP;
     if (available >= c.roundaboutOuter) continue;
     if (available >= c.junctionWidth * MIN_ROUNDABOUT_SCALE) {

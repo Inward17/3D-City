@@ -8,10 +8,9 @@ import { Sky, SkyLook } from './Sky';
 import { SkyPalette, skyPalette } from './skyPalette';
 import { useCityStore } from '../../store/cityStore';
 import { useSun } from '../../hooks/useSun';
+import { PAINTED_EXTENT } from '../../utils/terrain';
 import * as THREE from 'three';
 
-/** How far out the light is placed; only the direction carries meaning. */
-const SUN_DISTANCE = 900;
 
 /**
  * The key light, with its shadow map spent where the camera is looking.
@@ -27,6 +26,9 @@ const SUN_DISTANCE = 900;
 function KeyLight({ direction, intensity, color, size }: {
   direction: THREE.Vector3; intensity: number; color: string; size: number;
 }) {
+  const stretch = PAINTED_EXTENT / 1600;
+  // How far out the light is placed; only the direction carries meaning.
+  const SUN_DISTANCE = 900 * stretch;
   const light = useRef<THREE.DirectionalLight>(null);
   const target = useMemo(() => new THREE.Object3D(), []);
   const scratch = useMemo(() => ({
@@ -41,7 +43,7 @@ function KeyLight({ direction, intensity, color, size }: {
     const distance = camera.position.distanceTo(focus);
 
     const step = 1.3;
-    const wanted = Math.min(760, Math.max(70, distance * 1.05));
+    const wanted = Math.min(760 * stretch, Math.max(70, distance * 1.05));
     const half = step ** Math.ceil(Math.log(wanted) / Math.log(step));
     const texel = (half * 2) / size;
 
@@ -169,7 +171,7 @@ export function EnvironmentLayer() {
   });
 
   useEffect(() => {
-    scene.fog = new THREE.Fog(config.horizon, config.near, config.far);
+    scene.fog = new THREE.Fog(config.horizon, ...[config.near, config.far].map(d => (d * PAINTED_EXTENT) / 1600));
     // Backs the dome, so anything it does not cover still matches the horizon
     // rather than showing the page through a transparent canvas.
     // Over the map there is nothing to back: the map is the ground and sky.

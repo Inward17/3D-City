@@ -21,6 +21,9 @@ const BOX = new THREE.BoxGeometry(1, 1, 1);
 /** A cone with four sides, turned to square up with the footprint, is a hipped roof. */
 const HIP = new THREE.ConeGeometry(1, 1, 4).rotateY(Math.PI / 4);
 
+/** Part of a building's walls, and whose they are. */
+interface Wall extends Placed { location: Location }
+
 /** How high the plinth lifts a building off its platform. */
 const PLINTH = 0.8;
 
@@ -34,10 +37,9 @@ function Buildings({ buildings }: { buildings: Location[] }) {
   const groundEpoch = useCityStore(s => s.groundEpoch);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
-  const { plinths, walls, owners, hips } = useMemo(() => {
+  const { plinths, walls, hips } = useMemo(() => {
     const plinths: Placed[] = [];
-    const walls: Placed[] = [];
-    const owners: Location[] = [];
+    const walls: Wall[] = [];
     const hips: Placed[] = [];
 
     for (const location of buildings) {
@@ -47,8 +49,7 @@ function Buildings({ buildings }: { buildings: Location[] }) {
       const top = ground + PLINTH + height;
       const colour = wallColour(location);
       const wall = (y: number, sx: number, sy: number, sz: number) => {
-        walls.push({ matrix: place([x, y, z], angle, [sx, sy, sz]), colour });
-        owners.push(location);
+        walls.push({ matrix: place([x, y, z], angle, [sx, sy, sz]), colour, location });
       };
 
       // Slightly wider than the walls, so the building is seated in the grass.
@@ -65,12 +66,12 @@ function Buildings({ buildings }: { buildings: Location[] }) {
         wall(top + 4.4, width * 0.5, 3, depth * 0.5);
       }
     }
-    return { plinths, walls, owners, hips };
+    return { plinths, walls, hips };
   /* eslint-disable-next-line react-hooks/exhaustive-deps --
      groundEpoch versions the module-level ground groundLevelFor reads. */
   }, [buildings, groundEpoch]);
 
-  const ownerOf = (event: { instanceId?: number }) => owners[event.instanceId ?? -1];
+  const ownerOf = (wall: Placed | undefined) => (wall as Wall | undefined)?.location;
   const lit = buildings.filter(l => l.id === selectedId || l.id === hoveredId);
 
   return (
@@ -81,7 +82,7 @@ function Buildings({ buildings }: { buildings: Location[] }) {
 
       <Instances
         geometry={BOX} placed={walls} castShadow receiveShadow
-        onClick={event => {
+        onClick={(event, wall) => {
           const { isPlacingBuilding, isPlacingRoute, setSelectedLocation } = useCityStore.getState();
           // While placing a building, clicks belong to the ground plane.
           if (isPlacingBuilding) return;
@@ -90,13 +91,13 @@ function Buildings({ buildings }: { buildings: Location[] }) {
           if (event.delta > 4) return;
           // A street cannot start or end in a building, nor on the ground behind it.
           if (isPlacingRoute) return;
-          setSelectedLocation(ownerOf(event) ?? null);
+          setSelectedLocation(ownerOf(wall) ?? null);
         }}
-        onPointerOver={event => {
+        onPointerOver={(event, wall) => {
           const { isPlacingBuilding, isPlacingRoute } = useCityStore.getState();
           if (isPlacingBuilding) return;
           event.stopPropagation();
-          setHoveredId(ownerOf(event)?.id ?? null);
+          setHoveredId(ownerOf(wall)?.id ?? null);
           document.body.style.cursor = isPlacingRoute ? 'crosshair' : 'pointer';
         }}
         onPointerOut={() => {

@@ -3,8 +3,7 @@ import type { DemPatch } from './demGround';
 /**
  * Uploaded ground, kept per project.
  *
- * In IndexedDB rather than with the rest: one project's ground is 640 kB, and
- * localStorage holds about 5 MB for everything.
+ * Apart from the projects themselves, which are read and listed far more often.
  */
 const STORE = 'ground';
 

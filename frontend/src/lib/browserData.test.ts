@@ -1,6 +1,9 @@
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { localRepo } from './localRepo';
-import { cityFromMap, IMPORT_HALF, MapWay } from './osm';
+import { SITE_SCALES } from '../utils/siteScale';
+import { cityFromMap, MapWay } from './osm';
 import { planFileName, readPlanFile, toPlanFile } from './planFile';
 import { decodePng } from './png';
 import { fetchHeights, levelGround, terrariumHeight, worldPixel } from './terrainTiles';
@@ -132,7 +135,7 @@ describe('a city from the map', () => {
     const { roads } = cityFromMap([main, rest, cross, long], PUNE);
     expect(roads.filter(r => r.name === 'Main')).toHaveLength(1);
     const kept = roads.find(r => r.name === 'Long')!;
-    for (const [, z] of kept.path) expect(Math.abs(z)).toBeLessThanOrEqual(IMPORT_HALF + 0.5);
+    for (const [, z] of kept.path) expect(Math.abs(z)).toBeLessThanOrEqual(SITE_SCALES.district.half + 0.5);
   });
 
   it('draws the two halves of a dual carriageway once', () => {
@@ -204,7 +207,7 @@ describe('imported buildings', () => {
 });
 
 describe('versions and plan files', () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => { globalThis.indexedDB = new IDBFactory(); });
   const make = () => localRepo.createProject({
     name: 'Río district!', description: '', model_type: 'planning', sectors: ['commercial'], theme: 'default',
     center_lat: PUNE.lat, center_lng: PUNE.lng
@@ -227,6 +230,8 @@ describe('versions and plan files', () => {
     expect(() => readPlanFile('hello')).toThrow('not a city plan');
     expect(() => readPlanFile('{"format":"other"}')).toThrow('not a city plan');
     expect(() => readPlanFile(JSON.stringify({ ...file, version: 2 }))).toThrow('newer version');
+    expect(readPlanFile(JSON.stringify({ ...file, project: { ...file.project, scale: 'ward' } })).project.scale).toBe('ward');
+    expect(readPlanFile(JSON.stringify({ ...file, project: { ...file.project, scale: 'planet' } })).project.scale).toBeUndefined();
     file.city.roads[0].path = 'nowhere';
     expect(() => readPlanFile(JSON.stringify(file))).toThrow('cannot be opened');
   });

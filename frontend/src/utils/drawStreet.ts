@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import type { Location, Road } from '../types/city';
 import { corridorSection } from './corridor';
+import { boxesNear, boxOf } from './grid';
 import { cornersOf, roundCorners } from './editStreet';
 import { Crossing, CrossingStyle, findCrossings, JUNCTION_SPACING, pointAlong } from './roadCrossings';
 import { endNode } from './roadNetwork';
@@ -73,6 +74,10 @@ export function streetProblems(
   if (length < 1) return problems;
   if (tight) problems.push(TOO_SHARP);
   if (meetsItself(path, type)) problems.push(INTO_ITSELF);
+
+  // Only streets that come near this one can meet it, run along it or crowd it.
+  const reach = JUNCTION_SPACING + corridorSection('main').edge * 2;
+  roads = roads.filter(r => boxesNear(boxOf(r.path), boxOf(path), reach));
 
   const keepOuts = streetKeepOuts([{ path, type }]);
   const inTheWay = buildingOn(keepOuts, locations);

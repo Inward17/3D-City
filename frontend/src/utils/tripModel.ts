@@ -234,7 +234,7 @@ export function zonesOf(ends: TripEnd[], locations: Location[], graph: TripGraph
       if (nearest) {
         nearest.production += end.production;
         nearest.attraction += end.attraction;
-      } else zones.push({ ...end });
+      } else if (zones.push({ ...end }) > MAX_ZONES) break;
     }
     if (zones.length <= MAX_ZONES) return zones;
   }
@@ -568,6 +568,20 @@ export function legAt(path: DrivablePath, distance: number): DrivableLeg | null 
     if (distance >= leg.start && distance <= leg.end) return leg;
   }
   return null;
+}
+
+/**
+ * The trips worth drawing vehicles on: the busiest few from each place, so that
+ * a vehicle arriving anywhere still has somewhere to go next. A city has twenty
+ * thousand pairs of places and a couple of hundred vehicles.
+ */
+export function busiestTrips(trips: Trip[], each: number): Trip[] {
+  const from = new Map<string, Trip[]>();
+  for (const trip of trips) {
+    const own = from.get(trip.fromId);
+    if (own) own.push(trip); else from.set(trip.fromId, [trip]);
+  }
+  return [...from.values()].flatMap(own => own.sort((a, b) => b.flow - a.flow).slice(0, each));
 }
 
 /** Turn routed trips into driving lines, dropping any that cannot be built. */

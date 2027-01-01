@@ -1,10 +1,9 @@
-import { MASK_EXTENT } from './surface';
 import type { Location } from '../types/city';
 import type { RoadNetwork } from '../utils/roadNetwork';
 import { corridorSection } from '../utils/corridor';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { roundaboutRadii } from '../utils/roadCrossings';
-import { waterDepthAt } from '../utils/terrain';
+import { PAINTED_EXTENT, waterDepthAt } from '../utils/terrain';
 import { facing, Plot } from '../utils/plots';
 import { doorOf, outwardOf, PATH_WIDTH, yardKind } from '../utils/yards';
 
@@ -17,7 +16,6 @@ import { doorOf, outwardOf, PATH_WIDTH, yardKind } from '../utils/yards';
  * planting. Painting plots into the ground itself, rather than laying surfaces
  * on it, leaves nothing to show through or flicker.
  */
-const PIXELS = 2048;
 
 export interface GroundMask {
   canvas: HTMLCanvasElement;
@@ -26,10 +24,12 @@ export interface GroundMask {
 }
 
 export function paintGroundMask(network: RoadNetwork, locations: Location[], plots: Plot[]): GroundMask {
+  // Finer than a metre and a half everywhere, and than a metre in a district.
+  const PIXELS = PAINTED_EXTENT > 1600 ? 4096 : 2048;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = PIXELS;
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  const scale = PIXELS / MASK_EXTENT;
+  const scale = PIXELS / PAINTED_EXTENT;
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, PIXELS, PIXELS);
   ctx.setTransform(scale, 0, 0, scale, PIXELS / 2, PIXELS / 2);

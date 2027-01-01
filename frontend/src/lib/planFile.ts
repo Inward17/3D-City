@@ -1,5 +1,6 @@
 import type { Location, Road } from '../types/city';
 import { CROSSING_STYLES, CrossingStyle } from '../utils/roadCrossings';
+import { isSiteScale, SiteScale } from '../utils/siteScale';
 import { incompatibility, StoredProject } from './localRepo';
 
 /** Everything that makes up a city's layout. */
@@ -16,14 +17,16 @@ export interface PlanVersion {
   name: string;
   savedAt: string;
   city: StoredCity;
+  /** How much ground it needs; a district if it does not say. */
+  scale?: SiteScale;
 }
 
 export type PlanProject = Omit<StoredProject, 'id' | 'created_at' | 'updated_at' | 'user_id'>;
 
 /** What a project says about itself, without what belongs to that one record. */
 export function projectDetails(project: StoredProject): PlanProject {
-  const { name, description, model_type, sectors, theme, center_lat, center_lng, zoom } = project;
-  return { name, description, model_type, sectors, theme, center_lat, center_lng, zoom };
+  const { name, description, model_type, sectors, theme, center_lat, center_lng, zoom, scale } = project;
+  return { name, description, model_type, sectors, theme, center_lat, center_lng, zoom, scale };
 }
 
 /**
@@ -79,13 +82,14 @@ export function readPlanFile(contents: string): { project: PlanProject; city: St
     theme: text(p.theme, 'default'),
     center_lat: within(p.center_lat, 90),
     center_lng: within(p.center_lng, 180),
-    zoom: within(p.zoom, 24)
+    zoom: within(p.zoom, 24),
+    scale: isSiteScale(p.scale) ? p.scale : undefined
   };
 
   const c = raw.city;
   const reason = incompatibility(
     { ...project, id: 'file', created_at: '' },
-    { locations: { file: c.locations as Location[] }, roads: { file: c.roads as Road[] } }
+    { locations: (c.locations ?? []) as Location[], roads: (c.roads ?? []) as Road[] }
   );
   if (reason || !Array.isArray(c.locations) || !Array.isArray(c.roads)) {
     throw new Error(`That plan cannot be opened: ${reason ?? 'its city is missing'}.`);

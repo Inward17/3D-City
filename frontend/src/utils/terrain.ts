@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createNoise2D } from 'simplex-noise';
 import seedrandom from 'seedrandom';
 import { turned } from './buildingDimensions';
+import { SITE_SCALES, SiteScale } from './siteScale';
 import { carveWater, Waterscape, WaterBody } from './water';
 
 /**
@@ -149,8 +150,6 @@ export function syntheticElevationAt(localX: number, localZ: number): number {
   return (broad + ridge + detail) * (TERRAIN_RELIEF / 3.18) + distantHills(localX, localZ);
 }
 
-/** Generated ground is untouched within this distance of the centre. */
-const HILLS_FROM = 1050;
 const hillNoise = createNoise2D(seedrandom('hills'));
 
 /**
@@ -161,7 +160,7 @@ const hillNoise = createNoise2D(seedrandom('hills'));
  * is affected; without them the world ended in a flat line.
  */
 function distantHills(x: number, z: number): number {
-  const out = (Math.hypot(x, z) - HILLS_FROM) / 750;
+  const out = (Math.hypot(x, z) - PAINTED_EXTENT / 2 - 250) / 750;
   if (out <= 0) return 0;
   const rise = Math.min(1, out) ** 2 * (3 - 2 * Math.min(1, out));
   let height = 0;
@@ -208,19 +207,33 @@ export function sourceElevationAt(x: number, z: number): number {
   return top * (1 - fr) + bottom * fr;
 }
 
-/** How far the drawn ground reaches, edge to edge, in metres. */
-export const GROUND_EXTENT = 4000;
+/** Cells along each edge of the drawn ground, however much of a town it covers. */
+export const GROUND_SEGMENTS = 400;
 
 /*
-  Spacing of the drawn ground mesh.
+  Spacing of the drawn ground mesh, metres.
 
   10 m rather than the roads' 8 m: the ground has to reach far enough that its
   edge is lost in the fog, and at 8 m spacing over 4 km that is half a million
   triangles. Coarser is fine *because* naturalElevationAt below returns this
   mesh's own surface, so nothing standing on the ground can disagree with it.
+  That is also what lets a ward set the same corners twice as far apart.
 */
-export const GROUND_SAMPLE = 10;
-export const GROUND_SEGMENTS = Math.round(GROUND_EXTENT / GROUND_SAMPLE);
+export let GROUND_SAMPLE = SITE_SCALES.district.sample;
+/** How far the drawn ground reaches, edge to edge, in metres. */
+export let GROUND_EXTENT = GROUND_SAMPLE * GROUND_SEGMENTS;
+/** Side of the square of ground the plots are painted over, metres. */
+export let PAINTED_EXTENT = SITE_SCALES.district.painted;
+
+/** Make the ground as big as a project needs. Set before anything stands on it. */
+export function setSiteScale(scale: SiteScale): void {
+  const { sample, painted } = SITE_SCALES[scale];
+  if (painted === PAINTED_EXTENT) return;
+  GROUND_SAMPLE = sample;
+  GROUND_EXTENT = sample * GROUND_SEGMENTS;
+  PAINTED_EXTENT = painted;
+  epoch += 1;
+}
 
 // Float64: these are the ground's definition, not render data, so keep them exact.
 interface GroundNodes {
@@ -476,7 +489,7 @@ export function terrainStats(): TerrainStats {
 
   // Over the area the city occupies and the camera looks at, rather than the
   // full mesh: a mountain at the edge would flatten the range everywhere else.
-  const reach = measured ? Math.min(measured.extentM, 1200) : 1000;
+  const reach = measured ? Math.min(measured.extentM, PAINTED_EXTENT * 0.75) : PAINTED_EXTENT * 0.625;
   const step = (2 * reach) / 64;
 
   let minHeight = Infinity;
@@ -642,7 +655,7 @@ export interface Earthworks {
 export function raycastTerrain(
   origin: { x: number; y: number; z: number },
   direction: { x: number; y: number; z: number },
-  maxDistance = 6000
+  maxDistance = GROUND_EXTENT * 1.5
 ): { x: number; y: number; z: number } | null {
   const heightAbove = (t: number) => {
     const x = origin.x + direction.x * t;

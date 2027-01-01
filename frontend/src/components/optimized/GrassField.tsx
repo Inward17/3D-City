@@ -3,8 +3,8 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import seedrandom from 'seedrandom';
 import { useCityStore } from '../../store/cityStore';
-import { GROUND_EXTENT, GROUND_SAMPLE, GROUND_SEGMENTS, elevationAt, waterscape } from '../../utils/terrain';
-import { MASK_EXTENT, surfaceUniforms } from '../../render/surface';
+import { PAINTED_EXTENT, GROUND_EXTENT, GROUND_SAMPLE, GROUND_SEGMENTS, elevationAt, waterscape } from '../../utils/terrain';
+import { surfaceUniforms } from '../../render/surface';
 import { windUniform } from '../../render/foliage';
 
 /** Side of the square of grass that travels with the camera, in metres. */
@@ -81,6 +81,7 @@ export function GrassField() {
     uSnow: surfaceUniforms.uSnow, uWind: windUniform
   }), []);
 
+  // Sizes are written into the shader: a project of another size is another scene.
   const material = useMemo(() => {
     const m = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.85, metalness: 0 });
     m.onBeforeCompile = shader => {
@@ -115,7 +116,7 @@ export function GrassField() {
           const float PATCH = ${PATCH.toFixed(1)};
           vec2 spot = uEye.xz + mod(aSeed.xy * PATCH - uEye.xz, PATCH) - PATCH * 0.5;
           vec2 land = groundAt(spot);
-          vec2 inMask = spot / ${MASK_EXTENT.toFixed(1)} + 0.5;
+          vec2 inMask = spot / ${PAINTED_EXTENT.toFixed(1)} + 0.5;
           vec3 drawn = all(greaterThan(inMask, vec2(0.0))) && all(lessThan(inMask, vec2(1.0)))
             ? textureLod(uMask, inMask, 0.0).rgb : vec3(0.0);
           // Mown grass is the ground's own colour; only rough grass has blades.

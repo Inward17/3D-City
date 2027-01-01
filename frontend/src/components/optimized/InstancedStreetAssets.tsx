@@ -15,6 +15,9 @@ import { distanceToNearestBuilding } from '../../utils/buildingCollision';
 import { RoadNetwork } from '../../utils/roadNetwork';
 import { roundaboutRadii } from '../../utils/roadCrossings';
 import { useRoadNetwork } from '../../hooks/useRoadNetwork';
+import { Grid } from '../../utils/grid';
+import { tilesOf } from '../../utils/tiles';
+import { Within } from './Tiles';
 
 interface InstancedStreetAssetsProps {
   locations: Location[];
@@ -68,6 +71,9 @@ const ASSETS: Record<AssetType, {
   }
 };
 
+/** How far off a lamp post is thinner than a pixel, metres. */
+const FURNITURE_SEEN = 700;
+
 /** Deterministic 0..1 per instance, so furniture doesn't reshuffle on rerender. */
 function jitter(i: number, salt: number): number {
   const n = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453;
@@ -90,12 +96,13 @@ function generateAssetPositions(
   const positions: THREE.Vector3[] = [];
   const rotations: number[] = [];
 
-  const junctions = network.crossings.map(c => ({
-    x: c.point.x,
-    z: c.point.y,
+  const junctions = new Grid<{ x: number; z: number; clear: number }>(60);
+  for (const c of network.crossings) {
     // The ring's outer edge, or the corners' reach past the carriageways.
-    clear: c.style === 'roundabout' ? roundaboutRadii(c).outer + 3 : c.junctionWidth
-  }));
+    const clear = c.style === 'roundabout' ? roundaboutRadii(c).outer + 3 : c.junctionWidth;
+    const { x, y: z } = c.point;
+    junctions.add({ x, z, clear }, x - clear, z - clear, x + clear, z + clear);
+  }
 
   for (const entry of network.roads) {
     // Measured from this road's own kerb, not from a one-size-fits-all figure.
@@ -117,8 +124,8 @@ function generateAssetPositions(
           diagonal of anything above about 25 m across — so furniture stood
           inside the larger buildings.
         */
-        if (distanceToNearestBuilding(x, z, locations) < corridorSection(entry.road.type).footwayWidth) continue;
-        if (junctions.some(j => Math.hypot(j.x - x, j.z - z) < j.clear)) continue;
+        if (distanceToNearestBuilding(x, z, locations, corridorSection(entry.road.type).footwayWidth) < Infinity) continue;
+        if (junctions.around(x, z, 0).some(j => Math.hypot(j.x - x, j.z - z) < j.clear)) continue;
         // Trees grow beside the footway, and over a river there is no beside.
         if (kerbFactor > 1 && waterDepthAt(x, z) > 0) continue;
 
@@ -169,6 +176,7 @@ function InstancedAsset({
 
     mainMeshRef.current.instanceMatrix.needsUpdate = true;
     mainMeshRef.current.count = positions.length;
+    mainMeshRef.current.computeBoundingSphere();
 
     if (secondaryMeshRef.current && spec.secondaryY !== undefined) {
       positions.forEach((position, i) => {
@@ -182,6 +190,7 @@ function InstancedAsset({
 
       secondaryMeshRef.current.instanceMatrix.needsUpdate = true;
       secondaryMeshRef.current.count = positions.length;
+      secondaryMeshRef.current.computeBoundingSphere();
     }
   }, [positions, rotations, type, spec]);
 
@@ -263,17 +272,21 @@ export function InstancedStreetAssets({ locations, roads }: InstancedStreetAsset
 
   const { lampsOn } = useSun();
 
+  const furniture = useMemo(() => (['streetLamps', 'benches'] as const).flatMap(type => {
+    const { positions, rotations } = assetData[type];
+    return tilesOf(positions.map((at, i) => ({ at, turn: rotations[i] })), ({ at }) => [at.x, at.z])
+      .map(tile => ({ type, tile, positions: tile.items.map(t => t.at), rotations: tile.items.map(t => t.turn) }));
+  }), [assetData]);
+
   return (
     <group name="instanced-street-assets">
-      {lampsOn && <LampLight positions={assetData.streetLamps.positions} />}
       <Plants kind="broadleaf" plants={streetTrees} />
-      {(['streetLamps', 'benches'] as const).map(type => (
-        <InstancedAsset
-          key={type}
-          type={type}
-          positions={assetData[type].positions}
-          rotations={assetData[type].rotations}
-        />
+      {furniture.map(({ type, tile, positions, rotations }) => (
+        <Within key={`${type}-${tile.key}`} tile={tile} reach={FURNITURE_SEEN}>
+          {/* Keyed by how many there are: a mesh has room for as many as it was made with. */}
+          <InstancedAsset key={positions.length} type={type} positions={positions} rotations={rotations} />
+          {lampsOn && type === 'streetLamps' && <LampLight positions={positions} />}
+        </Within>
       ))}
     </group>
   );

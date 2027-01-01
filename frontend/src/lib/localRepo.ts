@@ -9,8 +9,9 @@
  * started. Since the flag had been pinned to local storage throughout, the
  * remote path was removed rather than repaired.
  *
- * Everything is synchronous under the hood but exposed as promises, so swapping
- * in a real backend later means changing this file and nothing else.
+ * In IndexedDB, each city a record of its own. It was all one entry in
+ * localStorage, read and written whole on every edit, in a space of about 5 MB
+ * for everything: a ward is half of that before it has a single saved version.
  */
 import { Location, Road } from '../types/city';
 import { cityPlanningData } from '../data/cityPlanningData';
@@ -19,12 +20,12 @@ import { findCollision, footprintOf } from '../utils/buildingCollision';
 import { buildingOn, streetKeepOuts, validStreet } from '../utils/streets';
 import type { CrossingStyle } from '../utils/roadCrossings';
 import type { PlanVersion, StoredCity } from './planFile';
+import type { SiteScale } from '../utils/siteScale';
 import { demStore } from './demStore';
 
 /**
- * v2: roads became streets with lines of their own. A v1 city's roads ran
- * between buildings and have no line to draw, so its projects are not read; the
- * old entry is left where it is.
+ * Where projects were kept before IndexedDB, and are brought over from once.
+ * The old entry is left where it is.
  */
 export const STORAGE_KEY = 'city3d.demo.v2';
 
@@ -47,96 +48,114 @@ export interface StoredProject {
   center_lat?: number;
   center_lng?: number;
   zoom?: number;
+  /** How much ground the project covers; a district if it does not say. */
+  scale?: SiteScale;
   created_at: string;
   updated_at?: string;
 }
 
-interface DemoDatabase {
-  projects: StoredProject[];
-  locations: Record<string, Location[]>;
-  roads: Record<string, Road[]>;
+/** A project's city and what is only of interest to this file. */
+interface CityRecord extends StoredCity {
   /**
-   * Sectors already seeded from the template, per project.
+   * Sectors already seeded from the template.
    *
    * Without this, "seed anything missing" would resurrect buildings the user
    * deleted the next time the project was opened.
    */
-  seededSectors: Record<string, string[]>;
-  /** How each road crossing is resolved, per project, keyed by crossingKey(). */
-  crossingStyles: Record<string, Record<string, CrossingStyle>>;
-  /** Roads regraded to a buildable gradient, per project, as road ids. */
-  gradedRoads: Record<string, string[]>;
-  /** Layouts kept under a name, per project, oldest first. */
-  versions: Record<string, PlanVersion[]>;
+  seededSectors: string[];
 }
 
-const emptyDb = (): DemoDatabase => ({
-  projects: [],
-  locations: {},
-  roads: {},
-  seededSectors: {},
-  crossingStyles: {},
-  gradedRoads: {},
-  versions: {}
+const EMPTY: CityRecord = { locations: [], roads: [], crossingStyles: {}, gradedRoads: [], seededSectors: [] };
+
+/** What a request gives. Awaiting nothing else keeps its transaction open. */
+const got = <T,>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
 });
 
-function read(): DemoDatabase {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return emptyDb();
-    const parsed = JSON.parse(raw) as Partial<DemoDatabase>;
-    return {
-      projects: parsed.projects ?? [],
-      locations: parsed.locations ?? {},
-      roads: parsed.roads ?? {},
-      seededSectors: parsed.seededSectors ?? {},
-      crossingStyles: parsed.crossingStyles ?? {},
-      // Absent in projects saved before regrading existed, which simply means
-      // nothing has been graded yet.
-      gradedRoads: parsed.gradedRoads ?? {},
-      versions: parsed.versions ?? {}
-    };
-  } catch {
-    // Corrupted or unavailable storage shouldn't hard-fail the app.
-    return emptyDb();
+/** Bring over what an earlier version kept in localStorage. */
+function bringOver(work: IDBTransaction) {
+  type ById<T> = Record<string, T> | undefined;
+  let old: {
+    projects?: StoredProject[]; locations?: ById<Location[]>; roads?: ById<Road[]>; seededSectors?: ById<string[]>;
+    crossingStyles?: ById<Record<string, CrossingStyle>>; gradedRoads?: ById<string[]>; versions?: ById<PlanVersion[]>;
+  } | null = null;
+  // Damaged or unavailable: there is nothing to bring.
+  try { old = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'); } catch { return; }
+  if (!Array.isArray(old?.projects)) return;
+  for (const project of old.projects) {
+    if (typeof project?.id !== 'string') continue;
+    const { id } = project;
+    work.objectStore('projects').put(project, id);
+    work.objectStore('cities').put({
+      locations: old.locations?.[id] ?? [], roads: old.roads?.[id] ?? [], crossingStyles: old.crossingStyles?.[id] ?? {},
+      gradedRoads: old.gradedRoads?.[id] ?? [], seededSectors: old.seededSectors?.[id] ?? []
+    } satisfies CityRecord, id);
+    for (const version of old.versions?.[id] ?? []) work.objectStore('versions').put({ ...version, projectId: id }, version.id);
   }
 }
+
+function open(): Promise<IDBDatabase> {
+  const opening = indexedDB.open('city3d.projects', 1);
+  opening.onupgradeneeded = () => {
+    opening.result.createObjectStore('projects');
+    opening.result.createObjectStore('cities');
+    opening.result.createObjectStore('versions').createIndex('project', 'projectId');
+    bringOver(opening.transaction!);
+  };
+  return got(opening);
+}
+
+type Store = 'projects' | 'cities' | 'versions';
 
 /**
- * As write, for when the person asked for something to be kept: saying "saved"
- * over a browser that refused would lose their work.
+ * Do some reading and writing as one step: all of it is kept, or none is, and
+ * another tab cannot change anything in between.
  */
-function writeOrThrow(db: DemoDatabase) {
+async function inOne<T>(mode: IDBTransactionMode, work: (store: (name: Store) => IDBObjectStore) => Promise<T>): Promise<T> {
+  const db = await open();
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
-  } catch {
-    throw new Error('This browser has no room left. Export the plan to a file, or delete a project or version.');
+    const step = db.transaction(['projects', 'cities', 'versions'], mode);
+    // Only once it is committed: a full disk fails after the last request succeeds.
+    const kept = new Promise<void>((resolve, reject) => {
+      step.oncomplete = () => resolve();
+      step.onabort = () => reject(step.error?.name === 'QuotaExceededError'
+        ? new Error('This browser has no room left. Export the plan to a file, or delete a project or version.')
+        : step.error ?? new Error('That could not be saved.'));
+    });
+    kept.catch(() => {});
+    let result: T;
+    try {
+      result = await work(name => step.objectStore(name));
+    } catch (error) {
+      try { step.abort(); } catch { /* it already has */ }
+      // Out of room is worth saying; the request that hit it only says it was undone.
+      await kept;
+      throw error;
+    }
+    await kept;
+    return result;
+  } finally {
+    db.close();
   }
 }
 
-/** Forget everything kept about a project's city. */
-function dropCity(db: DemoDatabase, id: string) {
-  delete db.locations[id];
-  delete db.roads[id];
-  delete db.seededSectors[id];
-  delete db.crossingStyles[id];
-  delete db.gradedRoads[id];
-  delete db.versions[id];
-}
+const cityIn = async (store: (name: Store) => IDBObjectStore, id: string): Promise<CityRecord> =>
+  ({ ...EMPTY, ...(await got<CityRecord | undefined>(store('cities').get(id))) });
 
-function putCity(db: DemoDatabase, id: string, city: StoredCity) {
-  db.locations[id] = city.locations;
-  db.roads[id] = city.roads;
-  db.crossingStyles[id] = city.crossingStyles;
-  db.gradedRoads[id] = city.gradedRoads;
-}
+const readCity = (id: string) => inOne('readonly', store => cityIn(store, id));
 
-function write(db: DemoDatabase) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
-  } catch {
-    // Quota or private-mode failures are non-fatal; state stays in memory.
-  }
+/** Change part of a project's city. */
+const editCity = (id: string, change: (city: CityRecord) => Partial<CityRecord>) => inOne('readwrite', async store => {
+  const city = await cityIn(store, id);
+  await got(store('cities').put({ ...city, ...change(city) }, id));
+});
+
+/** Forget everything kept about a project. */
+async function drop(store: (name: Store) => IDBObjectStore, id: string) {
+  await got(store('projects').delete(id));
+  await got(store('cities').delete(id));
+  for (const version of await got(store('versions').index('project').getAllKeys(id))) await got(store('versions').delete(version));
 }
 
 const LOCATION_TYPES = new Set<string>([
@@ -152,7 +171,7 @@ const ROAD_TYPES = new Set<string>(['main', 'secondary', 'residential']);
  * numbers, types the renderer has no geometry for. Such a project crashes or
  * renders garbage, so it is removed rather than offered.
  */
-export function incompatibility(project: StoredProject, db: Pick<DemoDatabase, 'locations' | 'roads'>): string | null {
+export function incompatibility(project: StoredProject, { locations, roads }: Pick<StoredCity, 'locations' | 'roads'>): string | null {
   if (typeof project?.id !== 'string' || !project.id) return 'no id';
   if (typeof project.name !== 'string') return 'no name';
   if (typeof project.created_at !== 'string') return 'no creation date';
@@ -160,8 +179,6 @@ export function incompatibility(project: StoredProject, db: Pick<DemoDatabase, '
     return `unknown project type ${String(project.model_type)}`;
   }
 
-  const locations = db.locations[project.id] ?? [];
-  const roads = db.roads[project.id] ?? [];
   if (!Array.isArray(locations) || !Array.isArray(roads)) return 'malformed city data';
 
   for (const l of locations) {
@@ -180,24 +197,6 @@ export function incompatibility(project: StoredProject, db: Pick<DemoDatabase, '
   return null;
 }
 
-/** Remove every project the current build cannot open. Returns what went. */
-function purgeIncompatible(db: DemoDatabase): Array<{ name: string; reason: string }> {
-  const removed: Array<{ id: string; name: string; reason: string }> = [];
-  for (const project of db.projects) {
-    const reason = incompatibility(project, db);
-    if (reason) removed.push({ id: project?.id, name: String(project?.name ?? '(unnamed)'), reason });
-  }
-  if (removed.length === 0) return [];
-
-  const gone = new Set(removed.map(r => r.id));
-  db.projects = db.projects.filter(p => !gone.has(p?.id));
-  for (const { id } of removed) {
-    if (typeof id === 'string') dropCity(db, id);
-  }
-  write(db);
-  return removed.map(({ name, reason }) => ({ name, reason }));
-}
-
 export const newId = () =>
   (crypto.randomUUID?.() ?? `id-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
@@ -209,7 +208,7 @@ const templateFor = (modelType: StoredProject['model_type']) =>
  * sectors the user picked. The streets come first and whole - a sector switched
  * on later fills in its own blocks.
  */
-function seedFromTemplate(project: StoredProject): { locations: Location[]; roads: Road[] } {
+function seedFromTemplate(project: Pick<StoredProject, 'model_type' | 'sectors'>): { locations: Location[]; roads: Road[] } {
   const template = templateFor(project.model_type);
   const sectors = project.sectors ?? [];
   return {
@@ -221,45 +220,38 @@ function seedFromTemplate(project: StoredProject): { locations: Location[]; road
 }
 
 export const localRepo = {
+  /** Every project, newest first, once those the current build cannot open are removed. */
   async listProjects(): Promise<StoredProject[]> {
-    const db = read();
-    const removed = purgeIncompatible(db);
+    const removed: Array<{ name: string; reason: string }> = [];
+    const kept = await inOne('readwrite', async store => {
+      const out: StoredProject[] = [];
+      const [projects, ids] = [await got<StoredProject[]>(store('projects').getAll()), await got(store('projects').getAllKeys())];
+      for (const [i, project] of projects.entries()) {
+        const id = String(ids[i]);
+        const reason = incompatibility(project, await cityIn(store, id));
+        if (!reason) { out.push(project); continue; }
+        removed.push({ name: String(project?.name ?? '(unnamed)'), reason });
+        await drop(store, id);
+      }
+      return out;
+    });
     if (removed.length > 0) console.warn('Removed projects this version cannot open:', removed);
-    return [...db.projects].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return kept.sort((a, b) => b.created_at.localeCompare(a.created_at));
   },
 
-  async createProject(
-    input: Omit<StoredProject, 'id' | 'created_at'>
-  ): Promise<StoredProject> {
-    const db = read();
-    const project: StoredProject = {
-      ...input,
-      user_id: input.user_id ?? LOCAL_USER_ID,
-      id: newId(),
-      created_at: new Date().toISOString()
-    };
-
-    const seeded = seedFromTemplate(project);
-    db.projects.unshift(project);
-    db.locations[project.id] = seeded.locations;
-    db.roads[project.id] = seeded.roads;
-    // These sectors are now seeded; don't re-add their template buildings later.
-    db.seededSectors[project.id] = [...(project.sectors ?? [])];
-    write(db);
-    return project;
+  async createProject(input: Omit<StoredProject, 'id' | 'created_at'>): Promise<StoredProject> {
+    return localRepo.createProjectWith(input, { ...EMPTY, ...seedFromTemplate(input) });
   },
 
   async updateProject(id: string, updates: Partial<StoredProject>): Promise<void> {
-    const db = read();
-    db.projects = db.projects.map(p => (p.id === id ? { ...p, ...updates } : p));
-    write(db);
+    await inOne('readwrite', async store => {
+      const project = await got<StoredProject | undefined>(store('projects').get(id));
+      if (project) await got(store('projects').put({ ...project, ...updates }, id));
+    });
   },
 
   async deleteProject(id: string): Promise<void> {
-    const db = read();
-    db.projects = db.projects.filter(p => p.id !== id);
-    dropCity(db, id);
-    write(db);
+    await inOne('readwrite', store => drop(store, id));
     // Kept apart from the rest; a browser without that storage has none to remove.
     await demStore.remove(id).catch(() => {});
   },
@@ -268,14 +260,14 @@ export const localRepo = {
   async createProjectWith(
     input: Omit<StoredProject, 'id' | 'created_at'>, city: StoredCity
   ): Promise<StoredProject> {
-    const db = read();
     const project: StoredProject = {
       ...input, user_id: LOCAL_USER_ID, id: newId(), created_at: new Date().toISOString()
     };
-    db.projects.unshift(project);
-    putCity(db, project.id, city);
-    db.seededSectors[project.id] = [...(project.sectors ?? [])];
-    writeOrThrow(db);
+    await inOne('readwrite', async store => {
+      await got(store('projects').put(project, project.id));
+      // Its sectors are seeded; their template buildings must not be added later.
+      await got(store('cities').put({ ...city, seededSectors: [...(project.sectors ?? [])] } satisfies CityRecord, project.id));
+    });
     return project;
   },
 
@@ -287,47 +279,42 @@ export const localRepo = {
    * added to a city that is not the template's.
    */
   async replaceCity(id: string, city: StoredCity, updates: Partial<StoredProject> = {}): Promise<void> {
-    const db = read();
-    db.projects = db.projects.map(p => (p.id === id ? { ...p, ...updates } : p));
-    putCity(db, id, city);
-    const sectors = db.projects.find(p => p.id === id)?.sectors ?? [];
-    db.seededSectors[id] = [...new Set([...(db.seededSectors[id] ?? []), ...sectors])];
-    writeOrThrow(db);
+    await inOne('readwrite', async store => {
+      const project = await got<StoredProject | undefined>(store('projects').get(id));
+      if (project) await got(store('projects').put({ ...project, ...updates }, id));
+      const { seededSectors } = await cityIn(store, id);
+      const sectors = updates.sectors ?? project?.sectors ?? [];
+      await got(store('cities').put({ ...city, seededSectors: [...new Set([...seededSectors, ...sectors])] } satisfies CityRecord, id));
+    });
   },
 
   /** Everything about a project's city, as versions and files hold it. */
   async getCity(id: string): Promise<StoredCity> {
-    const db = read();
-    return {
-      locations: db.locations[id] ?? [], roads: db.roads[id] ?? [],
-      crossingStyles: db.crossingStyles[id] ?? {}, gradedRoads: db.gradedRoads[id] ?? []
-    };
+    const { locations, roads, crossingStyles, gradedRoads } = await readCity(id);
+    return { locations, roads, crossingStyles, gradedRoads };
   },
 
+  /** Oldest first. */
   async listVersions(projectId: string): Promise<PlanVersion[]> {
-    return read().versions[projectId] ?? [];
+    const found = await inOne('readonly', store =>
+      got<Array<PlanVersion & { projectId: string }>>(store('versions').index('project').getAll(projectId)));
+    return found.map(({ id, name, savedAt, city, scale }) => ({ id, name, savedAt, city, scale }))
+      .sort((a, b) => a.savedAt.localeCompare(b.savedAt));
   },
 
-  async saveVersion(projectId: string, name: string, city: StoredCity): Promise<PlanVersion> {
-    const db = read();
-    const version: PlanVersion = { id: newId(), name, savedAt: new Date().toISOString(), city };
-    db.versions[projectId] = [...(db.versions[projectId] ?? []), version];
-    writeOrThrow(db);
+  async saveVersion(projectId: string, name: string, city: StoredCity, scale?: SiteScale): Promise<PlanVersion> {
+    const version: PlanVersion = { id: newId(), name, savedAt: new Date().toISOString(), city, scale };
+    await inOne('readwrite', store => got(store('versions').put({ ...version, projectId }, version.id)));
     return version;
   },
 
-  async deleteVersion(projectId: string, versionId: string): Promise<void> {
-    const db = read();
-    db.versions[projectId] = (db.versions[projectId] ?? []).filter(v => v.id !== versionId);
-    write(db);
+  async deleteVersion(_projectId: string, versionId: string): Promise<void> {
+    await inOne('readwrite', store => got(store('versions').delete(versionId)));
   },
 
   async getCityData(projectId: string): Promise<{ locations: Location[]; roads: Road[] }> {
-    const db = read();
-    return {
-      locations: db.locations[projectId] ?? [],
-      roads: db.roads[projectId] ?? []
-    };
+    const { locations, roads } = await readCity(projectId);
+    return { locations, roads };
   },
 
   /**
@@ -348,103 +335,65 @@ export const localRepo = {
     modelType: 'planning' | 'corporate',
     sectors: string[]
   ): Promise<{ locations: Location[]; roads: Road[] }> {
-    const db = read();
-    const existing = db.locations[projectId] ?? [];
     const template = templateFor(modelType);
+    return inOne('readwrite', async store => {
+      const { locations: existing, ...rest } = await cityIn(store, projectId);
+      const { roads, seededSectors } = rest;
+      const sectorsToSeed = sectors.filter(s => !seededSectors.includes(s));
+      if (sectorsToSeed.length === 0) return { locations: existing, roads };
 
-    const alreadySeeded = db.seededSectors[projectId] ?? [];
-    const sectorsToSeed = sectors.filter(s => !alreadySeeded.includes(s));
+      const signature = (name: string, pos: number[]) => `${name}@${pos[0]},${pos[2]}`;
+      const present = new Set(existing.map(l => signature(l.name, l.position)));
+      const missing = template.locations.filter(
+        loc => sectorsToSeed.includes(loc.zone || '') && !present.has(signature(loc.name, loc.position))
+      );
 
-    if (sectorsToSeed.length === 0) {
-      return { locations: existing, roads: db.roads[projectId] ?? [] };
-    }
-
-    const signature = (name: string, pos: number[]) => `${name}@${pos[0]},${pos[2]}`;
-    const present = new Set(existing.map(l => signature(l.name, l.position)));
-
-    const missing = template.locations.filter(
-      loc =>
-        sectorsToSeed.includes(loc.zone || '') &&
-        !present.has(signature(loc.name, loc.position))
-    );
-
-    // Record the seed attempt even when nothing was added, so we don't retry.
-    db.seededSectors[projectId] = [...new Set([...alreadySeeded, ...sectors])];
-
-    if (missing.length === 0) {
-      write(db);
-      return { locations: existing, roads: db.roads[projectId] ?? [] };
-    }
-
-    // Whatever was built on the plot since keeps it.
-    const taken = streetKeepOuts(db.roads[projectId] ?? []);
-    const clear = missing.filter(loc => !buildingOn(taken, [loc]) && !findCollision(footprintOf(loc), existing, 0));
-    const nextLocations = [...existing, ...clear.map(loc => ({ ...loc, id: newId() }))];
-    db.locations[projectId] = nextLocations;
-    write(db);
-
-    return { locations: nextLocations, roads: db.roads[projectId] ?? [] };
+      // Whatever was built on the plot since keeps it.
+      const taken = streetKeepOuts(roads);
+      const clear = missing.filter(loc => !buildingOn(taken, [loc]) && !findCollision(footprintOf(loc), existing, 0));
+      const locations = [...existing, ...clear.map(loc => ({ ...loc, id: newId() }))];
+      // Recorded even when nothing was added, so it is not tried again.
+      await got(store('cities').put(
+        { ...rest, locations, seededSectors: [...new Set([...seededSectors, ...sectors])] } satisfies CityRecord, projectId
+      ));
+      return { locations, roads };
+    });
   },
 
   async addLocation(projectId: string, location: Omit<Location, 'id'>): Promise<Location> {
-    const db = read();
     const created: Location = { ...location, id: newId() };
-    db.locations[projectId] = [...(db.locations[projectId] ?? []), created];
-    write(db);
+    await editCity(projectId, ({ locations }) => ({ locations: [...locations, created] }));
     return created;
   },
 
   /** The streets, and what is filed under their ids, in one write. */
-  async setStreets(
-    projectId: string, { roads, crossingStyles, gradedRoads }: Omit<StoredCity, 'locations'>
-  ): Promise<void> {
-    const db = read();
-    db.roads[projectId] = roads;
-    db.crossingStyles[projectId] = crossingStyles;
-    db.gradedRoads[projectId] = gradedRoads;
-    write(db);
+  async setStreets(projectId: string, { roads, crossingStyles, gradedRoads }: Omit<StoredCity, 'locations'>): Promise<void> {
+    await editCity(projectId, () => ({ roads, crossingStyles, gradedRoads }));
   },
 
   async getCrossingStyles(projectId: string): Promise<Record<string, CrossingStyle>> {
-    return read().crossingStyles[projectId] ?? {};
+    return (await readCity(projectId)).crossingStyles;
   },
 
-  async setCrossingStyles(
-    projectId: string,
-    styles: Record<string, CrossingStyle>
-  ): Promise<void> {
-    const db = read();
-    db.crossingStyles[projectId] = styles;
-    write(db);
+  async setCrossingStyles(projectId: string, crossingStyles: Record<string, CrossingStyle>): Promise<void> {
+    await editCity(projectId, () => ({ crossingStyles }));
   },
 
   async getGradedRoads(projectId: string): Promise<string[]> {
-    return read().gradedRoads[projectId] ?? [];
+    return (await readCity(projectId)).gradedRoads;
   },
 
-  async setGradedRoads(projectId: string, roadIds: string[]): Promise<void> {
-    const db = read();
-    db.gradedRoads[projectId] = roadIds;
-    write(db);
+  async setGradedRoads(projectId: string, gradedRoads: string[]): Promise<void> {
+    await editCity(projectId, () => ({ gradedRoads }));
   },
 
-  async updateLocation(
-    projectId: string,
-    locationId: string,
-    patch: Partial<Location>
-  ): Promise<void> {
-    const db = read();
-    db.locations[projectId] = (db.locations[projectId] ?? []).map(l =>
-      l.id === locationId ? { ...l, ...patch } : l
-    );
-    write(db);
+  async updateLocation(projectId: string, locationId: string, patch: Partial<Location>): Promise<void> {
+    await editCity(projectId, ({ locations }) => ({
+      locations: locations.map(l => (l.id === locationId ? { ...l, ...patch } : l))
+    }));
   },
 
   async deleteLocation(projectId: string, locationId: string): Promise<void> {
-    const db = read();
-    db.locations[projectId] = (db.locations[projectId] ?? []).filter(
-      l => l.id !== locationId
-    );
-    write(db);
+    await editCity(projectId, ({ locations }) => ({ locations: locations.filter(l => l.id !== locationId) }));
   }
 };

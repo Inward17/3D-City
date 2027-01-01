@@ -9,6 +9,8 @@ import { facing } from '../../utils/plots';
 import { gardenWall } from '../../utils/yards';
 import { facadeOf, FacadePart, FacadeWindow, litShare } from '../../utils/facade';
 import { surface, surfaceUniforms } from '../../render/surface';
+import { Tile, tilesOf } from '../../utils/tiles';
+import { Within } from './Tiles';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -59,7 +61,15 @@ function patchGlass(shader: THREE.WebGLProgramParametersWithUniforms) {
 
 const LAMPS = ['#ffcf8a', '#ffdca8', '#ffc070', '#dfe8ff', '#fff0d0'].map(c => new THREE.Color(c));
 
-function Windows({ windows, locations }: { windows: FacadeWindow[][]; locations: Location[] }) {
+/** How far off frames and sills are thinner than a pixel, and roof tanks and ledges, metres. */
+const FRAMES_SEEN = 350;
+const PARTS_SEEN = 1100;
+
+interface Fronts { windows: FacadeWindow[]; location: Location }
+
+function Windows({ tile }: { tile: Tile<Fronts> }) {
+  const windows = useMemo(() => tile.items.map(f => f.windows), [tile]);
+  const locations = useMemo(() => tile.items.map(f => f.location), [tile]);
   const glass = useRef<THREE.InstancedMesh>(null);
   const frame = useRef<THREE.InstancedMesh>(null);
   const timeOfDay = useCityStore(s => s.timeOfDay);
@@ -120,17 +130,23 @@ function Windows({ windows, locations }: { windows: FacadeWindow[][]; locations:
         />
       </instancedMesh>
       {graphics === 'high' && (
+        <Within tile={tile} reach={FRAMES_SEEN}>
         <instancedMesh key={`frame-${count}`} ref={frame} args={[FRAME, undefined, count]} receiveShadow dispose={null}>
           <meshStandardMaterial color="#d8d5cd" roughness={0.6} metalness={0.1} />
         </instancedMesh>
+        </Within>
       )}
     </>
   );
 }
 
 function Parts({ parts, shape }: { parts: FacadePart[]; shape: FacadePart['shape'] }) {
+  const tiles = useMemo(() => tilesOf(parts.filter(p => p.shape === shape), p => [p.x, p.z]), [parts, shape]);
+  return <>{tiles.map(tile => <Within key={tile.key} tile={tile} reach={PARTS_SEEN}><PartsTile own={tile.items} shape={shape} /></Within>)}</>;
+}
+
+function PartsTile({ own, shape }: { own: FacadePart[]; shape: FacadePart['shape'] }) {
   const ref = useRef<THREE.InstancedMesh>(null);
-  const own = useMemo(() => parts.filter(p => p.shape === shape), [parts, shape]);
 
   useLayoutEffect(() => {
     const mesh = ref.current;
@@ -163,7 +179,7 @@ function Parts({ parts, shape }: { parts: FacadePart[]; shape: FacadePart['shape
   );
 }
 
-/** Every building's detail, city-wide, in four draw calls. */
+/** Every building's detail, in four draw calls a tile. */
 export function InstancedFacades({ locations, roads }: { locations: Location[]; roads: Road[] }) {
   const plots = usePlots(locations, roads);
   // Buildings stand on the ground, so new ground moves everything on them.
@@ -173,12 +189,17 @@ export function InstancedFacades({ locations, roads }: { locations: Location[]; 
   const facades = useMemo(() => locations.map(l => facadeOf(l, facing(l, roads))), [locations, roads, groundEpoch]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- as above.
   const walls = useMemo(() => plots.flatMap(p => (p.building ? gardenWall(p, facing(p.building, roads)) : [])), [plots, roads, groundEpoch]);
-  const windows = useMemo(() => facades.map(f => f.windows), [facades]);
+  const fronts = useMemo(() => tilesOf(
+    facades.map(({ windows }, i): Fronts => ({ windows, location: locations[i] })),
+    ({ location: { position: [x, , z] } }) => [x, z]
+  /* eslint-disable-next-line react-hooks/exhaustive-deps --
+     facades is made from these locations; with a new list it would pair old windows with new buildings. */
+  ), [facades]);
   const parts = useMemo(() => [...facades.flatMap(f => f.parts), ...walls], [facades, walls]);
 
   return (
     <group name="facades">
-      <Windows windows={windows} locations={locations} />
+      {fronts.map(tile => <Windows key={tile.key} tile={tile} />)}
       <Parts parts={parts} shape="box" />
       <Parts parts={parts} shape="tank" />
     </group>

@@ -16,6 +16,7 @@ import { InstancedPedestrians } from './optimized/InstancedPedestrians';
 import { InstancedStreetAssets } from './optimized/InstancedStreetAssets';
 import { InstancedVehicles } from './optimized/InstancedVehicles';
 import { Terrain } from './Terrain';
+import { GROUND_EXTENT } from '../utils/terrain';
 import { Water } from './Water';
 import { Weather } from './Weather';
 import { Location, Road } from '../types/city';
@@ -104,7 +105,7 @@ function SceneContent({ locations, roads, onReady }: CitySceneProps & { onReady:
         position={[260, 200, 260]}
         fov={55}
         near={1}
-        far={6000}
+        far={GROUND_EXTENT * 1.5}
       />
 
       {/* Enhanced Camera Controls */}

@@ -121,7 +121,7 @@ export function parcelFor(
 }
 
 /** The land a building has when it stands on one of a block's plots. */
-function parcelOn({ ring, area }: Plot, building: Location, network: RoadNetwork): Parcel {
+function parcelOn({ ring, area }: Plot, building: Location, streets: Road[]): Parcel {
   // Measured the way the building stands, as its width and depth are.
   const { angle } = getEffectiveDimensions(building);
   const own = ring.map(p => turned(-angle, p.x, p.z));
@@ -131,7 +131,7 @@ function parcelOn({ ring, area }: Plot, building: Location, network: RoadNetwork
   const [x, z] = turned(angle, (minX + maxX) / 2, (minZ + maxZ) / 2);
   return {
     x, z, width: maxX - minX, depth: maxZ - minZ, area,
-    frontage: (['south', 'east', 'north', 'west'] as const)[facing(building, network.roads.map(r => r.road))]
+    frontage: (['south', 'east', 'north', 'west'] as const)[facing(building, streets)]
   };
 }
 
@@ -143,7 +143,7 @@ export function parcelOf(
   plots: Plot[]
 ): Parcel {
   const plot = plots.find(p => p.building?.id === location.id);
-  return plot ? parcelOn(plot, location, network) : parcelFor(location, locations, roadKeepOuts(network));
+  return plot ? parcelOn(plot, location, network.roads.map(r => r.road)) : parcelFor(location, locations, roadKeepOuts(network));
 }
 
 /** Every building's plot, sharing one road-corridor computation. */
@@ -154,8 +154,9 @@ export function parcelsFor(
   const keepOuts = roadKeepOuts(network);
   const parcels = new Map<string, Parcel>();
 
+  const streets = network.roads.map(r => r.road);
   for (const plot of cityPlots(network, locations)) {
-    if (plot.building) parcels.set(plot.building.id, parcelOn(plot, plot.building, network));
+    if (plot.building) parcels.set(plot.building.id, parcelOn(plot, plot.building, streets));
   }
   for (const location of locations) {
     if (!parcels.has(location.id)) parcels.set(location.id, parcelFor(location, locations, keepOuts));

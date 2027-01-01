@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { localRepo } from '../lib/localRepo';
+import type { SiteScale } from '../utils/siteScale';
 import type { StoredCity } from '../lib/planFile';
 
 export interface Project {
@@ -13,6 +14,8 @@ export interface Project {
   center_lat?: number;
   center_lng?: number;
   zoom?: number;
+  /** How much ground the project covers; a district if it does not say. */
+  scale?: SiteScale;
   created_at: string;
   updated_at?: string;
 }

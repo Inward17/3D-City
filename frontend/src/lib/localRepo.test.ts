@@ -1,10 +1,10 @@
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { localRepo, STORAGE_KEY } from './localRepo';
+import { incompatibility, localRepo, STORAGE_KEY } from './localRepo';
 import { cityPlanningData } from '../data/cityPlanningData';
 
 const across: Array<[number, number]> = [[-500, 400], [-500, 700]];
-
-const readDb = () => JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
 
 const templateNamesFor = (sectors: string[]) =>
   cityPlanningData.locations
@@ -24,6 +24,7 @@ async function makeProject(sectors: string[]) {
 
 beforeEach(() => {
   localStorage.clear();
+  globalThis.indexedDB = new IDBFactory();
 });
 
 describe('createProject', () => {
@@ -59,7 +60,9 @@ describe('createProject', () => {
 
   it('records the chosen sectors as already seeded', async () => {
     const project = await makeProject(['commercial', 'healthcare']);
-    expect(readDb().seededSectors[project.id].sort()).toEqual(['commercial', 'healthcare']);
+    for (const { id } of (await localRepo.getCityData(project.id)).locations) await localRepo.deleteLocation(project.id, id);
+    const { locations } = await localRepo.ensureSectorLocations(project.id, 'planning', ['commercial', 'healthcare']);
+    expect(locations).toEqual([]);
   });
 
   it('does not leak locations between projects', async () => {
@@ -98,8 +101,8 @@ describe('ensureSectorLocations', () => {
     expect(after.locations.length).toBeGreaterThan(before.locations.length);
     expect(after.locations.map(l => l.name).sort())
       .toEqual(templateNamesFor(['commercial', 'residential']));
-    expect(readDb().seededSectors[project.id].sort())
-      .toEqual(['commercial', 'residential']);
+    const again = await localRepo.ensureSectorLocations(project.id, 'planning', ['commercial', 'residential']);
+    expect(again.locations).toEqual(after.locations);
   });
 
   it('does not resurrect a deleted building on reload', async () => {
@@ -205,11 +208,10 @@ describe('deleteProject', () => {
     const project = await makeProject(['commercial']);
     await localRepo.deleteProject(project.id);
 
-    const db = readDb();
-    expect(db.projects.find((p: { id: string }) => p.id === project.id)).toBeUndefined();
-    expect(db.locations[project.id]).toBeUndefined();
-    expect(db.roads[project.id]).toBeUndefined();
-    expect(db.seededSectors[project.id]).toBeUndefined();
+    expect(await localRepo.listProjects()).toEqual([]);
+    expect(await localRepo.getCity(project.id)).toEqual({ locations: [], roads: [], crossingStyles: {}, gradedRoads: [] });
+    // Nothing is on record as seeded, so the sector would be filled again.
+    expect((await localRepo.ensureSectorLocations(project.id, 'planning', ['commercial'])).locations).not.toEqual([]);
   });
 });
 
@@ -219,21 +221,63 @@ describe('storage resilience', () => {
     await expect(localRepo.listProjects()).resolves.toEqual([]);
   });
 
-  it('tolerates a database written by an older version with no seededSectors', async () => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ projects: [], locations: {}, roads: {} })
-    );
-    await expect(
-      localRepo.ensureSectorLocations('missing-project', 'planning', ['commercial'])
-    ).resolves.toBeTruthy();
+  it('keeps edits made at the same moment', async () => {
+    const project = await makeProject(['commercial']);
+    const { locations } = await localRepo.getCityData(project.id);
+    const [a, b] = locations;
+    await Promise.all([
+      localRepo.deleteLocation(project.id, a.id), localRepo.setGradedRoads(project.id, ['r']),
+      localRepo.updateLocation(project.id, b.id, { name: 'Renamed' })
+    ]);
+    const city = await localRepo.getCity(project.id);
+    expect(city.locations).toHaveLength(locations.length - 1);
+    expect(city.locations.find(l => l.id === b.id)?.name).toBe('Renamed');
+    expect(city.gradedRoads).toEqual(['r']);
+  });
+});
+
+describe('projects from before IndexedDB', () => {
+  const road = { id: 'r', path: across, distance: 300, type: 'main' as const };
+  const details = { description: '', model_type: 'planning' as const, sectors: ['commercial'], theme: 'default', created_at: '2026-01-01' };
+  const building = { id: 'l', name: 'L', type: 'Building', position: [0, 0, 0], description: '' };
+
+  it('are brought over once, and stay deleted afterwards', async () => {
+    const city = { locations: [building], roads: [road], crossingStyles: { 'r~s': 'bridge' }, gradedRoads: ['r'] };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      projects: [{ ...details, id: 'old', name: 'Old' }],
+      locations: { old: city.locations }, roads: { old: city.roads }, seededSectors: { old: ['commercial'] },
+      crossingStyles: { old: city.crossingStyles }, gradedRoads: { old: city.gradedRoads },
+      versions: { old: [{ id: 'v', name: 'First', savedAt: '2026-01-02', city }] }
+    }));
+    expect((await localRepo.listProjects()).map(p => p.name)).toEqual(['Old']);
+    expect(await localRepo.getCity('old')).toEqual(city);
+    expect((await localRepo.listVersions('old')).map(v => v.name)).toEqual(['First']);
+    expect((await localRepo.ensureSectorLocations('old', 'planning', ['commercial'])).locations).toHaveLength(1);
+    await localRepo.deleteProject('old');
+    expect(await localRepo.listProjects()).toEqual([]);
+  });
+
+  it('come over without what older versions did not record', async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ projects: [{ ...details, id: 'old', name: 'Old' }] }));
+    expect(await localRepo.listProjects()).toHaveLength(1);
+    expect((await localRepo.getCity('old')).gradedRoads).toEqual([]);
+  });
+
+  it('are removed with their data when they cannot be opened', async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      projects: ['good', 'line', 'type', 'place'].map(id => ({
+        ...details, id, name: id, model_type: id === 'type' ? 'legacy' : 'planning'
+      })),
+      locations: { place: [{ ...building, position: [0, null, 0] }] },
+      roads: { good: [road], line: [{ id: 'x', from: 'gone', to: 'also-gone', distance: 1, type: 'main' }] }
+    }));
+    expect((await localRepo.listProjects()).map(p => p.id)).toEqual(['good']);
+    expect((await localRepo.getCityData('line')).roads).toEqual([]);
+    expect((await localRepo.getCityData('place')).locations).toEqual([]);
   });
 });
 
 describe('incompatible projects', () => {
-  const KEY = STORAGE_KEY;
-  const stored = () => JSON.parse(localStorage.getItem(KEY)!);
-
   it('keeps every project the templates create', async () => {
     const sectors = [...new Set(cityPlanningData.locations.map(l => l.zone || ''))];
     await localRepo.createProject({ name: 'All', description: '', model_type: 'planning', sectors, theme: 'default' });
@@ -241,26 +285,9 @@ describe('incompatible projects', () => {
     expect((await localRepo.listProjects()).map(p => p.name).sort()).toEqual(['All', 'Campus']);
   });
 
-  it('removes a project with a road that has no line of its own, and its data', async () => {
-    const good = await localRepo.createProject({ name: 'Good', description: '', model_type: 'planning', sectors: ['residential'], theme: 'default' });
-    const bad = await localRepo.createProject({ name: 'Bad', description: '', model_type: 'planning', sectors: ['residential'], theme: 'default' });
-    const db = stored();
-    db.roads[bad.id] = [{ id: 'x', from: 'gone', to: 'also-gone', distance: 1, type: 'main' }];
-    localStorage.setItem(KEY, JSON.stringify(db));
-
-    expect((await localRepo.listProjects()).map(p => p.id)).toEqual([good.id]);
-    expect(stored().roads[bad.id]).toBeUndefined();
-    expect(stored().locations[bad.id]).toBeUndefined();
-  });
-
-  it('removes projects with an unknown type or an invalid position', async () => {
-    const a = await localRepo.createProject({ name: 'A', description: '', model_type: 'planning', sectors: ['residential'], theme: 'default' });
-    const b = await localRepo.createProject({ name: 'B', description: '', model_type: 'planning', sectors: ['residential'], theme: 'default' });
-    const db = stored();
-    db.projects.find((p: { id: string }) => p.id === a.id).model_type = 'legacy';
-    db.locations[b.id] = [{ id: 'l', name: 'L', type: 'Building', position: [0, null, 0], description: '' }];
-    localStorage.setItem(KEY, JSON.stringify(db));
-
-    expect(await localRepo.listProjects()).toEqual([]);
+  it('says what is wrong with a project', () => {
+    const project = { id: 'p', name: 'P', description: '', model_type: 'planning' as const, created_at: '' };
+    expect(incompatibility(project, { locations: [], roads: [] })).toBeNull();
+    expect(incompatibility(project, { locations: [], roads: [{ id: 'x', type: 'main' } as never] })).toContain('no line');
   });
 });

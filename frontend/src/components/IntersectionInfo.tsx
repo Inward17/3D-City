@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { GitFork, X, ArrowUpFromLine, AlertTriangle } from 'lucide-react';
 import { streetName } from '../utils/streets';
 import { useCityStore } from '../store/cityStore';
-import { buildRoadNetwork } from '../utils/roadNetwork';
+import { useRoadNetwork } from '../hooks/useRoadNetwork';
 import {
   CROSSING_STYLES, CrossingStyle, ROUNDABOUT_BUILDING_GAP
 } from '../utils/roadCrossings';
@@ -20,15 +20,15 @@ import { RoadFindings } from './RoadFindings';
  */
 export function IntersectionInfo() {
   const {
-    locations, roads, crossingStyles,
+    locations, roads,
     selectedCrossing, setSelectedCrossing, setCrossingStyle
   } = useCityStore();
 
+  const network = useRoadNetwork(locations, roads);
   const crossing = useMemo(() => {
     if (!selectedCrossing) return null;
-    const { crossings } = buildRoadNetwork(locations, roads, crossingStyles);
-    return crossings.find(c => c.key === selectedCrossing) ?? null;
-  }, [selectedCrossing, locations, roads, crossingStyles]);
+    return network.crossings.find(c => c.key === selectedCrossing) ?? null;
+  }, [selectedCrossing, network]);
 
   /*
     What each style would cost here, at the traffic this crossing actually

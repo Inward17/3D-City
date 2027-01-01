@@ -4,11 +4,14 @@ import { earthworksBetween } from '../utils/roadGrading';
 import { buildRoadNetwork } from '../utils/roadNetwork';
 import { useRoadNetwork } from './useRoadNetwork';
 
+/** The most streets a site may have for the earthworks to be worked out as you go. */
+const COSTED_STREETS = 400;
+
 /**
  * What regrading these streets would move, and the means to do it.
  *
  * Costed on the whole network, since a raised street takes the ones it meets
- * up with it. Null when none of them is left to regrade.
+ * up with it; cut and fill are null on a site too big for that. Null when none of them is left to regrade.
  */
 export function useRegrade(ids: string[]) {
   const { locations, roads, crossingStyles, gradedRoads, setGradedRoads } = useCityStore();
@@ -20,13 +23,14 @@ export function useRegrade(ids: string[]) {
     if (!key) return null;
     const chosen = key.split(',');
     const next = [...gradedRoads, ...chosen];
-    const works = [...earthworksBetween(
+    // On a big site the figures would add a second to every edit, so it does without.
+    const works = roads.length > COSTED_STREETS ? null : [...earthworksBetween(
       network.roads, buildRoadNetwork(locations, roads, crossingStyles, next).roads
     ).values()];
     return {
       streets: chosen.length,
-      cut: works.reduce((sum, w) => sum + w.cut, 0),
-      fill: works.reduce((sum, w) => sum + w.fill, 0),
+      cut: works && works.reduce((sum, w) => sum + w.cut, 0),
+      fill: works && works.reduce((sum, w) => sum + w.fill, 0),
       apply: () => setGradedRoads(next)
     };
   }, [key, network, locations, roads, crossingStyles, gradedRoads, setGradedRoads]);

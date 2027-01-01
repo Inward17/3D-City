@@ -9,10 +9,11 @@ import { corridorSection, nearestCentre } from './corridor';
 import {
   naturalElevationAt, elevationAt, gradeOf, MAX_ROAD_GRADE, DESIGN_GRADE, QUEUE, Earthwork
 } from './terrain';
+import { Grid } from './grid';
 import { curvesFor } from './irc';
 import { regradeProfile } from './roadGrading';
 import { refine } from './roadGeometry';
-import { distanceToFootprint, footprintOf, KeepOut, maxDimensionsFor } from './buildingCollision';
+import { distanceToFootprint, footprintGrid, KeepOut, maxDimensionsFor } from './buildingCollision';
 import { getEffectiveDimensions } from './buildingDimensions';
 import { Frontage, frontagesOf, nearestOnStreet, streetKeepOuts, streetLength } from './streets';
 
@@ -331,9 +332,16 @@ function linksOf(
   roads: NetworkRoad[], crossings: Crossing[], locations: Location[]
 ): Pick<RoadNetwork, 'links' | 'access'> {
   const access = new Map<string, Frontage>();
+  const streets = roads.map(r => r.road);
   for (const location of locations) {
-    const [nearest] = frontagesOf(location, roads.map(r => r.road));
+    const [nearest] = frontagesOf(location, streets);
     if (nearest) access.set(location.id, nearest);
+  }
+
+  const doorsOn = new Map<string, Array<{ id: string; at: number }>>();
+  for (const [id, { roadId, along }] of access) {
+    const own = doorsOn.get(roadId);
+    if (own) own.push({ id, at: along }); else doorsOn.set(roadId, [{ id, at: along }]);
   }
 
   interface Mark { at: number; node: string; crossing?: string }
@@ -356,9 +364,7 @@ function linksOf(
     fixed.sort((a, b) => a.at - b.at);
 
     const marks: Mark[] = [...fixed];
-    const doors = [...access]
-      .filter(([, a]) => a.roadId === road.id)
-      .map(([id, a]) => ({ id, at: a.along }))
+    const doors = (doorsOn.get(road.id) ?? [])
       .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
 
     for (let i = 0; i + 1 < fixed.length; i++) {
@@ -483,7 +489,11 @@ interface Platform {
 function levelPlatforms(roads: RoutedRoad[], platforms: Platform[]): RoutedRoad[] {
   let levelled = roads;
   // Raising only, so this settles; a few rounds cover chained platforms.
-  for (let round = 0; round < 4; round++) levelled = levelOnce(levelled, platforms);
+  for (let round = 0; round < 4; round++) {
+    const next = levelOnce(levelled, platforms);
+    if (next.every((entry, i) => entry === levelled[i])) break;
+    levelled = next;
+  }
   return levelled;
 }
 
@@ -495,14 +505,25 @@ function levelOnce(roads: RoutedRoad[], platforms: Platform[]): RoutedRoad[] {
 
   // Measured against the roads as they stand now, so the corrections for two
   // platforms on the same road do not chase each other.
-  const levels = platforms.map(platform => Math.max(
-    ...roads.filter(entry => platform.roads.has(entry.road.id)).map(entry => heightAt(entry, platform))
-  ));
+  const entries = new Map(roads.map(entry => [entry.road.id, entry]));
+  const arrivals = new Map<string, Array<{ platform: Platform; height: number; level: number }>>();
+  for (const platform of platforms) {
+    const arms = [...platform.roads].flatMap(id => {
+      const entry = entries.get(id);
+      return entry ? [{ id, height: heightAt(entry, platform) }] : [];
+    });
+    const level = Math.max(...arms.map(a => a.height));
+    for (const { id, height } of arms) {
+      const own = arrivals.get(id) ?? [];
+      own.push({ platform, height, level });
+      arrivals.set(id, own);
+    }
+  }
 
   return roads.map(entry => {
-    const rises = platforms
-      .map((platform, i) => ({ platform, rise: levels[i] - heightAt(entry, platform) }))
-      .filter(({ platform, rise }) => platform.roads.has(entry.road.id) && rise > 0 && Number.isFinite(rise));
+    const rises = (arrivals.get(entry.road.id) ?? [])
+      .map(({ platform, height, level }) => ({ platform, rise: level - height }))
+      .filter(({ rise }) => rise > 0 && Number.isFinite(rise));
     if (rises.length === 0) return entry;
 
     const path = entry.path.map(p => {
@@ -579,9 +600,13 @@ const TYPE_RANK: Record<Road['type'], number> = { main: 3, secondary: 2, residen
  * nothing is laid over them, and an oblique crossing's overlap runs out past
  * its junction surface. So the lesser road gives way: its carriageway stops
  * wherever the other's covers it.
+ *
+ * @param only the roads to measure, if not all of them
  */
-export function roadGaps(network: RoadNetwork, buildings: Location[] = []): Map<string, RoadGaps> {
-  const walls = buildings.map(footprintOf);
+export function roadGaps(
+  network: RoadNetwork, buildings: Location[] = [], only: NetworkRoad[] = network.roads
+): Map<string, RoadGaps> {
+  const walls = footprintGrid(buildings);
   const sectionOf = (entry: NetworkRoad) => corridorSection(entry.road.type);
   const atGrade = network.crossings.filter(c => c.overId === null);
   const corridorRuns = network.roads.flatMap(entry => shortRuns(entry.path).map(path => {
@@ -595,16 +620,29 @@ export function roadGaps(network: RoadNetwork, buildings: Location[] = []): Map<
     };
   }));
 
-  return new Map(network.roads.map(entry => {
+  const runs = new Grid<(typeof corridorRuns)[number]>(60);
+  for (const run of corridorRuns) runs.add(run, run.minX, run.minZ, run.maxX, run.maxZ);
+
+  const byId = new Map(network.roads.map((entry, i) => [entry.road.id, { entry, i }]));
+  const atNode = new Map<string, NetworkRoad[]>();
+  for (const entry of network.roads) {
+    for (const node of new Set([entry.fromId, entry.toId])) atNode.set(node, [...(atNode.get(node) ?? []), entry]);
+  }
+  const crossingsOf = new Map<string, Crossing[]>();
+  for (const c of atGrade) {
+    for (const id of [c.primaryId, c.secondaryId]) crossingsOf.set(id, [...(crossingsOf.get(id) ?? []), c]);
+  }
+  const inOrder = (entries: NetworkRoad[]) =>
+    [...new Set(entries)].sort((a, b) => byId.get(a.road.id)!.i - byId.get(b.road.id)!.i);
+
+  return new Map(only.map(entry => {
     const own = sectionOf(entry);
-    const crossing = new Set(atGrade.flatMap(c =>
+    const mine = crossingsOf.get(entry.road.id) ?? [];
+    const crossing = new Set(mine.flatMap(c =>
       c.primaryId === entry.road.id ? [c.secondaryId] : c.secondaryId === entry.road.id ? [c.primaryId] : []
     ));
-    const sharing = network.roads.filter(other => other !== entry && (
-      other.fromId === entry.fromId || other.fromId === entry.toId ||
-      other.toId === entry.fromId || other.toId === entry.toId
-    ));
-    const meeting = network.roads.filter(other => crossing.has(other.road.id) || sharing.includes(other));
+    const sharing = inOrder([entry.fromId, entry.toId].flatMap(node => atNode.get(node)!)).filter(other => other !== entry);
+    const meeting = inOrder([...sharing, ...[...crossing].flatMap(id => byId.get(id)?.entry ?? [])]);
     const outranks = (other: NetworkRoad) => {
       const d = TYPE_RANK[other.road.type] - TYPE_RANK[entry.road.type];
       return d !== 0 ? d > 0 : other.road.id < entry.road.id;
@@ -615,12 +653,12 @@ export function roadGaps(network: RoadNetwork, buildings: Location[] = []): Map<
       footway's width, all round between the arms. The arm's own footway
       starting inside that ring was the same kerb drawn twice at two heights.
     */
-    const corners = atGrade
-      .filter(c => c.style === 'signals' && (c.primaryId === entry.road.id || c.secondaryId === entry.road.id))
+    const corners = mine
+      .filter(c => c.style === 'signals')
       .map(c => {
         const at = new THREE.Vector3(c.point.x, 0, c.point.y);
         const half = Math.max(...[c.primaryId, c.secondaryId].map(id =>
-          corridorSection(network.roads.find(r => r.road.id === id)?.road.type ?? 'secondary').edge));
+          corridorSection(byId.get(id)?.entry.road.type ?? 'secondary').edge));
         return { path: [at, at], reach: half + corridorSection('secondary').footwayWidth, surface: half };
       });
     /*
@@ -629,14 +667,14 @@ export function roadGaps(network: RoadNetwork, buildings: Location[] = []): Map<
       banks - were drawn round the ring as well, above and below its surface.
       Inside the ring they stop and the ring carries the traffic.
     */
-    const rings = atGrade
-      .filter(c => c.style === 'roundabout' && (c.primaryId === entry.road.id || c.secondaryId === entry.road.id))
+    const rings = mine
+      .filter(c => c.style === 'roundabout')
       .map(c => {
         const at = new THREE.Vector3(c.point.x, 0, c.point.y);
         const { outer, lane } = roundaboutRadii(c);
         return { path: [at, at], reach: outer, lane };
       });
-    const ringPartners = new Set(atGrade
+    const ringPartners = new Set(mine
       .filter(c => c.style === 'roundabout')
       .flatMap(c => c.primaryId === entry.road.id ? [c.secondaryId] : c.secondaryId === entry.road.id ? [c.primaryId] : []));
     /*
@@ -648,16 +686,16 @@ export function roadGaps(network: RoadNetwork, buildings: Location[] = []): Map<
     const above = meeting.filter(outranks).map(other => ({ path: other.path, reach: sectionOf(other).kerb }));
     const sides = across(own.edge);
 
-    const others = corridorRuns.filter(run => run.entry !== entry);
     const toeLimit = (x: number, z: number, nx: number, nz: number, reach: number) => {
       // Within reach of the bank on any side, not only under it: at a corner
       // the other street runs beside the bank and never crosses its line.
-      const near = others.filter(o =>
-        Math.min(x, x + nx * reach) - reach <= o.maxX && Math.max(x, x + nx * reach) + reach >= o.minX &&
-        Math.min(z, z + nz * reach) - reach <= o.maxZ && Math.max(z, z + nz * reach) + reach >= o.minZ);
+      const [x0, x1] = [Math.min(x, x + nx * reach) - reach, Math.max(x, x + nx * reach) + reach];
+      const [z0, z1] = [Math.min(z, z + nz * reach) - reach, Math.max(z, z + nz * reach) + reach];
+      const near = runs.near(x0, z0, x1, z1).filter(o => o.entry !== entry &&
+        x0 <= o.maxX && x1 >= o.minX && z0 <= o.maxZ && z1 >= o.minZ);
       // A bank run into a building buried its ground floor. It stops short, on
       // a retaining wall, and leaves daylight at the windows.
-      const beside = walls.filter(w => distanceToFootprint(x, z, w) <= reach + LIGHT_WELL);
+      const beside = walls.around(x, z, reach + LIGHT_WELL).filter(w => distanceToFootprint(x, z, w) <= reach + LIGHT_WELL);
       if (near.length === 0 && beside.length === 0) return reach;
       for (let d = own.edge; d <= reach; d += 0.5) {
         const px = x + nx * d;
@@ -776,16 +814,11 @@ function overlapGaps(
   const boxed = others.flatMap(({ path: other, reach }) => shortRuns(other).map(run => ({
     path: run, reach, box: new THREE.Box3().setFromPoints(run).expandByScalar(reach)
   })));
-  const inside = (x: number, z: number) => boxed.some(({ path: other, reach, box }) => {
+  const inside = (near: typeof boxed, x: number, z: number) => near.some(({ path: other, reach, box }) => {
     if (x < box.min.x || x > box.max.x || z < box.min.z || z > box.max.z) return false;
     const near = nearestCentre([other], x, z);
     return !!near && Math.hypot(near.x - x, near.z - z) < reach;
   });
-  const covered = (p: THREE.Vector3, nx: number, nz: number) => {
-    const offsets = offsetsAt(p);
-    const test = (o: number) => inside(p.x + nx * o, p.z + nz * o);
-    return mode === 'any' ? offsets.some(test) : offsets.every(test);
-  };
 
   let along = 0;
   for (let i = 0; i < path.length - 1; i++) {
@@ -795,8 +828,20 @@ function overlapGaps(
     if (step > 0) {
       const nx = -(b.z - a.z) / step;
       const nz = (b.x - a.x) / step;
-      const probe = (t: number) => covered(a.clone().lerp(b, t), nx, nz);
-      const whole = mode === 'any' ? [0, 0.5, 1].some(probe) : [0, 0.5, 1].every(probe);
+      const probes = [0, 0.5, 1].map(t => {
+        const p = a.clone().lerp(b, t);
+        return { p, offsets: offsetsAt(p) };
+      });
+      // What none of the probes can reach need not be asked about each time.
+      const widest = Math.max(...probes.flatMap(({ offsets }) => [Math.abs(offsets[0]), Math.abs(offsets[offsets.length - 1])]));
+      const near = boxed.filter(({ box }) =>
+        Math.min(a.x, b.x) - widest <= box.max.x && Math.max(a.x, b.x) + widest >= box.min.x &&
+        Math.min(a.z, b.z) - widest <= box.max.z && Math.max(a.z, b.z) + widest >= box.min.z);
+      const covered = ({ p, offsets }: (typeof probes)[number]) => {
+        const test = (o: number) => inside(near, p.x + nx * o, p.z + nz * o);
+        return mode === 'any' ? offsets.some(test) : offsets.every(test);
+      };
+      const whole = near.length > 0 && (mode === 'any' ? probes.some(covered) : probes.every(covered));
       if (whole) {
         const last = gaps[gaps.length - 1];
         if (last && last[1] === along) last[1] = along + step;

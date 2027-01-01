@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
   AlertTriangle, Check, Copy, Download, Globe, Loader2, RotateCcw, Save, Scale, Trash2, type LucideIcon
@@ -8,7 +8,8 @@ import { useProjectStore } from '../store/projectStore';
 import { localRepo } from '../lib/localRepo';
 import { PlanVersion, projectDetails, StoredCity } from '../lib/planFile';
 import { savePlanFile } from '../lib/savePlanFile';
-import { IMPORT_HALF, importCity, OSM_CREDIT } from '../lib/osm';
+import { importCity, OSM_CREDIT } from '../lib/osm';
+import { SITE_SCALES, SiteScale } from '../utils/siteScale';
 import { summarise, compareScenarios, isImprovement, Change } from '../utils/scenarioCompare';
 
 /**
@@ -23,6 +24,9 @@ import { summarise, compareScenarios, isImprovement, Change } from '../utils/sce
 type Status =
   | { state: 'idle' }
   | { state: 'busy' | 'done' | 'error'; what: string };
+
+/** What was done last, kept here because bringing in a plan of another size loads the page's view afresh. */
+let told: { projectId?: string; status: Status } = { status: { state: 'idle' } };
 
 const number = (value: number, unit: string) => {
   if (unit === '%') return `${(value * 100).toFixed(0)}%`;
@@ -51,12 +55,14 @@ export function ScenarioPanel() {
   const replaceCity = useProjectStore(s => s.replaceCity);
   const createProjectWith = useProjectStore(s => s.createProjectWith);
 
-  const [status, setStatus] = useState<Status>({ state: 'idle' });
+  const [status, setStatus] = useState<Status>(() => (told.projectId === projectId && told.status.state === 'done' ? told.status : { state: 'idle' }));
   const [versions, setVersions] = useState<PlanVersion[]>([]);
   const [name, setName] = useState('');
   const [comparing, setComparing] = useState<string | null>(null);
   /** The one thing waiting for a second press: a version's id, or the import. */
   const [confirming, setConfirming] = useState<string | null>(null);
+  /** How much of the town to bring in. */
+  const [scale, setScale] = useState<SiteScale>('district');
 
   useEffect(() => {
     if (projectId) void localRepo.listVersions(projectId).then(setVersions);
@@ -86,14 +92,16 @@ export function ScenarioPanel() {
     setConfirming(null);
     setStatus({ state: 'busy', what: busy });
     try {
-      setStatus({ state: 'done', what: await work() });
+      const status: Status = { state: 'done', what: await work() };
+      told = { projectId, status };
+      setStatus(status);
     } catch (error) {
       setStatus({ state: 'error', what: error instanceof Error ? error.message : 'That did not work.' });
     }
   };
 
   const keep = async (label: string) => {
-    const version = await localRepo.saveVersion(projectId, label, city);
+    const version = await localRepo.saveVersion(projectId, label, city, project.scale);
     setVersions(list => [...list, version]);
     return version;
   };
@@ -105,7 +113,9 @@ export function ScenarioPanel() {
   });
 
   const onRestore = (version: PlanVersion) => run('Restoring…', async () => {
-    await replaceCity(projectId, version.city, { sectors: sectorsFor(version.city, project.sectors) });
+    await replaceCity(projectId, version.city, {
+      sectors: sectorsFor(version.city, project.sectors), scale: version.scale
+    });
     return `Back to ${version.name}`;
   });
 
@@ -125,13 +135,13 @@ export function ScenarioPanel() {
     ? { lat: project.center_lat, lng: project.center_lng } : null;
 
   const onImport = () => site && run('Asking OpenStreetMap. This can take a minute…', async () => {
-    const imported = await importCity(site);
+    const imported = await importCity(site, scale);
     // What was here is kept first, so the import can be undone.
     await keep('Before map import');
     await replaceCity(
       projectId,
       { locations: imported.locations, roads: imported.roads, crossingStyles: {}, gradedRoads: [] },
-      { sectors: sectorsFor({ ...city, locations: imported.locations }, project.sectors) }
+      { sectors: sectorsFor({ ...city, locations: imported.locations }, project.sectors), scale }
     );
     return `${imported.roads.length} streets and ${imported.locations.length} of ${imported.found.buildings} buildings`;
   });
@@ -252,9 +262,23 @@ export function ScenarioPanel() {
       </div>
       {confirming === 'import' && (
         <Confirm
-          question={`Brings in the streets and largest buildings within ${IMPORT_HALF} m from OpenStreetMap, in place of this plan. This plan is saved as a version first.`}
+          question="Brings in the streets and largest buildings from OpenStreetMap, in place of this plan. This plan is saved as a version first."
           yes="Import" onYes={() => void onImport()} onNo={() => setConfirming(null)}
-        />
+        >
+          <label className="mt-2 flex items-center justify-between gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+            Area
+            <select value={scale} onChange={e => setScale(e.target.value as SiteScale)} className="field min-w-0 !px-2 !py-1 text-xs">
+              {(Object.keys(SITE_SCALES) as SiteScale[]).map(id => (
+                <option key={id} value={id}>{SITE_SCALES[id].label}, {SITE_SCALES[id].half / 500} km across</option>
+              ))}
+            </select>
+          </label>
+          {scale === 'ward' && (
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+              Thousands of buildings: opening it and each street edit take a few seconds, and it needs a good graphics card.
+            </p>
+          )}
+        </Confirm>
       )}
       {roads.some(r => r.id.startsWith('osm-')) && (
         <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">Streets and buildings {OSM_CREDIT}</p>
@@ -276,12 +300,13 @@ function RowAction({ icon: Icon, label, onClick, disabled, pressed }: {
   );
 }
 
-function Confirm({ question, yes, onYes, onNo }: {
-  question: string; yes: string; onYes: () => void; onNo: () => void;
+function Confirm({ question, yes, onYes, onNo, children }: {
+  question: string; yes: string; onYes: () => void; onNo: () => void; children?: ReactNode;
 }) {
   return (
     <div role="alertdialog" aria-label={question} className="mt-2 rounded-md bg-slate-900/[0.05] p-2.5 dark:bg-white/[0.06]">
       <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">{question}</p>
+      {children}
       <div className="mt-2 flex gap-1.5">
         <button type="button" onClick={onYes} autoFocus className="btn-small btn-small-strong">{yes}</button>
         <button type="button" onClick={onNo} className="btn-small">Cancel</button>

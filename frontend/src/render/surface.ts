@@ -2,8 +2,6 @@ import * as THREE from 'three';
 import { noiseTexture } from './noiseTexture';
 import { ROAD_WIDTH } from '../utils/scale';
 
-/** Side of the square of ground the plots are painted over, metres. */
-export const MASK_EXTENT = 1600;
 
 /**
  * Physically based surface detail for the scene's plain materials.
@@ -29,6 +27,8 @@ export const surfaceUniforms = {
   uNoise: { value: null as THREE.Texture | null },
   /** What each plot is laid with; see groundMask. */
   uPlots: { value: null as THREE.Texture | null },
+  /** Side of the square that picture covers, metres. */
+  uPlotsSide: { value: 1600 },
   /** 0 dry, 1 soaked. */
   uWet: { value: 0 },
   /** 0 bare, 1 snowed over. */
@@ -145,7 +145,7 @@ const SHADE: Record<SurfaceKind, string> = {
     float steep = 1.0 - surfN.y;
     grass = mix(grass, rock, smoothstep(0.10, 0.26, steep + (meso - 0.5) * 0.08));
 
-    vec2 inPlots = vSurfPos.xz / ${MASK_EXTENT.toFixed(1)} + 0.5;
+    vec2 inPlots = vSurfPos.xz / uPlotsSide + 0.5;
     vec3 plot = all(lessThan(abs(inPlots - 0.5), vec2(0.5))) ? texture2D(uPlots, inPlots).rgb : vec3(0.0);
     float paved = smoothstep(0.4, 0.6, plot.g);
     float mown = smoothstep(0.4, 0.6, plot.b) * (1.0 - paved);
@@ -285,6 +285,7 @@ const FRAGMENT_PARS = /* glsl */ `
   varying vec2 vSurfUv;
   uniform sampler2D uNoise;
   uniform sampler2D uPlots;
+  uniform float uPlotsSide;
   uniform float uWet;
   uniform float uSnow;
   uniform float uTime;

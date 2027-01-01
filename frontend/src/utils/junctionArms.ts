@@ -3,7 +3,7 @@ import { RoadNetwork } from './roadNetwork';
 import { Arm } from './junctionMarkings';
 import { corridorSection } from './corridor';
 import { LANES_PER_DIRECTION } from './assignment';
-import { roadBearingAt } from './signalStops';
+import { roadBearingAt, roadIn } from './signalStops';
 import { nearestOnStreet, streetLength } from './streets';
 
 /** How far a street must run on past a junction to be an arm of it. */
@@ -28,7 +28,7 @@ export function junctionArms(crossing: Crossing, network: RoadNetwork): Junction
   const secondary = roadBearingAt(network, crossing.secondaryId, x, z) ?? primary + Math.PI / 2;
 
   const armsOf = (roadId: string, bearing: number, phase: 0 | 1) => {
-    const road = network.roads.find(r => r.road.id === roadId)?.road;
+    const road = roadIn(network, roadId)?.road;
     const type = road?.type ?? 'secondary';
     const { along } = road ? nearestOnStreet(road.path, x, z) : { along: Infinity };
     const ahead = road ? streetLength(road.path) - along : Infinity;

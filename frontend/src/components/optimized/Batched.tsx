@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ThreeEvent } from '@react-three/fiber';
 import type { Placed } from '../../utils/place';
+import { tilesOf } from '../../utils/tiles';
 
 /*
   Draw calls, not triangles, are what a frame of this city costs: each mesh is
@@ -16,15 +17,21 @@ interface InstancesProps {
   placed: Placed[];
   castShadow?: boolean;
   receiveShadow?: boolean;
-  onClick?: (event: ThreeEvent<MouseEvent>) => void;
-  onPointerOver?: (event: ThreeEvent<PointerEvent>) => void;
+  /** Given the thing that was clicked or pointed at, too. */
+  onClick?: (event: ThreeEvent<MouseEvent>, placed: Placed | undefined) => void;
+  onPointerOver?: (event: ThreeEvent<PointerEvent>, placed: Placed | undefined) => void;
   onPointerOut?: (event: ThreeEvent<PointerEvent>) => void;
   /** The material. */
   children: ReactNode;
 }
 
-/** One shape in many places, in one draw call. The shape is shared, so never disposed. */
-export function Instances({ geometry, placed, children, ...props }: InstancesProps) {
+/** One shape in many places, a draw call for each tile. The shape is shared, so never disposed. */
+export function Instances({ placed, ...props }: InstancesProps) {
+  const tiles = useMemo(() => tilesOf(placed, p => [p.matrix.elements[12], p.matrix.elements[14]]), [placed]);
+  return <>{tiles.map(tile => <InstancesTile key={tile.key} placed={tile.items} {...props} />)}</>;
+}
+
+function InstancesTile({ geometry, placed, children, onClick, onPointerOver, ...props }: InstancesProps) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const count = placed.length;
 
@@ -45,21 +52,37 @@ export function Instances({ geometry, placed, children, ...props }: InstancesPro
 
   if (count === 0) return null;
   return (
-    <instancedMesh key={count} ref={ref} args={[geometry, undefined, count]} dispose={null} {...props}>
+    <instancedMesh
+      key={count} ref={ref} args={[geometry, undefined, count]} dispose={null} {...props}
+      onClick={onClick && (event => onClick(event, placed[event.instanceId ?? -1]))}
+      onPointerOver={onPointerOver && (event => onPointerOver(event, placed[event.instanceId ?? -1]))}
+    >
       {children}
     </instancedMesh>
   );
 }
 
-/** Many shapes that share a material and never move, in one draw call. */
-export function Merged({ shapes, children, ...props }: {
+interface MergedProps {
   shapes: THREE.BufferGeometry[];
   castShadow?: boolean;
   receiveShadow?: boolean;
   /** The material. */
   children: ReactNode;
-}) {
-  const geometry = useMemo(() => (shapes.length === 0 ? null : mergeGeometries(shapes)), [shapes]);
+}
+
+/** Many shapes that share a material and never move, a draw call for each tile. */
+export function Merged({ shapes, ...props }: MergedProps) {
+  const tiles = useMemo(() => tilesOf(shapes, s => {
+    const at = s.attributes.position;
+    // A shape is filed by its middle vertex: near enough, as each tile is measured whole.
+    const middle = at.count >> 1;
+    return [at.getX(middle), at.getZ(middle)];
+  }), [shapes]);
+  return <>{tiles.map(tile => <MergedTile key={tile.key} shapes={tile.items} {...props} />)}</>;
+}
+
+function MergedTile({ shapes, children, ...props }: MergedProps) {
+  const geometry = useMemo(() => mergeGeometries(shapes), [shapes]);
   useEffect(() => () => geometry?.dispose(), [geometry]);
   if (!geometry) return null;
   return <mesh geometry={geometry} raycast={() => null} {...props}>{children}</mesh>;

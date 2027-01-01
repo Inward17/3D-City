@@ -3,8 +3,10 @@ import { corridorSection } from '../utils/corridor';
 import { DESIGN_LIMITS, turned } from '../utils/buildingDimensions';
 import { findCollision, footprintOf, maxDimensionsFor } from '../utils/buildingCollision';
 import { squareTo } from '../utils/plots';
+import { boxesNear, boxOf, Grid, toBox } from '../utils/grid';
+import { SITE_SCALES, SiteScale } from '../utils/siteScale';
 import { DRAWN_ONLY, streetProblems } from '../utils/drawStreet';
-import { buildingOn, nearestOnStreet, PlanPoint, simplify, streetKeepOuts, streetLength } from '../utils/streets';
+import { buildingOn, nearestOnStreet, keepOutGrid, PlanPoint, simplify, streetKeepOuts, streetLength } from '../utils/streets';
 import type { Site } from './terrainTiles';
 
 /**
@@ -20,11 +22,6 @@ const TIMEOUT_MS = 90_000;
 /** Credit required wherever the data is shown. */
 export const OSM_CREDIT = '© OpenStreetMap contributors';
 
-/** Half the width of the square brought in, metres: about a walkable district. */
-export const IMPORT_HALF = 500;
-/** The viewer draws every building in detail, so the largest are kept. */
-const MAX_BUILDINGS = 600;
-const MAX_STREETS = 100;
 /** Houses in a terrace share a wall. This much between them keeps the two from flickering. */
 const PARTY_GAP = 1;
 /** A building further than this from any street kept belongs to one that was not. */
@@ -80,8 +77,8 @@ const toPlan = (site: Site) => (p: { lat: number; lon: number }): PlanPoint => [
   -(p.lat - site.lat) * METRES_PER_DEGREE
 ];
 
-export async function fetchMapWays(site: Site): Promise<MapWay[]> {
-  const dLat = IMPORT_HALF / METRES_PER_DEGREE;
+export async function fetchMapWays(site: Site, scale: SiteScale): Promise<MapWay[]> {
+  const dLat = SITE_SCALES[scale].half / METRES_PER_DEGREE;
   const dLng = dLat / Math.max(0.05, Math.cos((site.lat * Math.PI) / 180));
   const box = [site.lat - dLat, site.lng - dLng, site.lat + dLat, site.lng + dLng].map(n => n.toFixed(6)).join(',');
   const streets = Object.keys(STREET_TYPE).join('|');
@@ -103,26 +100,35 @@ export async function fetchMapWays(site: Site): Promise<MapWay[]> {
   return ((await response.json()) as { elements: MapWay[] }).elements;
 }
 
-export async function importCity(site: Site): Promise<ImportedCity> {
-  const city = cityFromMap(await fetchMapWays(site), site);
+export async function importCity(site: Site, scale: SiteScale): Promise<ImportedCity> {
+  const city = await layOut(await fetchMapWays(site, scale), site, scale);
   if (city.roads.length === 0 && city.locations.length === 0) {
     throw new Error('OpenStreetMap has no streets or buildings mapped here.');
   }
   return city;
 }
 
+function layOut(ways: MapWay[], site: Site, scale: SiteScale): Promise<ImportedCity> {
+  const worker = new Worker(new URL('./osmWorker.ts', import.meta.url), { type: 'module' });
+  return new Promise<ImportedCity>((resolve, reject) => {
+    worker.onmessage = ({ data }) => resolve(data);
+    worker.onerror = () => reject(new Error('The map came, but could not be turned into a plan.'));
+    worker.postMessage({ ways, site, scale });
+  }).finally(() => worker.terminate());
+}
+
 /** Turn map ways into a city that keeps the planner's own rules. */
-export function cityFromMap(ways: MapWay[], site: Site): ImportedCity {
+export function cityFromMap(ways: MapWay[], site: Site, scale: SiteScale = 'district'): ImportedCity {
   const plan = toPlan(site);
   const lineOf = (way: MapWay) => (way.geometry ?? []).filter((p): p is { lat: number; lon: number } => !!p).map(plan);
   const mapped = ways.filter(w => STREET_TYPE[w.tags?.highway ?? '']);
   const buildings = ways.filter(w => w.tags?.building);
   const roads = streetsFrom(mapped.map(w => ({
     id: w.id, name: w.tags?.name || w.tags?.ref, type: STREET_TYPE[w.tags!.highway], path: lineOf(w)
-  })));
+  })), scale);
   return {
     roads,
-    locations: buildingsFrom(buildings.map(w => ({ way: w, outline: lineOf(w) })), roads),
+    locations: buildingsFrom(buildings.map(w => ({ way: w, outline: lineOf(w) })), roads, scale),
     found: { buildings: buildings.length, streets: mapped.length }
   };
 }
@@ -143,8 +149,8 @@ const samePlace = (a: PlanPoint, b: PlanPoint) => Math.hypot(a[0] - b[0], a[1] -
  * are joined, the important streets laid first, and each one after them kept
  * only where the planner would have let somebody draw it.
  */
-function streetsFrom(lines: Line[]): Road[] {
-  const candidates = join(lines.flatMap(clipToSite))
+function streetsFrom(lines: Line[], scale: SiteScale): Road[] {
+  const candidates = join(lines.flatMap(line => clipToSite(line, SITE_SCALES[scale].half)))
     .map(line => ({ ...line, path: simplify(line.path) }))
     .filter(line => streetLength(line.path) >= SHORTEST_STREET)
     .sort((a, b) => RANK[a.type] - RANK[b.type] || streetLength(b.path) - streetLength(a.path));
@@ -157,15 +163,18 @@ function streetsFrom(lines: Line[]): Road[] {
     gap, so more than one network is kept, but not a stray street or two.
   */
   const pool = [...candidates];
+  /** Lines in the pool that touch something laid. */
+  const touching = new Set<Line>();
   const roads: Road[] = [];
-  while (pool.length > 0 && roads.length < MAX_STREETS) {
-    const next = pool.findIndex(line => roads.some(r => meets(r.path, line.path)));
+  while (pool.length > 0 && roads.length < SITE_SCALES[scale].streets) {
+    const next = pool.findIndex(line => touching.has(line));
     const [line] = pool.splice(Math.max(0, next), 1);
     for (const path of clearOf(line, roads).flatMap(part => buildable(part, line.type, roads))) {
       roads.push({
         id: `osm-${line.id}-${roads.length}`, name: line.name || 'Unnamed street',
         type: line.type, path, distance: Math.round(streetLength(path))
       });
+      for (const other of pool) if (!touching.has(other) && meets(path, other.path)) touching.add(other);
     }
   }
   const networks = networksOf(roads).filter(n => n.reduce((sum, r) => sum + r.distance, 0) >= SMALLEST_NETWORK);
@@ -186,7 +195,7 @@ function networksOf(roads: Road[]): Road[][] {
 }
 
 /** The parts of a line inside the imported square, cut exactly at its edge. */
-function clipToSite(line: Line): Line[] {
+function clipToSite(line: Line, half: number): Line[] {
   const parts: PlanPoint[][] = [];
   let part: PlanPoint[] = [];
   const end = () => { if (part.length > 1) parts.push(part); part = []; };
@@ -196,7 +205,7 @@ function clipToSite(line: Line): Line[] {
     // Liang-Barsky: how far along this step it enters the square and leaves it.
     let from = 0;
     let to = 1;
-    for (const [d, room] of [[-dx, ax + IMPORT_HALF], [dx, IMPORT_HALF - ax], [-dz, az + IMPORT_HALF], [dz, IMPORT_HALF - az]]) {
+    for (const [d, room] of [[-dx, ax + half], [dx, half - ax], [-dz, az + half], [dz, half - az]]) {
       if (d === 0) { if (room < 0) to = -1; } else if (d < 0) from = Math.max(from, room / d); else to = Math.min(to, room / d);
     }
     if (from >= to) { end(); continue; }
@@ -256,6 +265,7 @@ function join(lines: Line[]): Line[] {
  */
 function clearOf(line: Line, roads: Road[]): PlanPoint[][] {
   const mine = corridorSection(line.type).edge;
+  roads = roads.filter(r => boxesNear(boxOf(r.path), boxOf(line.path), mine + corridorSection(r.type).edge + 1));
   const beside = (x: number, z: number, dx: number, dz: number) => roads.some(road => {
     const near = nearestOnStreet(road.path, x, z);
     if (near.distance >= mine + corridorSection(road.type).edge) return false;
@@ -299,6 +309,7 @@ function buildable(path: PlanPoint[], type: Road['type'], roads: Road[]): PlanPo
   if (fits(path, roads)) return [path];
 
   // Where it is cut: its ends, and every meeting on the way, in order.
+  roads = roads.filter(r => boxesNear(boxOf(r.path), boxOf(path), 100));
   const cuts: Array<{ along: number; at: PlanPoint; after: number }> = [];
   let travelled = 0;
   for (let i = 1; i < path.length; i++) {
@@ -342,6 +353,7 @@ function meeting(a: PlanPoint, b: PlanPoint, c: PlanPoint, d: PlanPoint): number
 
 /** Whether two streets cross, or one ends on the other. */
 function meets(a: PlanPoint[], b: PlanPoint[]): boolean {
+  if (!boxesNear(boxOf(a), boxOf(b), 1)) return false;
   return a.some((_, i) => i > 0 && crosses(a[i - 1], a[i], b)) ||
     b.some(p => nearestOnStreet(a, p[0], p[1]).distance < 1) ||
     a.some(p => nearestOnStreet(b, p[0], p[1]).distance < 1);
@@ -356,18 +368,23 @@ function crosses(a: PlanPoint, b: PlanPoint, path: PlanPoint[]): boolean {
 
 // --- Buildings -------------------------------------------------------------
 
-function buildingsFrom(shapes: Array<{ way: MapWay; outline: PlanPoint[] }>, roads: Road[]): Location[] {
-  const taken = streetKeepOuts(roads);
+function buildingsFrom(shapes: Array<{ way: MapWay; outline: PlanPoint[] }>, roads: Road[], scale: SiteScale): Location[] {
+  const { half, buildings: most } = SITE_SCALES[scale];
+  const taken = keepOutGrid(streetKeepOuts(roads));
+  const reach = Math.hypot(DESIGN_LIMITS.width.max, DESIGN_LIMITS.depth.max);
+  const built = new Grid<Location>(100);
   const { width: { min } } = DESIGN_LIMITS;
   const out: Location[] = [];
 
+  const near = ({ path }: Road, x: number, z: number, within: number) =>
+    toBox(boxOf(path), x, z) < within && nearestOnStreet(path, x, z).distance < within;
   const sized = shapes
     .filter(s => s.outline.length > 3)
     .map(s => ({ ...s, ...blockOf(s.outline) }))
     // Bigger than this is a landuse area with a building tag on it.
-    .filter(s => Math.abs(s.x) < IMPORT_HALF && Math.abs(s.z) < IMPORT_HALF && s.width < 200 && s.depth < 200)
+    .filter(s => Math.abs(s.x) < half && Math.abs(s.z) < half && s.width < 200 && s.depth < 200)
     .filter(s => roads.length === 0 ||
-      roads.some(r => nearestOnStreet(r.path, s.x, s.z).distance < NEAR_STREET + Math.max(s.width, s.depth) / 2))
+      roads.some(r => near(r, s.x, s.z, NEAR_STREET + Math.max(s.width, s.depth) / 2)))
     .sort((a, b) => b.width * b.depth - a.width * a.depth);
 
   // Most maps give a height for some buildings; the rest are taken to be typical.
@@ -375,7 +392,7 @@ function buildingsFrom(shapes: Array<{ way: MapWay; outline: PlanPoint[] }>, roa
   const typical = heights.length >= 5 ? heights[heights.length >> 1] : 2;
 
   for (const { way, x, z, width, depth, angle } of sized) {
-    if (out.length >= MAX_BUILDINGS) break;
+    if (out.length >= most) break;
     if (width < min && depth < min) continue;
     const tags = way.tags ?? {};
     const type = typeOf(tags);
@@ -389,9 +406,8 @@ function buildingsFrom(shapes: Array<{ way: MapWay; outline: PlanPoint[] }>, roa
       width and depth leaves more of it; what still does not fit is a building
       somebody has already been given the land of.
     */
-    const reach = Math.hypot(DESIGN_LIMITS.width.max, DESIGN_LIMITS.depth.max);
-    const land = taken.filter(k => Math.abs(k.x - x) < reach && Math.abs(k.z - z) < reach);
-    const beside = out.filter(l => Math.abs(l.position[0] - x) < reach && Math.abs(l.position[2] - z) < reach);
+    const land = taken.around(x, z, reach);
+    const beside = built.around(x, z, reach);
     const cut = (...axes: Array<'width' | 'depth'>) => axes.reduce((l, axis) => ({
       ...l, design: { ...l.design, [axis]: Math.min(l.design![axis]!, maxDimensionsFor(l, beside, land, PARTY_GAP)[axis]) }
     }), location);
@@ -399,7 +415,10 @@ function buildingsFrom(shapes: Array<{ way: MapWay; outline: PlanPoint[] }>, roa
     const fitted = [cut('width', 'depth'), cut('depth', 'width')]
       .filter(l => !buildingOn(land, [l]) && !findCollision(footprintOf(l), beside, PARTY_GAP))
       .sort((a, b) => area(b) - area(a))[0];
-    if (fitted) out.push(fitted);
+    if (fitted) {
+      out.push(fitted);
+      built.add(fitted, fitted.position[0], fitted.position[2]);
+    }
   }
   return out;
 }

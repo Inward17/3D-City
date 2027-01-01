@@ -1,9 +1,19 @@
+import { Grid } from './grid';
 import * as THREE from 'three';
 import { DrivablePath } from './tripModel';
-import { RoadNetwork } from './roadNetwork';
+import { NetworkRoad, RoadNetwork } from './roadNetwork';
 import { roundaboutRadii } from './roadCrossings';
 import { corridorSection } from './corridor';
 import { stopBarDistance } from './junctionMarkings';
+
+const roadsByNetwork = new WeakMap<RoadNetwork, Map<string, NetworkRoad>>();
+
+/** One street of a network, by its id. */
+export function roadIn(network: RoadNetwork, id: string): NetworkRoad | undefined {
+  let roads = roadsByNetwork.get(network);
+  if (!roads) roadsByNetwork.set(network, roads = new Map(network.roads.map(r => [r.road.id, r])));
+  return roads.get(id);
+}
 
 /**
  * Where along a journey a driver crosses other traffic.
@@ -42,7 +52,7 @@ export function roadBearingAt(
   x: number,
   z: number
 ): number | null {
-  const road = network.roads.find(r => r.road.id === roadId);
+  const road = roadIn(network, roadId);
   if (!road || road.path.length < 2) return null;
 
   let nearest = 0;
@@ -87,21 +97,24 @@ function alignedWithPrimary(
 }
 
 type Meeting = { crossing: RoadNetwork['crossings'][number]; reach: number };
-const meetingsByNetwork = new WeakMap<RoadNetwork, Meeting[]>();
+const meetingsByNetwork = new WeakMap<RoadNetwork, Grid<Meeting>>();
 
 /** The junctions at grade and how far each reaches: one answer for every route. */
-function meetingsOf(network: RoadNetwork): Meeting[] {
+function meetingsOf(network: RoadNetwork): Grid<Meeting> {
   let meetings = meetingsByNetwork.get(network);
   if (!meetings) {
     const edges = new Map(network.roads.map(r => [r.road.id, corridorSection(r.road.type).edge]));
-    meetings = network.crossings.filter(c => c.overId === null).map(crossing => ({
-      crossing,
+    meetings = new Grid(60);
+    for (const crossing of network.crossings) {
+      if (crossing.overId !== null) continue;
       // The painted bar, so traffic waits at the line on the ground.
-      reach: crossing.style === 'roundabout'
+      const reach = crossing.style === 'roundabout'
         // Clear of where the lanes begin to bend into the ring.
         ? roundaboutRadii(crossing).outer + 5
-        : stopBarDistance(Math.max(edges.get(crossing.primaryId) ?? 0, edges.get(crossing.secondaryId) ?? 0))
-    }));
+        : stopBarDistance(Math.max(edges.get(crossing.primaryId) ?? 0, edges.get(crossing.secondaryId) ?? 0));
+      const { x, y: z } = crossing.point;
+      meetings.add({ crossing, reach }, x - reach, z - reach, x + reach, z + reach);
+    }
     meetingsByNetwork.set(network, meetings);
   }
   return meetings;
@@ -109,7 +122,10 @@ function meetingsOf(network: RoadNetwork): Meeting[] {
 
 /** The junctions along one route, in the order they are met. */
 export function junctionsAlong(path: DrivablePath, network: RoadNetwork): JunctionPass[] {
-  const meetings = meetingsOf(network);
+  // Only those it can come to. The curve strays a little from the points it is
+  // drawn through, and they are never more than a few metres apart.
+  const filed = meetingsOf(network);
+  const meetings = [...new Set(path.curve.points.flatMap(p => filed.around(p.x, p.z, 15)))];
   if (meetings.length === 0) return [];
 
   const passes: JunctionPass[] = [];

@@ -190,6 +190,7 @@ export function TerrainPanel({
             Raises the street on fill until it is no steeper than that, and flatter at its junctions, with smooth curves over crests and through dips. The streets it meets come up with it.
           </p>
 
+          {regrade.cut !== null && regrade.fill !== null && (
           <dl className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
             <dt className="text-slate-500 dark:text-slate-400">Cut</dt>
             <dd className="text-right font-medium tabular-nums text-slate-700 dark:text-slate-200">
@@ -200,6 +201,7 @@ export function TerrainPanel({
               {volume(regrade.fill)}
             </dd>
           </dl>
+          )}
 
           <button type="button" onClick={regrade.apply} className="btn-small btn-small-strong mt-2 w-full">
             <Wrench className="h-3 w-3" />

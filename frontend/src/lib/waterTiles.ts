@@ -1,5 +1,6 @@
 import { VectorTile } from '@mapbox/vector-tile';
 import Pbf from 'pbf';
+import { GROUND_SAMPLE } from '../utils/terrain';
 import type { WaterShape } from '../utils/water';
 
 /**
@@ -22,7 +23,8 @@ export const WATER_CREDIT = 'OpenFreeMap © OpenMapTiles, data from OpenStreetMa
 /**
  * Channel widths where the map gives only a centre-line, in metres. Streams and
  * drains are left out: the ground has a point every ten metres, so anything
- * narrower than about sixteen comes out as a row of disconnected puddles.
+ * narrower than about sixteen comes out as a row of disconnected puddles. On a
+ * ward's coarser ground that goes for canals too, and rivers are widened to show.
  */
 const CHANNEL: Record<string, number> = { river: 24, canal: 16 };
 
@@ -85,7 +87,9 @@ export function decodeWater(tiles: TileSource[], lat: number, lng: number): Wate
     const waterway = tile.layers.waterway;
     for (let i = 0; waterway && i < waterway.length; i++) {
       const feature = waterway.feature(i);
-      const width = CHANNEL[String(feature.properties.class)];
+      const kind = String(feature.properties.class);
+      const least = GROUND_SAMPLE * 1.6;
+      const width = kind === 'river' ? Math.max(CHANNEL.river, least) : CHANNEL[kind] >= least ? CHANNEL[kind] : 0;
       if (feature.type !== 2 || !width || feature.properties.brunnel === 'tunnel') continue;
       for (const line of feature.loadGeometry()) {
         shapes.push({ kind: 'line', points: line.map(local(feature.extent)), width });
