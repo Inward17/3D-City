@@ -63,9 +63,8 @@ export const LANES_PER_DIRECTION: Record<string, number> = {
  */
 export const RESIDENTIAL_CAPACITY_FACTOR = 0.45;
 
-/** Bureau of Public Roads volume-delay parameters; the standard defaults. */
+/** Bureau of Public Roads volume-delay parameter, the standard default; its power is 4. */
 export const BPR_ALPHA = 0.15;
-export const BPR_BETA = 4;
 
 /*
   Signal timing used by the delay model.
@@ -95,7 +94,9 @@ export const ROUNDABOUT_QUEUE_DELAY = 30;
  */
 export function bprTime(freeFlowTime: number, volume: number, capacity: number): number {
   if (capacity <= 0) return Infinity;
-  return freeFlowTime * (1 + BPR_ALPHA * (volume / capacity) ** BPR_BETA);
+  // Squared twice: ** was a third of the time it takes to settle a ward.
+  const square = (volume / capacity) ** 2;
+  return freeFlowTime * (1 + BPR_ALPHA * square * square);
 }
 
 /**
@@ -270,8 +271,9 @@ function loader(links: Link[], demand: Demand[]) {
     if (!numberOf.has(id)) numberOf.set(id, numberOf.size);
     return numberOf.get(id)!;
   };
-  const from = links.map(l => node(l.from));
-  const to = links.map(l => node(l.to));
+  const from = Int32Array.from(links, l => node(l.from));
+  const to = Int32Array.from(links, l => node(l.to));
+  const places = numberOf.size;
   const outOf: number[][] = Array.from(numberOf, () => []);
   from.forEach((n, i) => outOf[n].push(i));
 
@@ -289,18 +291,24 @@ function loader(links: Link[], demand: Demand[]) {
     onPath?: (movement: Demand, path: number[], time: number) => void
   ): number[] => {
     const volumes = links.map(() => 0);
+    // Wiped for each origin rather than made again: there are 150 of them, 40 times over.
+    const best = new Float64Array(places);
+    const via = new Int32Array(places);
+    const done = new Uint8Array(places);
+    const arriving = new Float64Array(places);
     for (const [origin, movements] of byOrigin) {
-      const best = outOf.map(() => Infinity);
-      const via = outOf.map(() => -1);
+      best.fill(Infinity);
+      via.fill(-1);
+      done.fill(0);
+      arriving.fill(0);
       const settled: number[] = [];
-      const done = outOf.map(() => false);
       const waiting = new Heap<number>();
       best[origin] = 0;
       waiting.push(0, origin);
       while (waiting.size > 0) {
         const { cost, item: at } = waiting.pop();
         if (done[at]) continue;
-        done[at] = true;
+        done[at] = 1;
         settled.push(at);
         for (const link of outOf[at]) {
           const arrive = cost + times[link];
@@ -312,7 +320,6 @@ function loader(links: Link[], demand: Demand[]) {
         }
       }
 
-      const arriving = outOf.map(() => 0);
       for (const { to: end, movement } of movements) {
         if (via[end] < 0) continue;
         arriving[end] += movement.flow;
@@ -390,6 +397,11 @@ export const CONVERGENCE_GAP = 1e-4;
  * moves the existing flows part of the way towards that new pattern — the step
  * chosen by bisection on the Beckmann objective, which converges far faster
  * than the usual 1/k averaging.
+ *
+ * Plain Frank-Wolfe slows to a crawl near the answer, because each step undoes
+ * part of the one before. So each new pattern is blended with the last, just
+ * enough not to (the conjugate variant of Mitradjieva and Lindberg). A blend of
+ * patterns that each carry everyone still carries everyone.
  */
 export function assignTraffic(
   network: RoadNetwork,
@@ -398,6 +410,24 @@ export function assignTraffic(
 ): Assignment {
   const links = buildLinks(network, options.weather ?? 'clear');
   return describe(links, demand, solve(links, demand, options));
+}
+
+/** The new pattern with as much of the last one in it as keeps the two steps from fighting. */
+function blend(links: Link[], volumes: number[], times: number[], last: number[], quickest: number[]): number[] {
+  let along = 0;
+  let across = 0;
+  links.forEach((link, i) => {
+    const before = last[i] - volumes[i];
+    if (before === 0) return;
+    // How fast the time rises with one more vehicle an hour.
+    const rise = linkTime(link, volumes[i] + 1) - times[i];
+    along += before * rise * before;
+    across += before * rise * (quickest[i] - volumes[i]);
+  });
+  // Nothing to put right, or nothing left of the last step to go by.
+  if (!(across < 0) || !(along > 0)) return quickest;
+  const share = Math.min(across / (across - along), 0.99);
+  return quickest.map((q, i) => share * last[i] + (1 - share) * q);
 }
 
 /** The part that takes the time, on plain data, so that it can run in a worker. */
@@ -428,13 +458,17 @@ export function solve(
     return current > 0 ? (current - ideal) / current : 0;
   };
   let iterations = 0;
+  let last: number[] | null = null;
 
   for (let i = 0; i < maxIterations; i++) {
     iterations = i + 1;
 
     const times = timesAt(volumes);
-    const target = load(times);
-    if (gapAt(times, target) <= tolerance) break;
+    const quickest = load(times);
+    if (gapAt(times, quickest) <= tolerance) break;
+
+    const target: number[] = last ? blend(links, volumes, times, last, quickest) : quickest;
+    last = target;
 
     // Directional derivative of the Beckmann objective at step size `step`.
     const slopeAt = (step: number) => {

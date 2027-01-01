@@ -235,7 +235,7 @@ export function CityViewer() {
                 {project.name}
               </h1>
               {/* Metadata, not navigation: on a phone the title needs the room. */}
-              <p className="hidden items-center gap-1.5 whitespace-nowrap text-xs text-slate-500 dark:text-slate-400 sm:flex">
+              <p className="hidden truncate text-xs text-slate-500 dark:text-slate-400 sm:block">
                 {combinedLocations.length} buildings, {combinedRoads.length} streets
                 {site && <span className="font-mono text-[11px]"> · {formatSite(site.lat, site.lng)}</span>}
               </p>

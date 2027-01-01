@@ -380,6 +380,25 @@ describe('assignCity on a real layout', () => {
   });
 });
 
+describe('a city at its busiest', () => {
+  it('settles well inside the rounds it is allowed, with everyone still on the road', async () => {
+    const { cityPlanningData: { locations, roads } } = await import('../data/cityPlanningData');
+    const network = buildRoadNetwork(locations, roads, {});
+    const wanted = demandForHour(network, locations, 9, 1.5, 3);
+    const result = assignTraffic(network, wanted);
+    // Eleven before each step took account of the last.
+    expect(result.iterations).toBeLessThan(8);
+    expect(result.relativeGap).toBeLessThanOrEqual(CONVERGENCE_GAP);
+
+    // What leaves each place, less what arrives, is what set out less what was headed there.
+    const net = new Map<string, number>();
+    const add = (id: string, flow: number) => net.set(id, (net.get(id) ?? 0) + flow);
+    for (const l of result.links) { add(l.from, l.volume); add(l.to, -l.volume); }
+    for (const d of wanted) { add(d.fromId, -d.flow); add(d.toId, d.flow); }
+    for (const [id, left] of net) expect(Math.abs(left), id).toBeLessThan(1e-6);
+  });
+});
+
 describe('weather', () => {
   const wet = (weather: 'clear' | 'rain' | 'snow') => {
     const { network } = twoRoutes();

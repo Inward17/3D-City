@@ -1,18 +1,18 @@
 import { create } from 'zustand';
-import { Location, Road, ZoneType, BuildingDesign } from '../types/city';
-import { localRepo, newId } from '../lib/localRepo';
+import { Location, ZoneType, BuildingDesign } from '../types/city';
+import { localRepo } from '../lib/localRepo';
 import { clampDesignToNeighbours, footprintOf, footprintsIntersect, isPlacementClear } from '../utils/buildingCollision';
-import { buildingOn, PlanPoint, streetKeepOuts, streetLength } from '../utils/streets';
-import { editProblem, streetProblem, streetProblems, TOO_SHORT } from '../utils/drawStreet';
-import { carryStyles, cornersOf, reshapeStreet, roundCorners, splitStreet } from '../utils/editStreet';
+import { buildingOn, streetKeepOuts } from '../utils/streets';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { dayOfYear as currentDayOfYear } from '../utils/solar';
 import { terrainEpoch, groundEpoch, setEarthworks, Earthwork } from '../utils/terrain';
 import { DriveOn, driveSideAt } from '../utils/drivingSide';
+import { cameraSlice, CameraSlice } from './cameraSlice';
+import { saveFailed } from './saveFailed';
+import { NO_ROAD, streetSlice, StreetSlice } from './streetSlice';
 
-import type { CrossingStyle } from '../utils/roadCrossings';
-import * as THREE from 'three';
-import type { OrbitControls } from 'three-stdlib';
+export type { CameraController, CameraPreset } from './cameraSlice';
+export { canUndoStreets } from './streetSlice';
 
 /** What ground the viewer is currently standing on. */
 export type TerrainStatus =
@@ -24,29 +24,6 @@ export type TerrainStatus =
       file?: string;
     }
   | { state: 'error'; message: string };
-
-
-export type CameraPreset = 'isometric' | 'aerial' | 'walkthrough' | 'cinematic' | 'free';
-
-/**
- * Implemented by the in-scene camera rig (SmoothCameraControls) and registered
- * with the store on mount. The store owns the *intent* (which preset is active);
- * the controller owns the actual three.js transitions.
- */
-export interface CameraController {
-  animateToPreset: (preset: CameraPreset) => void;
-  flyToLocation: (
-    position: [number, number, number],
-    offset?: [number, number, number]
-  ) => void;
-}
-
-interface CameraState {
-  preset: CameraPreset;
-  isAnimating: boolean;
-  camera: THREE.Camera | null;
-  controls: OrbitControls | null;
-}
 
 /** Palette used for user-placed buildings so they don't all come out the same blue. */
 const BUILDING_TYPE_COLORS: Partial<Record<Location['type'], string>> = {
@@ -94,31 +71,11 @@ function storedGraphics(): GraphicsQuality {
   }
 }
 
-/** The streets as they stood before a change to them. */
-interface StreetSnapshot {
-  locations: Location[];
-  roads: Road[];
-  crossingStyles: Record<string, CrossingStyle>;
-  gradedRoads: string[];
-}
-
-/** Changes to streets that can be taken back. */
-const HISTORY = 50;
-
-/**
- * Can the last change to the streets be undone? Not once a building has gone up
- * or grown: it may stand where the street was.
- */
-export const canUndoStreets = (s: Pick<CityStore, 'locations' | 'streetHistory'>): boolean =>
-  s.streetHistory.length > 0 && s.streetHistory[s.streetHistory.length - 1].locations === s.locations;
-
-interface CityStore {
+export interface CityStore extends StreetSlice, CameraSlice {
   selectedLocation: Location | null;
   setSelectedLocation: (location: Location | null) => void;
   locations: Location[];
   setLocations: (locations: Location[]) => void;
-  roads: Road[];
-  setRoads: (roads: Road[]) => void;
   timeOfDay: number;
   setTimeOfDay: (time: number | ((prev: number) => number)) => void;
   weather: 'clear' | 'rain' | 'snow';
@@ -207,35 +164,6 @@ interface CityStore {
   removeLocation: (locationId: string) => Promise<void>;
   /** Apply design edits (footprint, floors, colour, roof) to a building. */
   updateLocationDesign: (locationId: string, design: Partial<BuildingDesign>) => void;
-  /** Road class applied to the next route drawn. */
-  roadTypeToPlace: Road['type'];
-  setRoadTypeToPlace: (type: Road['type']) => void;
-  /** The points of the street being drawn, so far. */
-  routePoints: PlanPoint[];
-  setRoutePoints: (points: PlanPoint[]) => void;
-  /** Why the last street picked could not be built, for the person drawing it. */
-  routeProblem: string | null;
-  /** A point picked on the ground in route mode: the start, a bend, or the end. */
-  pickRoutePoint: (point: PlanPoint) => Promise<void>;
-  /** Build the street drawn so far. */
-  finishRoute: () => Promise<void>;
-  /** Build a street with these corners. Returns it, or why it cannot be built. */
-  addStreet: (corners: PlanPoint[], type: Road['type'], name?: string) => Promise<Road | string>;
-  /** Street whose panel and handles are showing. */
-  selectedRoad: string | null;
-  setSelectedRoad: (roadId: string | null) => void;
-  /** The next click on the selected street cuts it in two there. */
-  isSplittingRoad: boolean;
-  setIsSplittingRoad: (isSplitting: boolean) => void;
-  /** Why the last change to the selected street was refused. */
-  roadProblem: string | null;
-  /** Move a street's corners, or change its class. Refused changes leave it be. */
-  editRoad: (roadId: string, change: { corners?: PlanPoint[]; type?: Road['type'] }) => void;
-  renameRoad: (roadId: string, name: string) => void;
-  splitRoad: (roadId: string, at: PlanPoint) => void;
-  removeRoad: (roadId: string) => void;
-  streetHistory: StreetSnapshot[];
-  undoStreets: () => void;
   fetchProjectData: (
     projectId: string,
     modelType?: 'planning' | 'corporate',
@@ -249,37 +177,14 @@ interface CityStore {
   /** Sectors the viewer is showing; new buildings adopt the first of these. */
   activeSectors: string[];
   setActiveSectors: (sectors: string[]) => void;
-  /** How each road crossing is resolved, keyed by crossingKey(). */
-  crossingStyles: Record<string, CrossingStyle>;
-  setCrossingStyle: (key: string, style: CrossingStyle) => void;
-  /**
-   * Roads cut and filled to a buildable gradient rather than left following
-   * the raw hillside. Empty means every road hugs the ground, which is the
-   * state of any project that predates regrading.
-   */
-  gradedRoads: string[];
-  setGradedRoads: (roadIds: string[]) => void;
   /** Crossing currently selected in the viewer, if any. */
   selectedCrossing: string | null;
   setSelectedCrossing: (key: string | null) => void;
-  flyToLocation: (location: Location) => void;
-  // Camera controls state
-  cameraState: CameraState;
-  cameraController: CameraController | null;
-  setCameraRefs: (camera: THREE.Camera | null, controls: OrbitControls | null) => void;
-  registerCameraController: (controller: CameraController | null) => void;
-  setCameraTransitioning: (isAnimating: boolean) => void;
-  animateToPreset: (preset: CameraPreset) => void;
-  flyToCameraLocation: (
-    position: [number, number, number],
-    offset?: [number, number, number]
-  ) => void;
 }
 
-/** No street selected. */
-const NO_ROAD = { selectedRoad: null, isSplittingRoad: false, roadProblem: null };
-
-export const useCityStore = create<CityStore>((set, get) => ({
+export const useCityStore = create<CityStore>((set, get, store) => ({
+  ...streetSlice(set, get, store),
+  ...cameraSlice(set, get, store),
   selectedLocation: null,
   setSelectedLocation: (location) => {
     set({ selectedLocation: location, ...(location ? { ...NO_ROAD, selectedCrossing: null } : {}) });
@@ -290,8 +195,6 @@ export const useCityStore = create<CityStore>((set, get) => ({
   },
   locations: [],
   setLocations: (locations) => set({ locations }),
-  roads: [],
-  setRoads: (roads) => set({ roads }),
   timeOfDay: 12,
   setTimeOfDay: (time) => set((state) => ({
     timeOfDay: typeof time === 'function' ? time(state.timeOfDay) : time
@@ -352,17 +255,6 @@ export const useCityStore = create<CityStore>((set, get) => ({
   // would silently continue from a stale start point.
   setIsPlacingRoute: (isPlacing) =>
     set({ isPlacingRoute: isPlacing, routePoints: [], routeProblem: null, ...(isPlacing ? NO_ROAD : {}) }),
-  roadTypeToPlace: 'secondary',
-  setRoadTypeToPlace: (type) => set({ roadTypeToPlace: type }),
-  routePoints: [],
-  setRoutePoints: (points) => set({ routePoints: points, routeProblem: null }),
-  routeProblem: null,
-  ...NO_ROAD,
-  // One selection at a time: they share the same corner of the screen.
-  setSelectedRoad: (roadId) =>
-    set({ ...NO_ROAD, selectedRoad: roadId, ...(roadId ? { selectedLocation: null, selectedCrossing: null } : {}) }),
-  setIsSplittingRoad: (isSplitting) => set({ isSplittingRoad: isSplitting, roadProblem: null }),
-  streetHistory: [],
   buildingTypeToPlace: null,
   setBuildingTypeToPlace: (type) => set({ buildingTypeToPlace: type }),
   loading: false,
@@ -370,95 +262,11 @@ export const useCityStore = create<CityStore>((set, get) => ({
   saveProblem: null,
   activeSectors: [],
   setActiveSectors: (sectors) => set({ activeSectors: sectors }),
-  crossingStyles: {},
-  gradedRoads: [],
   selectedCrossing: null,
   // Buildings and intersections share the same corner of the screen, so only
   // one can be selected at a time.
   setSelectedCrossing: (key) =>
     set({ selectedCrossing: key, ...(key ? { ...NO_ROAD, selectedLocation: null } : {}) }),
-
-  setCrossingStyle: (key, style) => {
-    const { roads, crossingStyles, gradedRoads } = get();
-    remember();
-    putStreets({ roads, crossingStyles: { ...crossingStyles, [key]: style }, gradedRoads });
-  },
-
-  setGradedRoads: (gradedRoads) => {
-    const { roads, crossingStyles } = get();
-    remember();
-    putStreets({ roads, crossingStyles, gradedRoads });
-  },
-
-  // Camera controls state
-  cameraState: {
-    preset: 'free',
-    isAnimating: false,
-    camera: null,
-    controls: null
-  },
-
-  cameraController: null,
-
-  setCameraRefs: (camera, controls) => {
-    set(state => ({
-      cameraState: {
-        ...state.cameraState,
-        camera,
-        controls
-      }
-    }));
-  },
-
-  registerCameraController: (controller) => set({ cameraController: controller }),
-
-  setCameraTransitioning: (isAnimating) => {
-    // Called every frame by the rig; skip the update when nothing changed so we
-    // don't re-render every subscriber 60 times a second.
-    if (get().cameraState.isAnimating === isAnimating) return;
-    set(state => ({
-      cameraState: { ...state.cameraState, isAnimating }
-    }));
-  },
-
-  flyToLocation: (location) => {
-    /*
-      Stand back far enough to see the whole building, and look at its middle
-      rather than the pavement it stands on. The old fixed [10, 10, 10] offset
-      put the camera inside anything bigger than a bungalow — selecting a tower
-      dropped you in its lobby.
-    */
-    const { width, depth, height } = getEffectiveDimensions(location);
-    const reach = Math.max(Math.hypot(width, depth), height);
-    const distance = reach * 1.4 + 15;
-    const [x, , z] = location.position;
-
-    get().flyToCameraLocation(
-      [x, height * 0.45, z],
-      [distance * 0.62, distance * 0.55, distance * 0.62]
-    );
-  },
-
-  animateToPreset: (newPreset: CameraPreset) => {
-    const { cameraController } = get();
-
-    // Record the intent even if the rig has not mounted yet, so UI that keys off
-    // the active preset (AddMenu's aerial-view gate, the camera toolbar
-    // highlight) stays correct.
-    set(state => ({
-      cameraState: { ...state.cameraState, preset: newPreset }
-    }));
-
-    cameraController?.animateToPreset(newPreset);
-  },
-
-  flyToCameraLocation: (
-    position: [number, number, number],
-    offset?: [number, number, number]
-  ) => {
-    const { cameraController } = get();
-    cameraController?.flyToLocation(position, offset);
-  },
 
   fetchProjectData: async (
     projectId: string,
@@ -635,141 +443,10 @@ export const useCityStore = create<CityStore>((set, get) => ({
     })();
   },
 
-  pickRoutePoint: async (point) => {
-    const { routePoints, roadTypeToPlace, locations, roads } = get();
-    const last = routePoints[routePoints.length - 1];
-    // The last point again, which a double click is, ends the street there.
-    if (last && last[0] === point[0] && last[1] === point[1]) return get().finishRoute();
-
-    const next = [...routePoints, point];
-    // Said at the point that causes it, and that point not taken. How long the
-    // street is can only be judged once it is finished.
-    const problem = next.length < 2 ? undefined
-      : streetProblems(next, roadTypeToPlace, locations, roads).find(p => p !== TOO_SHORT);
-    set(problem ? { routeProblem: problem } : { routePoints: next, routeProblem: null });
-  },
-
-  finishRoute: async () => {
-    const { routePoints, roadTypeToPlace } = get();
-    // One point is no street: put it down.
-    if (routePoints.length < 2) {
-      set({ routePoints: [], routeProblem: null });
-      return;
-    }
-    const built = await get().addStreet(routePoints, roadTypeToPlace);
-    set(typeof built === 'string' ? { routeProblem: built } : { routePoints: [], routeProblem: null });
-  },
-
-  addStreet: async (corners, type, name) => {
-    const { locations, roads } = get();
-    const problem = streetProblem(corners, type, locations, roads);
-    if (problem) return problem;
-
-    // The first number not in use, so removing a street frees its name.
-    let n = 1;
-    while (roads.some(r => r.name === `New Street ${n}`)) n++;
-    const { path } = roundCorners(corners, type);
-    const created: Road = {
-      id: newId(), name: name || `New Street ${n}`, type, corners, path, distance: Math.round(streetLength(path))
-    };
-    changeStreets([...roads, created]);
-    return created;
-  },
-
-  editRoad: (roadId, { corners, type }) => {
-    const { locations, roads } = get();
-    const road = roads.find(r => r.id === roadId);
-    if (!road) return;
-    const changed = reshapeStreet(roads, roadId, corners ?? cornersOf(road), type);
-    const problem = editProblem(changed, locations, roads);
-    if (problem) {
-      set({ roadProblem: problem });
-      return;
-    }
-    changeStreets(roads.map(r => changed.find(c => c.id === r.id) ?? r));
-  },
-
-  renameRoad: (roadId, name) => {
-    const { roads } = get();
-    const trimmed = name.trim().slice(0, 60);
-    if (!trimmed || roads.find(r => r.id === roadId)?.name === trimmed) return;
-    changeStreets(roads.map(r => (r.id === roadId ? { ...r, name: trimmed } : r)));
-  },
-
-  splitRoad: (roadId, at) => {
-    const { roads, crossingStyles, gradedRoads } = get();
-    const parts = splitStreet(roads, roadId, at, newId(), crossingStyles);
-    if (typeof parts === 'string') {
-      set({ roadProblem: parts });
-      return;
-    }
-    const [, second] = parts;
-    changeStreets(
-      roads.flatMap(r => (r.id === roadId ? parts : [r])),
-      gradedRoads.includes(roadId) ? [...gradedRoads, second.id] : gradedRoads,
-      { [second.id]: roadId }
-    );
-    set({ isSplittingRoad: false });
-  },
-
-  removeRoad: (roadId) => {
-    changeStreets(get().roads.filter(r => r.id !== roadId));
-    // Its junctions go with it.
-    set({ ...NO_ROAD, selectedCrossing: null });
-  },
-
-  undoStreets: () => {
-    const { streetHistory } = get();
-    if (!canUndoStreets(get())) return;
-    const { roads, crossingStyles, gradedRoads } = streetHistory[streetHistory.length - 1];
-    putStreets({ roads, crossingStyles, gradedRoads });
-    const { selectedRoad } = get();
-    set({
-      streetHistory: streetHistory.slice(0, -1), routeProblem: null, selectedCrossing: null, isSplittingRoad: false,
-      selectedRoad: roads.some(r => r.id === selectedRoad) ? selectedRoad : null
-    });
-  }
 }));
 
-/** Say that a change is on screen but not in storage. Stays until it is dismissed. */
-export function notSaved(error: unknown) {
-  console.error('Not saved:', error);
-  const why = error instanceof Error && error.message ? ` ${error.message}` : '';
-  useCityStore.setState({ saveProblem: `Your last change was not saved.${why}` });
-}
-
-/** Show these streets and store them. */
-function putStreets(streets: Pick<StreetSnapshot, 'roads' | 'crossingStyles' | 'gradedRoads'>) {
-  const { currentProjectId } = useCityStore.getState();
-  useCityStore.setState({ ...streets, roadProblem: null });
-  if (!currentProjectId) return;
-  void localRepo.setStreets(currentProjectId, streets)
-    .catch(notSaved);
-}
-
-/** Keep the streets as they are now, to come back to. */
-function remember() {
-  const { locations, roads, crossingStyles, gradedRoads, streetHistory } = useCityStore.getState();
-  useCityStore.setState({
-    streetHistory: [...streetHistory, { locations, roads, crossingStyles, gradedRoads }].slice(-HISTORY)
-  });
-}
-
-/**
- * The one way the streets change once a project is open, so that every change
- * can be undone and none loses what was chosen for a junction.
- *
- * @param origin the street each new one was part of; see carryStyles.
- */
-function changeStreets(roads: Road[], graded?: string[], origin?: Record<string, string>) {
-  const { roads: before, crossingStyles, gradedRoads } = useCityStore.getState();
-  remember();
-  putStreets({
-    roads,
-    crossingStyles: carryStyles(before, roads, crossingStyles, origin),
-    gradedRoads: (graded ?? gradedRoads).filter(id => roads.some(r => r.id === id))
-  });
-}
+/** Say that a change is on screen but not in storage. */
+export const notSaved = (error: unknown) => useCityStore.setState(saveFailed(error));
 
 // A handle for scripts that drive the running app, such as screenshot runs.
 // Importing this module again from the console can yield a second copy of it.

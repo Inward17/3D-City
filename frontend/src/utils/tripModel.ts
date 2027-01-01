@@ -202,13 +202,13 @@ export function shortestRoutesFrom(
     while (at !== from) {
       const step = previous.get(at);
       if (!step) break;
-      legs.unshift({ linkId: step.edge.linkId, roadId: step.edge.roadId, reversed: step.edge.reversed });
-      nodes.unshift(step.node);
+      legs.push({ linkId: step.edge.linkId, roadId: step.edge.roadId, reversed: step.edge.reversed });
+      nodes.push(step.node);
       length += step.edge.length;
       at = step.node;
     }
 
-    if (legs.length > 0) routes.set(node, { legs, nodes, length, time });
+    if (legs.length > 0) routes.set(node, { legs: legs.reverse(), nodes: nodes.reverse(), length, time });
   }
 
   return routes;
