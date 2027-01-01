@@ -4,6 +4,7 @@ import backendSource from '../../../backend/app/services/assistant.py?raw';
 import { runTool, ToolContext } from './assistantTools';
 import { useCityStore } from '../store/cityStore';
 import { cityPlanningData } from '../data/cityPlanningData';
+import { summarise } from '../utils/scenarioCompare';
 
 /**
  * The assistant's tools, run against the real store and the real analyses.
@@ -96,6 +97,16 @@ describe('reading the plan', () => {
     const issues = parse((await runTool('get_site_issues', {}, yes)).content);
     expect(Array.isArray(issues.steepRoads)).toBe(true);
     expect(Array.isArray(issues.zoningBreaches)).toBe(true);
+  });
+});
+
+describe('traffic', () => {
+  it('is measured the same way here and when versions are compared', async () => {
+    const { locations, roads, timeOfDay } = useCityStore.getState();
+    const report = parse((await runTool('get_traffic_report', {}, yes)).content);
+    const compared = summarise(locations, roads, { hour: Math.floor(timeOfDay), trafficRate: 1, weather: 'clear' });
+    expect(report.totalVehicleHours).toBeGreaterThan(0);
+    expect(report.totalVehicleHours).toBeCloseTo(compared.vehicleHours, 1);
   });
 });
 

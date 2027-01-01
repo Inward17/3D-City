@@ -1,6 +1,7 @@
 import { Location, Road } from '../types/city';
 import { buildRoadNetwork, steepRoads } from './roadNetwork';
 import { assignCity, Weather } from './assignment';
+import { PEOPLE_PER_CAR } from './trafficDemand';
 import { parcelsFor } from './parcels';
 import { developmentCapacity } from './zoning';
 import { getEffectiveDimensions } from './buildingDimensions';
@@ -57,7 +58,7 @@ export interface SummaryOptions {
 
 export const DEFAULT_SUMMARY_OPTIONS: SummaryOptions = {
   hour: 8,
-  occupantsPerVehicle: 1.4,
+  occupantsPerVehicle: PEOPLE_PER_CAR,
   trafficRate: 1,
   weather: 'clear',
   crossingStyles: {},

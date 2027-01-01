@@ -20,8 +20,14 @@ import { buildingCapacity, occupancyFactor } from './cityMetrics';
  * arrival and departure. A ratio of 1:40 keeps a mid-sized city comfortably
  * under MAX_VEHICLES so the rate slider still has room to move; at 1:12 the
  * cap was reached by about eleven office blocks and the control felt dead.
+ *
+ * Only for how many vehicles to draw. Anything compared with what a road can
+ * really carry uses PEOPLE_PER_CAR.
  */
 export const OCCUPANTS_PER_VEHICLE = 40;
+
+/** People in the average car. What traffic is measured with, everywhere. */
+export const PEOPLE_PER_CAR = 1.4;
 
 /** Hard ceiling; matches the instanced mesh pool size. */
 export const MAX_VEHICLES = 240;

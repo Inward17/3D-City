@@ -68,14 +68,18 @@ class Settings(BaseSettings):
     ASSISTANT_MODEL: str = "claude-opus-5-5"
     # Multi-step tool use: medium is where this model is tuned to start.
     ASSISTANT_EFFORT: str = "medium"
-    # The service listens on every interface (run.py binds 0.0.0.0), so by
-    # default the assistant answers only requests from this machine - anyone
-    # else on the network could otherwise spend the key.
+    # By default the assistant answers only requests from this machine, however
+    # the service is bound - anyone else on the network could otherwise spend
+    # the key.
     ASSISTANT_ALLOW_REMOTE: bool = False
 
     # Browser origins allowed to call the API: the Vite dev server by default.
     # Set as a JSON list, e.g. CORS_ORIGINS='["http://localhost:8080"]'.
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:4173"]
+
+    # Host names the API answers to. Add the server's own name when other
+    # machines are meant to reach it, e.g. ALLOWED_HOSTS='["city.example"]'.
+    ALLOWED_HOSTS: list[str] = ["localhost", "127.0.0.1"]
 
     # App
     APP_NAME: str = "City Planning Platform"

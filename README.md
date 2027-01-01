@@ -168,6 +168,7 @@ The live demo has no server behind it, so these are unavailable there.
 | `ASSISTANT_MODEL` | `claude-opus-5-5` | Model the assistant uses |
 | `ASSISTANT_ALLOW_REMOTE` | `false` | The assistant only answers requests from this machine unless set |
 | `CORS_ORIGINS` | `["http://localhost:5173", "http://localhost:4173"]` | Browser origins allowed to call the API |
+| `ALLOWED_HOSTS` | `["localhost", "127.0.0.1"]` | Host names the API answers to; add the server's own if other machines use it |
 
 In Docker the front end reaches the API through nginx at `/api`, so no CORS setup is needed there.
 

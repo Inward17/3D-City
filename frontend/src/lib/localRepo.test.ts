@@ -263,7 +263,7 @@ describe('projects from before IndexedDB', () => {
     expect((await localRepo.getCity('old')).gradedRoads).toEqual([]);
   });
 
-  it('are removed with their data when they cannot be opened', async () => {
+  it('are listed apart, with their data kept, when they cannot be opened', async () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       projects: ['good', 'line', 'type', 'place'].map(id => ({
         ...details, id, name: id, model_type: id === 'type' ? 'legacy' : 'planning'
@@ -272,8 +272,11 @@ describe('projects from before IndexedDB', () => {
       roads: { good: [road], line: [{ id: 'x', from: 'gone', to: 'also-gone', distance: 1, type: 'main' }] }
     }));
     expect((await localRepo.listProjects()).map(p => p.id)).toEqual(['good']);
-    expect((await localRepo.getCityData('line')).roads).toEqual([]);
-    expect((await localRepo.getCityData('place')).locations).toEqual([]);
+    const { unopenable } = await localRepo.listEveryProject();
+    expect(unopenable.map(p => p.id).sort()).toEqual(['line', 'place', 'type']);
+    expect(unopenable.every(p => p.reason)).toBe(true);
+    expect((await localRepo.getCityData('line')).roads).toHaveLength(1);
+    expect((await localRepo.getCityData('place')).locations).toHaveLength(1);
   });
 });
 

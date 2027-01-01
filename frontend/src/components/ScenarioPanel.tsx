@@ -51,6 +51,7 @@ export function ScenarioPanel() {
   const projectId = useCityStore(s => s.currentProjectId);
   const weather = useCityStore(s => s.weather);
   const timeOfDay = useCityStore(s => s.timeOfDay);
+  const trafficRate = useCityStore(s => s.trafficRate);
   const project = useProjectStore(s => s.projects.find(p => p.id === projectId));
   const replaceCity = useProjectStore(s => s.replaceCity);
   const createProjectWith = useProjectStore(s => s.createProjectWith);
@@ -76,13 +77,13 @@ export function ScenarioPanel() {
   */
   const changes = useMemo<Change[]>(() => {
     if (!baseline) return [];
-    const at = { hour: Math.floor(timeOfDay), weather };
+    const at = { hour: Math.floor(timeOfDay), weather, trafficRate };
     const { city } = baseline;
     return compareScenarios(
       summarise(city.locations, city.roads, { ...at, crossingStyles: city.crossingStyles, gradedRoads: city.gradedRoads }),
       summarise(locations, roads, { ...at, crossingStyles, gradedRoads })
     ).filter(change => change.delta !== 0);
-  }, [baseline, locations, roads, timeOfDay, weather, crossingStyles, gradedRoads]);
+  }, [baseline, locations, roads, timeOfDay, weather, trafficRate, crossingStyles, gradedRoads]);
 
   if (!projectId || !project) return null;
 

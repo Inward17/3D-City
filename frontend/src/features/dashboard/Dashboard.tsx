@@ -10,13 +10,13 @@ export function Dashboard() {
   useEffect(() => { document.title = 'Projects · 3D City Planner'; }, []);
   const filePicker = useRef<HTMLInputElement>(null);
   const {
-    loading, total, error, setError, success, searchTerm, setSearchTerm, sortBy, setSortBy,
+    loading, total, unopenable, error, setError, success, searchTerm, setSearchTerm, sortBy, setSortBy,
     filterType, setFilterType, viewMode, setViewMode, openDropdown, setOpenDropdown,
     editingProject, editingName, setEditingName, editInputRef, handleEditStart, handleEditSave, handleEditKeyDown,
     deleteConfirm, setDeleteConfirm, deleteLoading, handleDelete, filteredAndSortedProjects,
     handleExport, handleDuplicate, handleOpenFile
   } = useDashboard();
-  const doomed = filteredAndSortedProjects.find(p => p.id === deleteConfirm);
+  const doomed = [...filteredAndSortedProjects, ...unopenable].find(p => p.id === deleteConfirm);
 
   return (
     <PageShell
@@ -125,12 +125,27 @@ export function Dashboard() {
         </ul>
       )}
 
+      {unopenable.length > 0 && (
+        <section aria-labelledby="unopenable" className="mt-10 border-t border-[var(--rule)] pt-5 text-sm">
+          <h2 id="unopenable" className="font-semibold">Cannot be opened in this version</h2>
+          <ul className="mt-2 grid gap-1">
+            {unopenable.map(({ id, name, reason }) => (
+              <li key={id} className="flex items-center justify-between gap-3">
+                <span>{name} <span className="text-[var(--muted)]">({reason})</span></span>
+                <button type="button" className="btn-ghost" onClick={() => setDeleteConfirm(id)} aria-label={`Delete ${name}`}>Delete</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {doomed && (
         <ConfirmDialog
           title={`Delete ${doomed.name}?`} confirm="Delete project" busy={deleteLoading}
           onConfirm={() => void handleDelete(doomed.id)} onCancel={() => setDeleteConfirm(null)}
         >
-          Its city and every saved version go with it. This cannot be undone. Export it to a file first if you might want it back.
+          Its city and every saved version go with it. This cannot be undone.
+          {'created_at' in doomed && ' Export it to a file first if you might want it back.'}
         </ConfirmDialog>
       )}
     </PageShell>

@@ -40,6 +40,17 @@ def flat_source(value: float):
     return fetch
 
 
+class TestTileLimit:
+    def test_refuses_a_site_at_the_pole_without_listing_its_tiles(self):
+        with pytest.raises(ValueError, match="limit"):
+            build_heightfield(90, 0, 1200, 3, 13, flat_source(0))
+
+    def test_takes_the_largest_site_allowed_at_ordinary_latitudes(self):
+        corner = local_to_lonlat(20000, -20000, 60, 10)
+        other = local_to_lonlat(-20000, 20000, 60, 10)
+        assert len(tiles.tiles_covering(other[0], other[1], corner[0], corner[1], 13)[0]) <= tiles.MAX_TILES
+
+
 class TestTerrariumEncoding:
     def test_round_trips_a_range_of_heights(self):
         for height in [-400.0, 0.0, 1.5, 560.0, 8848.0]:

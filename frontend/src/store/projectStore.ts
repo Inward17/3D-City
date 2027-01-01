@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { localRepo } from '../lib/localRepo';
+import { localRepo, type UnopenableProject } from '../lib/localRepo';
 import type { SiteScale } from '../utils/siteScale';
 import type { StoredCity } from '../lib/planFile';
 
@@ -22,6 +22,8 @@ export interface Project {
 
 interface ProjectState {
   projects: Project[];
+  /** Kept, but not something this build can open. */
+  unopenable: UnopenableProject[];
   loading: boolean;
   fetchProjects: () => Promise<void>;
   createProject: (project: Omit<Project, 'id' | 'created_at'>) => Promise<string>;
@@ -44,12 +46,13 @@ interface ProjectState {
  */
 export const useProjectStore = create<ProjectState>((set) => ({
   projects: [],
+  unopenable: [],
   loading: false,
 
   fetchProjects: async () => {
     set({ loading: true });
     try {
-      set({ projects: await localRepo.listProjects() });
+      set(await localRepo.listEveryProject());
     } finally {
       set({ loading: false });
     }
@@ -90,6 +93,7 @@ export const useProjectStore = create<ProjectState>((set) => ({
     await localRepo.deleteProject(id);
     set((state) => ({
       projects: state.projects.filter((p) => p.id !== id),
+      unopenable: state.unopenable.filter((p) => p.id !== id),
     }));
   },
 }));

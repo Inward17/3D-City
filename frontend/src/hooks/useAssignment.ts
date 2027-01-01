@@ -4,7 +4,7 @@ import { useCityStore } from '../store/cityStore';
 import { RoadNetwork } from '../utils/roadNetwork';
 import { useRoadNetwork } from './useRoadNetwork';
 import { assignCity, Assignment, Weather } from '../utils/assignment';
-import { OCCUPANTS_PER_VEHICLE } from '../utils/trafficDemand';
+import { PEOPLE_PER_CAR } from '../utils/trafficDemand';
 
 /**
  * The city's traffic at equilibrium, resolved once for whoever needs it.
@@ -56,7 +56,7 @@ export function useAssignment(latest: Location[], roads: Road[]): Routed {
     }
 
     const result = { ...assignCity(
-      network, locations, hour, OCCUPANTS_PER_VEHICLE, trafficRate, weather
+      network, locations, hour, PEOPLE_PER_CAR, trafficRate, weather
     ), network };
     cache = { network, locations, hour, rate: trafficRate, weather, epoch, result };
     return result;

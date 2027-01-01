@@ -10,7 +10,7 @@ export type ViewMode = 'grid' | 'list';
 export type FilterType = 'all' | 'planning' | 'corporate';
 
 export function useDashboard() {
-  const { projects, fetchProjects, deleteProject, updateProject, createProjectWith } = useProjectStore();
+  const { projects, unopenable, fetchProjects, deleteProject, updateProject, createProjectWith } = useProjectStore();
   const [ready, setReady] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -26,7 +26,9 @@ export function useDashboard() {
   const editInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    void fetchProjects().finally(() => setReady(true));
+    fetchProjects()
+      .catch(() => setError('Your projects could not be read. Reload the page to try again.'))
+      .finally(() => setReady(true));
   }, [fetchProjects]);
 
   useEffect(() => {
@@ -136,6 +138,7 @@ export function useDashboard() {
   return {
     loading: !ready,
     total: projects.length,
+    unopenable,
     handleExport,
     handleDuplicate,
     handleOpenFile,

@@ -25,7 +25,9 @@ import { useTerrainLoader } from '../hooks/useTerrainLoader';
 import { useWater } from '../hooks/useWater';
 import { TerrainPanel } from './TerrainPanel';
 import { ScenarioPanel } from './ScenarioPanel';
-import { useCityStore } from '../store/cityStore';
+import { notSaved, useCityStore } from '../store/cityStore';
+import { savePlanFile } from '../lib/savePlanFile';
+import { ErrorBoundary } from './ErrorBoundary';
 import { formatSite } from '../utils/formatSite';
 import { selectVisibleCity } from '../utils/selectVisibleCity';
 
@@ -42,7 +44,8 @@ export function CityViewer() {
     showGeoMap,
     setActiveSectors,
     showIntersections,
-    setShowIntersections
+    setShowIntersections,
+    saveProblem
   } = useCityStore();
   const [showSectorPanel, setShowSectorPanel] = useState(false);
   const [showAnalytics, setShowAnalytics] = useState(false);
@@ -159,7 +162,7 @@ export function CityViewer() {
       await updateProject(project.id, {
         sectors,
         updated_at: new Date().toISOString()
-      });
+      }).catch(notSaved);
     }
   };
 
@@ -168,8 +171,25 @@ export function CityViewer() {
     setShowComments(true);
   };
 
+  const exportPlan = () => {
+    const { locations, roads, crossingStyles, gradedRoads } = useCityStore.getState();
+    savePlanFile(project, { locations, roads, crossingStyles, gradedRoads });
+  };
+
   return (
     <div id="city-viewer-container" className="flex h-screen w-full flex-col">
+      {saveProblem && (
+        <div role="alert" className="z-30 flex flex-wrap items-center justify-between gap-3 bg-rose-700 px-4 py-2 text-sm text-white">
+          <span>{saveProblem}</span>
+          <span className="flex gap-4">
+            {/* Without an open project there is nothing on screen worth keeping. */}
+            {useCityStore.getState().currentProjectId && (
+              <button type="button" className="font-semibold underline" onClick={exportPlan}>Export the plan</button>
+            )}
+            <button type="button" className="font-semibold underline" onClick={() => useCityStore.setState({ saveProblem: null })}>Dismiss</button>
+          </span>
+        </div>
+      )}
       {/* Analytics is closed from the top bar, so that keeps it. */}
       <header className={`z-20 border-b border-[var(--rule)] bg-[var(--paper)] ${bare && !showAnalytics ? 'hidden' : ''}`}>
         <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
@@ -266,7 +286,16 @@ export function CityViewer() {
           reset to its start. Analytics now covers it and the scene pauses.
         */}
         <div className="absolute inset-0">
-          <CityScene locations={combinedLocations} roads={combinedRoads} paused={showAnalytics} />
+          {/* No graphics, or a part of the scene that failed: the panels around it still work. */}
+          <ErrorBoundary
+            fallback={
+              <p role="alert" className="grid h-full place-content-center px-6 text-center text-sm text-[var(--muted)]">
+                The 3D view could not be shown. Reload the page, and check that the browser has hardware acceleration on.
+              </p>
+            }
+          >
+            <CityScene locations={combinedLocations} roads={combinedRoads} paused={showAnalytics} />
+          </ErrorBoundary>
         </div>
 
         {/*

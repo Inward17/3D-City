@@ -20,8 +20,8 @@ from app.services import assistant
 
 router = APIRouter()
 
-# Requests from this machine. The service binds every interface, so without
-# this anyone on the network could run turns on the configured key.
+# Requests from this machine. Where the service is bound more widely, anyone on
+# the network could otherwise run turns on the configured key.
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 

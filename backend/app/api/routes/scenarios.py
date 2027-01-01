@@ -29,7 +29,8 @@ class ScenarioCreate(BaseModel):
     id: Optional[str] = Field(default=None, min_length=1, max_length=36)
     name: str = Field(min_length=1, max_length=200)
     description: str = ""
-    center_lat: float = Field(ge=-90, le=90)
+    # The map projection the elevation tiles use runs out near the poles.
+    center_lat: float = Field(ge=-84, le=84)
     center_lng: float = Field(ge=-180, le=180)
     extent_m: float = Field(default=1200.0, gt=0, le=20000)
     city: dict = Field(default_factory=dict)

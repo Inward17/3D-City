@@ -231,6 +231,8 @@ interface CityStore {
   loading: boolean;
   /** Project currently open in the viewer; needed to persist placements. */
   currentProjectId: string | null;
+  /** What could not be saved, until the user has seen it. */
+  saveProblem: string | null;
   /** Sectors the viewer is showing; new buildings adopt the first of these. */
   activeSectors: string[];
   setActiveSectors: (sectors: string[]) => void;
@@ -352,6 +354,7 @@ export const useCityStore = create<CityStore>((set, get) => ({
   setBuildingTypeToPlace: (type) => set({ buildingTypeToPlace: type }),
   loading: false,
   currentProjectId: null,
+  saveProblem: null,
   activeSectors: [],
   setActiveSectors: (sectors) => set({ activeSectors: sectors }),
   crossingStyles: {},
@@ -371,7 +374,7 @@ export const useCityStore = create<CityStore>((set, get) => ({
     if (!currentProjectId) return;
     void localRepo
       .setCrossingStyles(currentProjectId, next)
-      .catch(error => console.error('Failed to persist crossing style:', error));
+      .catch(notSaved);
   },
 
   setGradedRoads: (roadIds) => {
@@ -381,7 +384,7 @@ export const useCityStore = create<CityStore>((set, get) => ({
     if (!currentProjectId) return;
     void localRepo
       .setGradedRoads(currentProjectId, roadIds)
-      .catch(error => console.error('Failed to persist road grading:', error));
+      .catch(notSaved);
   },
 
   // Camera controls state
@@ -461,7 +464,10 @@ export const useCityStore = create<CityStore>((set, get) => ({
   ) => {
     // Reading the open project again must not count as loading: the viewer would
     // take the scene down and build it all again, camera and messages included.
-    set(s => ({ loading: s.loading || s.currentProjectId !== projectId, currentProjectId: projectId }));
+    set(s => ({
+      loading: s.loading || s.currentProjectId !== projectId, currentProjectId: projectId,
+      saveProblem: s.currentProjectId === projectId ? s.saveProblem : null
+    }));
     try {
       // Materialise any active sector's template buildings into storage, so
       // everything on screen has a real, stable id.
@@ -482,6 +488,11 @@ export const useCityStore = create<CityStore>((set, get) => ({
       if (project?.center_lng != null) get().setLongitude(project.center_lng);
     } catch (error) {
       console.error('Error loading project data:', error);
+      // With no project to save to, what is on screen cannot replace what could not be read.
+      set({
+        currentProjectId: null, locations: [], roads: [],
+        saveProblem: 'This project could not be read, so nothing here will be saved. Reload the page to try again.'
+      });
     } finally {
       set({ loading: false });
     }
@@ -521,7 +532,7 @@ export const useCityStore = create<CityStore>((set, get) => ({
       try {
         created = await localRepo.addLocation(currentProjectId, draft);
       } catch (error) {
-        console.error('Failed to persist building, keeping it locally:', error);
+        notSaved(error);
       }
     }
 
@@ -542,7 +553,7 @@ export const useCityStore = create<CityStore>((set, get) => ({
     try {
       await localRepo.deleteLocation(currentProjectId, locationId);
     } catch (error) {
-      console.error('Failed to delete building from storage:', error);
+      notSaved(error);
     }
   },
 
@@ -594,7 +605,7 @@ export const useCityStore = create<CityStore>((set, get) => ({
       try {
         await localRepo.updateLocation(currentProjectId, locationId, { design: nextDesign });
       } catch (error) {
-        console.error('Failed to persist building design:', error);
+        notSaved(error);
       }
     })();
   },
@@ -695,13 +706,20 @@ export const useCityStore = create<CityStore>((set, get) => ({
   }
 }));
 
+/** Say that a change is on screen but not in storage. Stays until it is dismissed. */
+export function notSaved(error: unknown) {
+  console.error('Not saved:', error);
+  const why = error instanceof Error && error.message ? ` ${error.message}` : '';
+  useCityStore.setState({ saveProblem: `Your last change was not saved.${why}` });
+}
+
 /** Show these streets and store them. */
 function putStreets(streets: Pick<StreetSnapshot, 'roads' | 'crossingStyles' | 'gradedRoads'>) {
   const { currentProjectId } = useCityStore.getState();
   useCityStore.setState({ ...streets, roadProblem: null });
   if (!currentProjectId) return;
   void localRepo.setStreets(currentProjectId, streets)
-    .catch(error => console.error('Failed to persist streets:', error));
+    .catch(notSaved);
 }
 
 /**

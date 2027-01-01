@@ -54,6 +54,9 @@ export interface StoredProject {
   updated_at?: string;
 }
 
+/** A project kept in storage that this build cannot open, and why. */
+export interface UnopenableProject { id: string; name: string; reason: string }
+
 /** A project's city and what is only of interest to this file. */
 interface CityRecord extends StoredCity {
   /**
@@ -169,7 +172,8 @@ const ROAD_TYPES = new Set<string>(['main', 'secondary', 'residential']);
  * Projects saved by older builds can carry data the current one cannot draw:
  * roads with no line of their own, positions that are not three
  * numbers, types the renderer has no geometry for. Such a project crashes or
- * renders garbage, so it is removed rather than offered.
+ * renders garbage, so it is listed with the reason rather than opened. It may
+ * as well be from a newer build, so deleting it is left to the user.
  */
 export function incompatibility(project: StoredProject, { locations, roads }: Pick<StoredCity, 'locations' | 'roads'>): string | null {
   if (typeof project?.id !== 'string' || !project.id) return 'no id';
@@ -220,23 +224,25 @@ function seedFromTemplate(project: Pick<StoredProject, 'model_type' | 'sectors'>
 }
 
 export const localRepo = {
-  /** Every project, newest first, once those the current build cannot open are removed. */
-  async listProjects(): Promise<StoredProject[]> {
-    const removed: Array<{ name: string; reason: string }> = [];
-    const kept = await inOne('readwrite', async store => {
+  /** Every project, newest first, apart from those the current build cannot open. */
+  async listEveryProject(): Promise<{ projects: StoredProject[]; unopenable: UnopenableProject[] }> {
+    const unopenable: UnopenableProject[] = [];
+    const projects = await inOne('readonly', async store => {
       const out: StoredProject[] = [];
-      const [projects, ids] = [await got<StoredProject[]>(store('projects').getAll()), await got(store('projects').getAllKeys())];
-      for (const [i, project] of projects.entries()) {
+      const [all, ids] = [await got<StoredProject[]>(store('projects').getAll()), await got(store('projects').getAllKeys())];
+      for (const [i, project] of all.entries()) {
         const id = String(ids[i]);
         const reason = incompatibility(project, await cityIn(store, id));
-        if (!reason) { out.push(project); continue; }
-        removed.push({ name: String(project?.name ?? '(unnamed)'), reason });
-        await drop(store, id);
+        if (reason) unopenable.push({ id, name: String(project?.name ?? 'Unnamed project'), reason });
+        else out.push(project);
       }
       return out;
     });
-    if (removed.length > 0) console.warn('Removed projects this version cannot open:', removed);
-    return kept.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return { projects: projects.sort((a, b) => b.created_at.localeCompare(a.created_at)), unopenable };
+  },
+
+  async listProjects(): Promise<StoredProject[]> {
+    return (await localRepo.listEveryProject()).projects;
   },
 
   async createProject(input: Omit<StoredProject, 'id' | 'created_at'>): Promise<StoredProject> {

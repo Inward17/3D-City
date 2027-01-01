@@ -293,3 +293,13 @@ def test_every_tool_is_strict_and_well_formed():
         assert schema["additionalProperties"] is False
         # Strict mode needs every property listed as required.
         assert sorted(schema["required"]) == sorted(schema["properties"])
+
+
+def test_answers_only_to_its_own_host_name():
+    from app.main import app as whole_app
+
+    def status(host):
+        return TestClient(whole_app, base_url=f"http://{host}").get("/health").status_code
+
+    assert status("localhost:8000") == status("127.0.0.1") == 200
+    assert status("attacker.example") == 400

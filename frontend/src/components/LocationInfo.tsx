@@ -56,7 +56,8 @@ function generateOccupancyData(location: Location, currentTime: number): Occupan
 export function LocationInfo() {
   const { selectedLocation, setSelectedLocation, timeOfDay, roads, removeLocation } =
     useCityStore();
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  /** The building asked about, so that selecting another does not carry the question over. */
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const [tab, setTab] = useState<'info' | 'design'>('info');
 
   if (!selectedLocation) return null;
@@ -195,11 +196,11 @@ export function LocationInfo() {
           {connectedRoads === 0 ? 'Not on a street' : `On ${connectedRoads} ${connectedRoads === 1 ? 'street' : 'streets'}`}
         </span>
 
-        {confirmingDelete ? (
+        {confirmingDelete === selectedLocation.id ? (
           <span className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setConfirmingDelete(false)}
+              onClick={() => setConfirmingDelete(null)}
               className="text-xs font-medium text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
             >
               Cancel
@@ -207,7 +208,7 @@ export function LocationInfo() {
             <button
               type="button"
               onClick={() => {
-                setConfirmingDelete(false);
+                setConfirmingDelete(null);
                 void removeLocation(selectedLocation.id);
               }}
               className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-rose-500"
@@ -218,7 +219,7 @@ export function LocationInfo() {
         ) : (
           <button
             type="button"
-            onClick={() => setConfirmingDelete(true)}
+            onClick={() => setConfirmingDelete(selectedLocation.id)}
             className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-slate-500 transition-colors hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
           >
             <Trash2 className="h-3.5 w-3.5" />

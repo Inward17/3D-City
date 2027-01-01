@@ -68,6 +68,10 @@ def pixel_to_lonlat(x: float, y: float, zoom: int) -> tuple[float, float]:
     return lon, math.degrees(lat_rad)
 
 
+#: Most tiles one site may need, about 200 MB once joined together.
+MAX_TILES = 400
+
+
 def tiles_covering(
     min_lon: float, min_lat: float, max_lon: float, max_lat: float, zoom: int
 ) -> tuple[list[TileRef], int, int]:
@@ -82,6 +86,11 @@ def tiles_covering(
 
     x0, x1 = int(math.floor(left / TILE_PIXELS)), int(math.floor(right / TILE_PIXELS))
     y0, y1 = int(math.floor(top / TILE_PIXELS)), int(math.floor(bottom / TILE_PIXELS))
+
+    # Counted before the list is built: near a pole a small site spans millions.
+    count = (x1 - x0 + 1) * (y1 - y0 + 1)
+    if count > MAX_TILES:
+        raise ValueError(f"this site needs {count} elevation tiles; the limit is {MAX_TILES}")
 
     span = 2 ** zoom
     tiles = [

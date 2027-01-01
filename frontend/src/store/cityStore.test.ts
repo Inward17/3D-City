@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { canUndoStreets, useCityStore } from './cityStore';
 import { localRepo } from '../lib/localRepo';
 import { Location } from '../types/city';
@@ -21,6 +21,7 @@ function resetStore() {
     roads: [],
     selectedLocation: null,
     currentProjectId: null,
+    saveProblem: null,
     activeSectors: [],
     isPlacingBuilding: false,
     isPlacingRoute: false,
@@ -106,6 +107,26 @@ describe('addBuilding', () => {
 
     const { locations } = await localRepo.getCityData(project.id);
     expect(locations.map(l => l.name)).toContain('Stored Hotel');
+  });
+});
+
+describe('when storage fails', () => {
+  beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); });
+
+  it('keeps the change on screen and says it was not saved', async () => {
+    vi.spyOn(localRepo, 'setGradedRoads').mockRejectedValue(new Error('No room left.'));
+    useCityStore.setState({ currentProjectId: 'p' });
+    useCityStore.getState().setGradedRoads(['r']);
+    await vi.waitFor(() => expect(useCityStore.getState().saveProblem).toContain('No room left.'));
+    expect(useCityStore.getState().gradedRoads).toEqual(['r']);
+  });
+
+  it('leaves nothing open to save over a project it could not read', async () => {
+    vi.spyOn(localRepo, 'getCityData').mockRejectedValue(new Error('broken'));
+    useCityStore.setState({ currentProjectId: 'other', locations: [loc()] });
+    await useCityStore.getState().fetchProjectData('p');
+    expect(useCityStore.getState()).toMatchObject({ currentProjectId: null, locations: [], roads: [] });
+    expect(useCityStore.getState().saveProblem).toBeTruthy();
   });
 });
 

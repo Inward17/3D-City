@@ -4,7 +4,7 @@ import { Location, Road } from '../types/city';
 import { selectVisibleCity } from '../utils/selectVisibleCity';
 import { buildRoadNetwork, steepRoads, RoadNetwork } from '../utils/roadNetwork';
 import { assignCity, compareCrossingStyles, Assignment } from '../utils/assignment';
-import { OCCUPANTS_PER_VEHICLE } from '../utils/trafficDemand';
+import { PEOPLE_PER_CAR } from '../utils/trafficDemand';
 import { buildingCapacity } from '../utils/cityMetrics';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { checkCompliance } from '../utils/zoning';
@@ -75,7 +75,7 @@ function analyse(): { network: RoadNetwork; assignment: Assignment; locations: L
   const { locations, roads } = visibleCity();
   const network = buildRoadNetwork(locations, roads, s.crossingStyles, s.gradedRoads);
   const assignment = assignCity(
-    network, locations, Math.floor(s.timeOfDay), OCCUPANTS_PER_VEHICLE, s.trafficRate, s.weather
+    network, locations, Math.floor(s.timeOfDay), PEOPLE_PER_CAR, s.trafficRate, s.weather
   );
   return { network, assignment, locations, roads };
 }
