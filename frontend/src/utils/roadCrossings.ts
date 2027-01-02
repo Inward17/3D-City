@@ -204,6 +204,61 @@ export interface RoutedRoad {
   toId: string;
 }
 
+interface Meeting { hit: THREE.Vector2; sin: number }
+
+/** Where two lines were found to cross, and the box round each. A line is never altered once crossings are looked for on it. */
+const meetings = new WeakMap<THREE.Vector3[], WeakMap<THREE.Vector3[], Meeting[]>>();
+const outlines = new WeakMap<THREE.Vector3[], THREE.Box2>();
+
+function boxRound(path: THREE.Vector3[]): THREE.Box2 {
+  let box = outlines.get(path);
+  if (!box) {
+    box = new THREE.Box2().setFromPoints(path.map(p => new THREE.Vector2(p.x, p.z))).expandByScalar(1);
+    outlines.set(path, box);
+  }
+  return box;
+}
+
+function whereTheyCross(a: RoutedRoad, b: RoutedRoad, boxB: THREE.Box2): Meeting[] {
+  // Sharing an endpoint means one carries on from the other there, not that
+  // they cross.
+  const joints = [a.fromId, a.toId].flatMap((id, end) => {
+    if (id !== b.fromId && id !== b.toId) return [];
+    const p = a.path[end === 0 ? 0 : a.path.length - 1];
+    return [new THREE.Vector2(p.x, p.z)];
+  });
+  const hits: Meeting[] = [];
+
+  for (let s = 0; s < a.path.length - 1; s++) {
+    const a1 = new THREE.Vector2(a.path[s].x, a.path[s].z);
+    const a2 = new THREE.Vector2(a.path[s + 1].x, a.path[s + 1].z);
+    if (Math.max(a1.x, a2.x) < boxB.min.x || Math.min(a1.x, a2.x) > boxB.max.x ||
+      Math.max(a1.y, a2.y) < boxB.min.y || Math.min(a1.y, a2.y) > boxB.max.y) continue;
+
+    // A metre more than the piece itself, for the grace segmentIntersection allows.
+    const [west, east] = [Math.min(a1.x, a2.x) - 1, Math.max(a1.x, a2.x) + 1];
+    const [north, south] = [Math.min(a1.y, a2.y) - 1, Math.max(a1.y, a2.y) + 1];
+    for (let t = 0; t < b.path.length - 1; t++) {
+      // Nearly every piece is somewhere else; say so before measuring.
+      const [p, q] = [b.path[t], b.path[t + 1]];
+      if (Math.max(p.x, q.x) < west || Math.min(p.x, q.x) > east ||
+        Math.max(p.z, q.z) < north || Math.min(p.z, q.z) > south) continue;
+      const b1 = new THREE.Vector2(b.path[t].x, b.path[t].z);
+      const b2 = new THREE.Vector2(b.path[t + 1].x, b.path[t + 1].z);
+
+      const point = segmentIntersection(a1, a2, b1, b2);
+      // One found again on the next piece along, or two streets weaving over
+      // each other, is one junction.
+      if (!point || [...joints, ...hits.map(h => h.hit)].some(p => p.distanceTo(point) < JUNCTION_SPACING)) continue;
+      hits.push({
+        hit: point,
+        sin: Math.abs(a2.clone().sub(a1).normalize().cross(b2.clone().sub(b1).normalize()))
+      });
+    }
+  }
+  return hits;
+}
+
 /**
  * Find every place two roads cross mid-span.
  *
@@ -220,8 +275,7 @@ export function findCrossings(
   // Most pairs of streets are nowhere near each other, and saying so from their
   // outlines is far cheaper than trying every piece of one against the other.
   // A metre wider than the street, for the grace segmentIntersection allows.
-  const boxes = roads.map(r => new THREE.Box2()
-    .setFromPoints(r.path.map(p => new THREE.Vector2(p.x, p.z))).expandByScalar(1));
+  const boxes = roads.map(r => boxRound(r.path));
 
   const filed = new Grid<number>(100);
   boxes.forEach(({ min, max }, i) => filed.add(i, min.x, min.y, max.x, max.y));
@@ -241,42 +295,11 @@ export function findCrossings(
 
       const a = primary;
       const b = secondary;
-      // Sharing an endpoint means one carries on from the other there, not that
-      // they cross.
-      const joints = [a.fromId, a.toId].flatMap((id, end) => {
-        if (id !== b.fromId && id !== b.toId) return [];
-        const p = a.path[end === 0 ? 0 : a.path.length - 1];
-        return [new THREE.Vector2(p.x, p.z)];
-      });
-      const hits: Array<{ hit: THREE.Vector2; sin: number }> = [];
-
-      for (let s = 0; s < a.path.length - 1; s++) {
-        const a1 = new THREE.Vector2(a.path[s].x, a.path[s].z);
-        const a2 = new THREE.Vector2(a.path[s + 1].x, a.path[s + 1].z);
-        if (Math.max(a1.x, a2.x) < boxB.min.x || Math.min(a1.x, a2.x) > boxB.max.x ||
-          Math.max(a1.y, a2.y) < boxB.min.y || Math.min(a1.y, a2.y) > boxB.max.y) continue;
-
-        // A metre more than the piece itself, for the grace segmentIntersection allows.
-        const [west, east] = [Math.min(a1.x, a2.x) - 1, Math.max(a1.x, a2.x) + 1];
-        const [north, south] = [Math.min(a1.y, a2.y) - 1, Math.max(a1.y, a2.y) + 1];
-        for (let t = 0; t < b.path.length - 1; t++) {
-          // Nearly every piece is somewhere else; say so before measuring.
-          const [p, q] = [b.path[t], b.path[t + 1]];
-          if (Math.max(p.x, q.x) < west || Math.min(p.x, q.x) > east ||
-            Math.max(p.z, q.z) < north || Math.min(p.z, q.z) > south) continue;
-          const b1 = new THREE.Vector2(b.path[t].x, b.path[t].z);
-          const b2 = new THREE.Vector2(b.path[t + 1].x, b.path[t + 1].z);
-
-          const point = segmentIntersection(a1, a2, b1, b2);
-          // One found again on the next piece along, or two streets weaving over
-          // each other, is one junction.
-          if (!point || [...joints, ...hits.map(h => h.hit)].some(p => p.distanceTo(point) < JUNCTION_SPACING)) continue;
-          hits.push({
-            hit: point,
-            sin: Math.abs(a2.clone().sub(a1).normalize().cross(b2.clone().sub(b1).normalize()))
-          });
-        }
-      }
+      // The same two lines as last time meet in the same places.
+      let known = meetings.get(a.path);
+      if (!known) meetings.set(a.path, known = new WeakMap());
+      let hits = known.get(b.path);
+      if (!hits) known.set(b.path, hits = whereTheyCross(a, b, boxB));
 
       for (const [nth, { hit, sin }] of hits.entries()) {
         const key = crossingKey(a.road.id, b.road.id, nth + 1);
@@ -313,7 +336,7 @@ export function findCrossings(
           style,
           overId,
           underId,
-          point: hit,
+          point: hit.clone(),
           // Measured from the ground at the crossing, not from sea level.
           deckY: elevationAt(hit.x, hit.y) + ROAD_SURFACE_Y + BRIDGE_CLEARANCE,
           width: ROAD_WIDTH[carrier.road.type],

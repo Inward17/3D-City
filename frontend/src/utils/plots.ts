@@ -5,7 +5,7 @@ import { distanceToFootprint, footprintCorners, footprintOf, KeepOut, MIN_BUILDI
 import { roundaboutRadii } from './roadCrossings';
 import type { RoadNetwork } from './roadNetwork';
 import { Box, boxOf, Grid, toBox } from './grid';
-import { keepOutGrid, nearestOnStreet, PlanPoint, roadsNear, streetKeepOuts } from './streets';
+import { keepOutGrid, keptByStreets, nearestOnStreet, PlanPoint, roadsNear, streetKeepOuts } from './streets';
 
 /**
  * Blocks and plots: the land the streets leave, and how it divides.
@@ -241,7 +241,12 @@ export function blocksOf(roads: Array<Pick<Road, 'path' | 'type'>>): Corner[][] 
 
   // ponytail: a dead end is cut right across its block, so the strip past its
   // turning head belongs to nobody. Stop the cut at the head if that shows.
-  return spurs.reduce((all, { from, to, half }) => all.flatMap(block => {
+  const cuts = new Grid<(typeof spurs)[number]>(60);
+  for (const spur of spurs) {
+    const [[x0, z0], [x1, z1]] = [spur.from, spur.to];
+    cuts.add(spur, Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1));
+  }
+  return blocks.flatMap(whole => on(cuts, whole).reduce((all, { from, to, half }) => all.flatMap(block => {
     const box = ringBox(block);
     if (toBox(box, to[0], to[1]) > 0 && toBox(box, (from[0] + to[0]) / 2, (from[1] + to[1]) / 2) > 0) return [block];
     if (!insideRing(block, (from[0] + to[0]) / 2, (from[1] + to[1]) / 2) && !insideRing(block, to[0], to[1])) return [block];
@@ -257,7 +262,7 @@ export function blocksOf(roads: Array<Pick<Road, 'path' | 'type'>>): Corner[][] 
       ...cutRing(block, nx, nz, at - half).below.map(r => along(r, at - half)),
       ...cutRing(block, nx, nz, at + half).above.map(r => along(r, at + half))
     ];
-  }), blocks);
+  }), [whole]));
 }
 
 // --- Plots ---------------------------------------------------------------------
@@ -317,8 +322,14 @@ type Streets = Array<Pick<Road, 'path' | 'type'>>;
 /** The blocks of the last city asked about, and how each was divided for what stood on it. */
 let kept: {
   roads: Streets; rings: string; streets: Grid<KeepOut>;
-  blocks: Array<{ ring: Corner[]; own: Location[]; plots: Plot[] | null }>;
+  /** By outline, with the streets and buildings on or by each. */
+  blocks: Map<string, { ring: Corner[]; near: Streets; own: Location[]; plots: Plot[] | null }>;
 } | null = null;
+
+const on = <T,>(grid: Grid<T>, ring: Corner[]) => {
+  const { x0, z0, x1, z1 } = ringBox(ring);
+  return grid.near(x0, z0, x1, z1);
+};
 
 const sameItems = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((item, i) => item === b[i]);
 
@@ -335,22 +346,26 @@ export function plotsOf(
 ): Plot[] {
   const key = JSON.stringify(rings);
   if (!kept || kept.rings !== key || !sameItems(kept.roads, roads)) {
+    const before = kept?.blocks;
+    const lines = new Grid<Streets[number]>(100);
+    for (const road of roads) { const { x0, z0, x1, z1 } = boxOf(road.path); lines.add(road, x0, z0, x1, z1); }
     kept = {
       roads, rings: key,
       // A street that is in a loop of its own inside a block, or strays off its
       // line, still must not run through a plot.
       streets: keepOutGrid(streetKeepOuts(roads)),
-      blocks: landOf(roads, rings).map(ring => ({ ring, own: [], plots: null }))
+      blocks: new Map(landOf(roads, rings).map(ring => {
+        const outline = JSON.stringify(ring);
+        const near = on(lines, ring);
+        const same = before?.get(outline);
+        return [outline, same && sameItems(same.near, near) ? same : { ring, near, own: [], plots: null }];
+      }))
     };
   }
   const { streets, blocks } = kept;
   const buildings = new Grid<Location>(60);
   for (const l of locations) buildings.add(l, l.position[0], l.position[2]);
-  const on = <T,>(grid: Grid<T>, ring: Corner[]) => {
-    const { x0, z0, x1, z1 } = ringBox(ring);
-    return grid.near(x0, z0, x1, z1);
-  };
-  return blocks.flatMap(block => {
+  return [...blocks.values()].flatMap(block => {
     const own = on(buildings, block.ring).filter(l => insideRing(block.ring, l.position[0], l.position[2]));
     if (!block.plots || !sameItems(block.own, own)) {
       block.own = own;
@@ -385,7 +400,12 @@ export type Turn = 0 | 1 | 2 | 3;
 /**
  * Which way a building faces: its nearest street, through the nearest wall.
  */
-export function facing(location: Location, roads: Array<Pick<Road, 'path'>>): Turn {
+export const facing = (location: Location, roads: Array<Pick<Road, 'path'>>): Turn => faced(location, roads).value;
+
+/** As facing for the same streets, worked out again only for a building by one that changed. */
+export const facingBy = keptByStreets(faced);
+
+function faced(location: Location, roads: Array<Pick<Road, 'path'>>): { value: Turn; reach: number } {
   const box = footprintOf(location);
   const [x, , z] = location.position;
   let best = Infinity;
@@ -405,7 +425,7 @@ export function facing(location: Location, roads: Array<Pick<Road, 'path'>>): Tu
     turn = Math.abs(dx) - box.width / 2 > Math.abs(dz) - box.depth / 2
       ? (dx > 0 ? 1 : 3) : (dz > 0 ? 0 : 2);
   }
-  return turn;
+  return { value: turn, reach: within ? half + 60 : Infinity };
 }
 
 /** Degrees to turn a building to stand square to a line, by the shorter way. */

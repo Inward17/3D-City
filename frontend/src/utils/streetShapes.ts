@@ -76,6 +76,8 @@ type Built = ReturnType<typeof streetShapes> & { type: Road['type'] };
 /** How far from a street something can stand and still shape its banks and gaps, metres. */
 const STREET_REACH = 60;
 
+const written = new WeakMap<Location, { text: string; out: number }>();
+
 let kept: { epoch: number; streets: Map<string, { from: string; built: Built }> } = { epoch: NaN, streets: new Map() };
 
 /**
@@ -103,9 +105,13 @@ export function streetsBuilt(
   for (const { point: { x, y }, ...c } of network.crossings) things.add(JSON.stringify([x, y, c]), x, y);
   for (const location of locations) {
     const { position: [x, , z], design, type, id } = location;
-    const { width, depth } = getEffectiveDimensions(location);
-    const out = Math.hypot(width, depth) / 2;
-    things.add(JSON.stringify([id, x, z, type, design]), x - out, z - out, x + out, z + out);
+    let own = written.get(location);
+    if (!own) {
+      const { width, depth } = getEffectiveDimensions(location);
+      written.set(location, own = { text: JSON.stringify([id, x, z, type, design]), out: Math.hypot(width, depth) / 2 });
+    }
+    const { text, out } = own;
+    things.add(text, x - out, z - out, x + out, z + out);
   }
 
   const last = kept.epoch === epoch ? kept.streets : new Map<string, { from: string; built: Built }>();

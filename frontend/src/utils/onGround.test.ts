@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Location, Road } from '../types/city';
 import { onGround } from './onGround';
-import { cityPlots, plotsOf } from './plots';
+import { cityPlots, facing, facingBy, plotsOf } from './plots';
 import { buildRoadNetwork, withBuildings } from './roadNetwork';
 
 const street = (id: string, path: Road['path']): Road => ({ id, path, type: 'secondary', distance: 0 });
@@ -57,5 +57,49 @@ describe('an edit, against laying the city out afresh', () => {
     // Another city in between, so that nothing is kept.
     plotsOf([], []);
     expect(cityPlots(network, next)).toEqual(after);
+  });
+});
+
+describe('street edits one after another', () => {
+  // The same draws every run.
+  let seed = 7;
+  const draw = (below: number) => (seed = (seed * 16807) % 2147483647) % below;
+  const line = (i: number, across: boolean): Road => ({
+    ...street(`${across ? 'h' : 'v'}${i}`, across ? [[-300, i * 90], [300, i * 90]] : [[i * 110, -250], [i * 110, 250]]),
+    type: i === 0 ? 'main' : 'secondary'
+  });
+  const start = [-2, -1, 0, 1, 2].flatMap(i => [line(i, true), line(i, false)]);
+  const buildings = Array.from({ length: 60 }, (_, i) =>
+    shop(`b${i}`, draw(600) - 300, draw(500) - 250, { width: 12, depth: 9 }));
+  const nudge = (r: Road): Road => ({
+    ...r, path: r.path.map(([x, z], i) => (i === 0 ? [x + draw(80) - 40, z + draw(80) - 40] : [x, z]))
+  });
+  const edits: Array<(roads: Road[]) => Road[]> = [
+    roads => { const k = draw(roads.length); return roads.map((r, i) => (i === k ? nudge(r) : r)); },
+    roads => { const k = draw(roads.length); return roads.filter((_, i) => i !== k); },
+    roads => [...roads, nudge({ ...line(0, true), id: `new${draw(1e6)}` })],
+    roads => { const k = draw(roads.length); return roads.map((r, i) => (i === k ? { ...r, type: 'residential' } : r)); },
+    roads => [...roads].reverse()
+  ];
+  // Copies, which nothing kept from before is known by.
+  const all = (roads: Road[], own: Location[]) => {
+    const network = buildRoadNetwork(own, roads, { 'h0~v0': 'roundabout', 'h1~v1': 'bridge' }, ['h2']);
+    const turnOf = facingBy(roads);
+    return { network, plots: cityPlots(network, own), turns: own.map(turnOf) };
+  };
+
+  it('leaves the city just as it would be laid out afresh', () => {
+    let roads = start;
+    all(roads, buildings);
+    for (let step = 0; step < 25; step++) {
+      const before = roads;
+      roads = edits[step % edits.length](roads);
+      const kept = all(roads, buildings);
+      expect(kept.turns).toEqual(buildings.map(b => facing(b, roads)));
+      expect(all(structuredClone(roads), structuredClone(buildings))).toEqual(kept);
+      // Back on the city as it was before the copies, for the next edit to start from.
+      all(before, buildings);
+      all(roads, buildings);
+    }
   });
 });

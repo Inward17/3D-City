@@ -13,9 +13,9 @@ import { Grid } from './grid';
 import { curvesFor } from './irc';
 import { regradeProfile } from './roadGrading';
 import { refine } from './roadGeometry';
-import { distanceToFootprint, footprintGrid, KeepOut, maxDimensionsFor } from './buildingCollision';
+import { distanceToFootprint, footprintGrid, footprintOf, KeepOut, maxDimensionsFor } from './buildingCollision';
 import { getEffectiveDimensions } from './buildingDimensions';
-import { Frontage, frontagesOf, nearestOnStreet, streetKeepOuts, streetLength } from './streets';
+import { Frontage, frontagesOf, furthestStreet, keptByStreets, nearestOnStreet, streetKeepOuts, streetLength } from './streets';
 
 /**
  * The finished road network: every street laid on the ground, levelled with the
@@ -82,6 +82,9 @@ export interface RoadNetwork {
  */
 export const TERRAIN_SAMPLE = 8;
 
+/** Each street as it was last laid on the ground. */
+const laid = new WeakMap<Road['path'], THREE.Vector3[]>();
+
 export function densify(path: THREE.Vector3[], maxSegment = 6): THREE.Vector3[] {
   if (path.length < 2) return path;
 
@@ -135,9 +138,13 @@ export function buildRoadNetwork(
     const plan = densify(
       road.path.map(([x, z]) => new THREE.Vector3(x, 0, z)), TERRAIN_SAMPLE
     );
-    const path = plan.map(p => new THREE.Vector3(
+    let path = plan.map(p => new THREE.Vector3(
       p.x, naturalElevationAt(p.x, p.z) + ROAD_SURFACE_Y, p.z
     ));
+    // The very same line as last time if it runs where it did, for findCrossings to know it by.
+    const before = laid.get(road.path);
+    if (before?.length === path.length && path.every((p, i) => p.equals(before[i]))) path = before;
+    else laid.set(road.path, path);
 
     base.push({
       road, path, fromId: endNode(road.path[0]), toId: endNode(road.path[road.path.length - 1])
@@ -334,6 +341,10 @@ const ACCESS_SETBACK = 20;
 /** And this far from each other, so two never fall on one spot. */
 const ACCESS_SPACING = 5;
 
+const accessBy = keptByStreets((location: Location, streets: Road[]) => (
+  { value: frontagesOf(location, streets)[0], reach: furthestStreet(footprintOf(location)) }
+));
+
 /**
  * Cut the streets into links.
  *
@@ -345,8 +356,9 @@ function linksOf(
 ): Pick<RoadNetwork, 'links' | 'access'> {
   const access = new Map<string, Frontage>();
   const streets = roads.map(r => r.road);
+  const accessOf = accessBy(streets);
   for (const location of locations) {
-    const [nearest] = frontagesOf(location, streets);
+    const nearest = accessOf(location);
     if (nearest) access.set(location.id, nearest);
   }
 

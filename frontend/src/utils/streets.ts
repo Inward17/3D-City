@@ -1,7 +1,7 @@
 import type { Location, Road } from '../types/city';
 import { corridorSection } from './corridor';
-import { distanceToFootprint, footprintOf, KeepOut } from './buildingCollision';
-import { boxOf, Grid, toBox } from './grid';
+import { distanceToFootprint, Footprint, footprintOf, KeepOut } from './buildingCollision';
+import { Box, boxOf, Grid, toBox } from './grid';
 
 /**
  * Streets in plan: their length, what fronts them, and the land they take.
@@ -96,16 +96,60 @@ export function roadsNear<R extends Pick<Road, 'path'>>(roads: R[], x: number, z
   return grid.around(x, z, reach);
 }
 
+/** How far from a building's middle a street it fronts can be. */
+export const furthestStreet = ({ width, depth }: Footprint) => ACCESS_REACH + Math.hypot(width, depth) / 2;
+
 /** Every street a building fronts, nearest first. A corner plot has two. */
 export function frontagesOf(location: Location, roads: Road[]): Frontage[] {
   const box = footprintOf(location);
   const [x, , z] = location.position;
-  const furthest = ACCESS_REACH + Math.hypot(box.width, box.depth) / 2;
+  const furthest = furthestStreet(box);
   return roadsNear(roads, x, z, furthest)
     .filter(road => toBox(boxOf(road.path), x, z) <= furthest)
     .map(road => ({ roadId: road.id, ...nearestOnStreet(road.path, x, z) }))
     .filter(f => distanceToFootprint(f.x, f.z, box) <= ACCESS_REACH)
     .sort((a, b) => a.distance - b.distance);
+}
+
+/**
+ * Work out something for each building from the streets near it, and keep the
+ * answer until one of those streets changes.
+ *
+ * @param work the answer, and how far from the building's middle a street can be and still alter it
+ */
+export function keptByStreets<R extends Pick<Road, 'path'>, T>(
+  work: (location: Location, roads: R[]) => { value: T; reach: number }
+): (roads: R[]) => (location: Location) => T {
+  let last: R[] = [];
+  let kept = new WeakMap<Location, { value: T; reach: number; edits: number }>();
+  /** Where each edit since then added or took away a street. */
+  let edits: Box[][] = [];
+
+  return roads => {
+    if (roads !== last) {
+      const [before, now] = [new Set(last), new Set(roads)];
+      const changed = [...last.filter(r => !now.has(r)), ...roads.filter(r => !before.has(r))];
+      // Of two streets just as near, the first listed counts, so the order has to be the same too.
+      const others = last.filter(r => now.has(r));
+      const inOrder = roads.filter(r => before.has(r)).every((r, i) => r === others[i]);
+      if (inOrder && changed.length < 100 && edits.length < 1000) edits.push(changed.map(r => boxOf(r.path)));
+      else [kept, edits] = [new WeakMap(), []];
+      last = roads;
+    }
+    return location => {
+      // Asked by something still drawing an older city.
+      if (roads !== last) return work(location, roads).value;
+      const [x, , z] = location.position;
+      const had = kept.get(location);
+      if (had && edits.slice(had.edits).every(boxes => boxes.every(b => toBox(b, x, z) > had.reach))) {
+        had.edits = edits.length;
+        return had.value;
+      }
+      const answer = work(location, roads);
+      kept.set(location, { ...answer, edits: edits.length });
+      return answer.value;
+    };
+  };
 }
 
 /**
