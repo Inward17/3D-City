@@ -3,6 +3,8 @@ import type { Road } from '../types/city';
 import { nearestCentre } from './corridor';
 import { editProblem, planCrossings, streetProblem } from './drawStreet';
 import { carryStyles, cornersOf, reshapeStreet, roundCorners, splitStreet } from './editStreet';
+import { tightestBend } from './irc';
+import { at } from './testStreets';
 import { crossingKey } from './roadCrossings';
 import { buildRoadNetwork } from './roadNetwork';
 import { nearestOnStreet, PlanPoint, streetLength } from './streets';
@@ -20,6 +22,19 @@ describe('a bend', () => {
     expect(arc.length).toBeGreaterThan(8);
     // Same distance from its centre all the way round, inside the corner.
     for (const [x, z] of arc) expect(Math.hypot(x, z - 100)).toBeCloseTo(100, 6);
+  });
+
+  it('goes tighter round a building the wide arc would hit, and is flagged for it', () => {
+    const corners: PlanPoint[] = [[-300, 0], [0, 0], [0, 300]];
+    const wide = roundCorners(corners, 'main').path;
+    const middle = wide[Math.floor(wide.length / 2)];
+    const shop = at('shop', ...middle, { design: { width: 8, depth: 8 } });
+    expect(streetProblem(corners, 'main', [shop], [])).toBeNull();
+    const { path } = roundCorners(corners, 'main', [shop]);
+    expect(nearestOnStreet(path, ...middle).distance).toBeGreaterThan(5);
+    expect(tightestBend(path).radius).toBeLessThan(tightestBend(wide).radius);
+    // On the corner itself there is no way round.
+    expect(streetProblem(corners, 'main', [at('tower', -100, 0)], [])).toMatch(/tower is in the way/);
   });
 
   it('is refused with no room for it, or doubling back', () => {

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useProjectStore } from '../../../store/projectStore';
 import type { Project } from '../../../store/projectStore';
-import { localRepo } from '../../../lib/localRepo';
+import { localRepo, onOtherTab } from '../../../lib/localRepo';
 import { projectDetails, readPlanFile } from '../../../lib/planFile';
 import { savePlanFile } from '../../../lib/savePlanFile';
 
@@ -29,6 +29,16 @@ export function useDashboard() {
     fetchProjects()
       .catch(() => setError('Your projects could not be read. Reload the page to try again.'))
       .finally(() => setReady(true));
+  }, [fetchProjects]);
+
+  // Made, renamed or deleted in another tab. Once things settle: every edit there says so.
+  useEffect(() => {
+    let soon: ReturnType<typeof setTimeout>;
+    const stop = onOtherTab(() => {
+      clearTimeout(soon);
+      soon = setTimeout(() => void fetchProjects().catch(() => {}), 500);
+    });
+    return () => { stop(); clearTimeout(soon); };
   }, [fetchProjects]);
 
   useEffect(() => {

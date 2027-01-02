@@ -13,6 +13,7 @@ in and whether or not each remembers.
 """
 
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -36,7 +37,7 @@ def pytest_collection_modifyitems(config, items):
     Tests marked `network` use public services that are slow, shared and
     sometimes down, so they run only when asked for: pytest -m network
     """
-    if config.option.markexpr:
+    if re.search(r"(?<!not )\bnetwork\b", config.option.markexpr):
         return
     skip = pytest.mark.skip(reason="needs the network; run with -m network")
     for item in items:

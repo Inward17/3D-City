@@ -51,8 +51,9 @@ export function ScenarioPanel() {
   const gradedRoads = useCityStore(s => s.gradedRoads);
   const projectId = useCityStore(s => s.currentProjectId);
   const weather = useCityStore(s => s.weather);
-  const timeOfDay = useCityStore(s => s.timeOfDay);
+  const hour = useCityStore(s => Math.floor(s.timeOfDay));
   const trafficRate = useCityStore(s => s.trafficRate);
+  const comments = useCityStore(s => s.comments);
   const project = useProjectStore(s => s.projects.find(p => p.id === projectId));
   const replaceCity = useProjectStore(s => s.replaceCity);
   const createProjectWith = useProjectStore(s => s.createProjectWith);
@@ -78,17 +79,17 @@ export function ScenarioPanel() {
   */
   const changes = useMemo<Change[]>(() => {
     if (!baseline) return [];
-    const at = { hour: Math.floor(timeOfDay), weather, trafficRate };
+    const at = { hour, weather, trafficRate };
     const { city } = baseline;
     return compareScenarios(
       summarise(city.locations, city.roads, { ...at, crossingStyles: city.crossingStyles, gradedRoads: city.gradedRoads }),
       summarise(locations, roads, { ...at, crossingStyles, gradedRoads })
     ).filter(change => change.delta !== 0);
-  }, [baseline, locations, roads, timeOfDay, weather, trafficRate, crossingStyles, gradedRoads]);
+  }, [baseline, locations, roads, hour, weather, trafficRate, crossingStyles, gradedRoads]);
 
   if (!projectId || !project) return null;
 
-  const city: StoredCity = { locations, roads, crossingStyles, gradedRoads };
+  const city: StoredCity = { locations, roads, crossingStyles, gradedRoads, comments };
 
   const run = async (busy: string, work: () => Promise<string>) => {
     setConfirming(null);
@@ -154,7 +155,7 @@ export function ScenarioPanel() {
     <section className="panel w-full shrink-0 p-3.5" aria-label="Versions">
       <h3 className="panel-heading mb-2.5">Versions</h3>
 
-      <form className="flex gap-1.5" onSubmit={e => { e.preventDefault(); void onSave(); }}>
+      <form className="relative flex gap-1.5" onSubmit={e => { e.preventDefault(); void onSave(); }}>
         <label htmlFor="version-name" className="sr-only">Version name</label>
         <input
           id="version-name" value={name} onChange={e => setName(e.target.value)} maxLength={60}

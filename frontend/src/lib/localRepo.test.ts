@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { incompatibility, localRepo, STORAGE_KEY } from './localRepo';
+import { incompatibility, localRepo, STORAGE_KEY, unreadLeftovers } from './localRepo';
 import { cityPlanningData } from '../data/cityPlanningData';
 
 const across: Array<[number, number]> = [[-500, 400], [-500, 700]];
@@ -220,6 +220,15 @@ describe('storage resilience', () => {
   it('recovers from corrupted storage instead of throwing', async () => {
     localStorage.setItem(STORAGE_KEY, '{not valid json');
     await expect(localRepo.listProjects()).resolves.toEqual([]);
+    expect(unreadLeftovers()).toBe('{not valid json');
+  });
+
+  it('puts in a building whose first save failed, with its next change', async () => {
+    const project = await makeProject(['commercial']);
+    const missed = { id: 'm', name: 'M', type: 'Shop' as const, position: [0, 0, 0] as [number, number, number], description: '' };
+    await localRepo.updateLocation(project.id, 'm', { design: { floors: 3 } }, missed);
+    const { locations } = await localRepo.getCityData(project.id);
+    expect(locations.find(l => l.id === 'm')).toEqual({ ...missed, design: { floors: 3 } });
   });
 
   it('keeps edits made at the same moment', async () => {
@@ -256,6 +265,28 @@ describe('projects from before IndexedDB', () => {
     expect((await localRepo.ensureSectorLocations('old', 'planning', ['commercial'])).locations).toHaveLength(1);
     await localRepo.deleteProject('old');
     expect(await localRepo.listProjects()).toEqual([]);
+  });
+
+  it('come over whole with their comments, and give back the room they took', async () => {
+    const note = { id: '1', author: 'You', content: 'Hi', timestamp: '2026-01-01T00:00:00.000Z', type: 'note' };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      projects: [{ ...details, id: 'old', name: 'Old' }], locations: { old: [building] }, roads: { old: [road] }
+    }));
+    localStorage.setItem('comments-l', JSON.stringify([note]));
+    localStorage.setItem('theme', 'dark');
+    expect((await localRepo.getCity('old')).comments).toEqual({ l: [note] });
+    expect(Object.keys(localStorage)).toEqual(['theme']);
+  });
+
+  it('come over even when parts of them are damaged', async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      projects: [{ ...details, id: 'a', name: 'A' }, { ...details, id: 'b', name: 'B' }, null],
+      versions: { a: [{ name: 'no id' }, { id: 'v', name: 'V', savedAt: '2026-01-02', city: { locations: [], roads: [] } }], b: { not: 'a list' } }
+    }));
+    expect((await localRepo.listProjects()).map(p => p.id).sort()).toEqual(['a', 'b']);
+    expect((await localRepo.listVersions('a')).map(v => v.id)).toEqual(['v']);
+    // Kept, as not all of it came.
+    expect(unreadLeftovers()).not.toBeNull();
   });
 
   it('come over without what older versions did not record', async () => {

@@ -10,6 +10,7 @@ import { crossingKey, CrossingStyle } from './roadCrossings';
 import { gradeOf, MAX_ROAD_GRADE } from './terrain';
 import { FREE_FLOW_SPEED } from './scale';
 import { frontagesOf } from './streets';
+import { PEOPLE_PER_CAR } from './trafficDemand';
 import { at, link } from './testStreets';
 
 /**
@@ -358,7 +359,7 @@ describe('assignCity on a real layout', () => {
     const network = buildRoadNetwork(
       cityPlanningData.locations, cityPlanningData.roads, {}
     );
-    const result = assignCity(network, cityPlanningData.locations, 9, 40);
+    const result = assignCity(network, cityPlanningData.locations, 9, PEOPLE_PER_CAR);
 
     expect(result.relativeGap).toBeLessThanOrEqual(CONVERGENCE_GAP);
 
@@ -372,8 +373,8 @@ describe('assignCity on a real layout', () => {
     const network = buildRoadNetwork(
       cityPlanningData.locations, cityPlanningData.roads, {}
     );
-    const morning = demandForHour(network, cityPlanningData.locations, 9, 40);
-    const night = demandForHour(network, cityPlanningData.locations, 3, 40);
+    const morning = demandForHour(network, cityPlanningData.locations, 9, PEOPLE_PER_CAR);
+    const night = demandForHour(network, cityPlanningData.locations, 3, PEOPLE_PER_CAR);
 
     const total = (d: Demand[]) => d.reduce((sum, x) => sum + x.flow, 0);
     expect(total(morning)).toBeGreaterThan(total(night));
@@ -482,7 +483,7 @@ describe('the shipped layouts are networks, not stars', () => {
     const network = buildRoadNetwork(
       cityPlanningData.locations, cityPlanningData.roads, {}
     );
-    const assignment = assignCity(network, cityPlanningData.locations, 9, 40);
+    const assignment = assignCity(network, cityPlanningData.locations, 9, PEOPLE_PER_CAR);
 
     // Library to Hospital sit on opposite sides of City Hall. The orbital is
     // the direct way round; through the centre is a detour.
@@ -496,7 +497,7 @@ describe('the shipped layouts are networks, not stars', () => {
     const network = buildRoadNetwork(
       cityPlanningData.locations, cityPlanningData.roads, {}
     );
-    const assignment = assignCity(network, cityPlanningData.locations, 9, 40);
+    const assignment = assignCity(network, cityPlanningData.locations, 9, PEOPLE_PER_CAR);
 
     const throughHub = assignment.links
       .filter(l => l.from === 'gov1' || l.to === 'gov1')

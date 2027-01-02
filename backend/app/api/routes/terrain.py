@@ -8,6 +8,8 @@ downloads the grid once and samples it locally forever after.
 
 from __future__ import annotations
 
+import threading
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -30,6 +32,11 @@ router = APIRouter()
 #: between ground samples. 401 rather than 400 so the spacing divides evenly
 #: and the centre of the site lands exactly on a sample.
 DEFAULT_SIZE = 401
+#: The source has a height every 18 m or so; more samples only take memory.
+MAX_SIZE = 1025
+
+#: One at a time: joining a big site's tiles takes a few hundred MB.
+_building = threading.Lock()
 
 
 class IngestResponse(BaseModel):
@@ -37,17 +44,25 @@ class IngestResponse(BaseModel):
     status: str
 
 
+def _require_scenario(session: Session, scenario_id: str) -> Scenario:
+    scenario = session.get(Scenario, scenario_id)
+    if scenario is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "scenario not found")
+    return scenario
+
+
 @router.post("/{scenario_id}/terrain/ingest", response_model=IngestResponse)
 def ingest_terrain(
     scenario_id: ScenarioId,
-    size: int = Query(DEFAULT_SIZE, ge=2, le=2049),
+    size: int = Query(DEFAULT_SIZE, ge=2, le=MAX_SIZE),
     force: bool = False,
     session: Session = Depends(get_session),
 ):
     """Fetch real elevation for a scenario's site and store it as a heightfield."""
-    scenario = session.get(Scenario, scenario_id)
-    if scenario is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "scenario not found")
+    scenario = _require_scenario(session, scenario_id)
+
+    # Read now: the job runs after this request, and its session, are over.
+    site = (scenario.center_lat, scenario.center_lng, scenario.extent_m)
 
     payload = {
         "scenario": scenario_id,
@@ -59,20 +74,16 @@ def ingest_terrain(
     }
 
     def run(ctx: jobs.JobContext) -> dict:
-        heights, meta = hf.build_heightfield(
-            center_lat=scenario.center_lat,
-            center_lng=scenario.center_lng,
-            extent_m=scenario.extent_m,
-            size=size,
-            zoom=settings.TERRAIN_ZOOM,
-            fetch=fetch_tile,
-            progress=ctx.progress,
-        )
-        # Deleted meanwhile: its file would never be cleared away.
-        with SessionLocal() as check:
-            if check.get(Scenario, scenario_id) is None:
-                raise RuntimeError("scenario disappeared while its ground was being read")
-        hf.save(settings.DATA_DIR, scenario_id, heights, meta)
+        with _building:
+            heights, meta = hf.build_heightfield(
+                *site, size=size, zoom=settings.TERRAIN_ZOOM, fetch=fetch_tile, progress=ctx.progress
+            )
+
+        def still_there() -> bool:
+            with SessionLocal() as check:
+                return check.get(Scenario, scenario_id) is not None
+
+        hf.save(settings.DATA_DIR, scenario_id, heights, meta, still_wanted=still_there)
         return {
             "min_elevation": meta.min_elevation,
             "max_elevation": meta.max_elevation,
@@ -87,13 +98,14 @@ def ingest_terrain(
 
 
 @router.get("/{scenario_id}/terrain/meta")
-def terrain_meta(scenario_id: ScenarioId):
+def terrain_meta(scenario_id: ScenarioId, session: Session = Depends(get_session)):
     """
     Grid description: where it is, how big, how coarse, and how much relief.
 
     Fetched before the binary so a client knows how to interpret the bytes —
     and so it can tell the user whether the detail is measured or interpolated.
     """
+    _require_scenario(session, scenario_id)
     meta = hf.load_meta(settings.DATA_DIR, scenario_id)
     if meta is None:
         raise HTTPException(
@@ -107,7 +119,7 @@ def terrain_meta(scenario_id: ScenarioId):
 
 
 @router.get("/{scenario_id}/terrain/heightfield")
-def terrain_heightfield(scenario_id: ScenarioId):
+def terrain_heightfield(scenario_id: ScenarioId, session: Session = Depends(get_session)):
     """
     The grid itself: `size * size` little-endian float32 metres, row-major.
 
@@ -115,6 +127,7 @@ def terrain_heightfield(scenario_id: ScenarioId):
     +X east / -Z north convention, so the client can index it without
     transposing.
     """
+    _require_scenario(session, scenario_id)
     binary_path, _ = hf.paths_for(settings.DATA_DIR, scenario_id)
     if not binary_path.exists():
         raise HTTPException(

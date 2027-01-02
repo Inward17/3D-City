@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from app.core.config import settings
 from app.db.relational import init_relational_db
 from app.core.guard import RequestGuard
-from app.services import jobs as job_service
+from app.services import assistant as assistant_service, jobs as job_service
 from app.api.routes import scenarios, jobs as jobs_routes, terrain
 from app.api.routes import osm, assistant
 
@@ -26,6 +26,7 @@ async def lifespan(app: FastAPI):
     # Shutdown
     print("[info] shutting down")
     job_service.shutdown(wait=False)
+    await assistant_service.close()
 
 app = FastAPI(
     title=settings.APP_NAME,

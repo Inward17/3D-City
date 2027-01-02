@@ -24,7 +24,7 @@ import { answer, Answer, Question } from './assignmentWorker';
 /** An assignment, and the network its trips run over. */
 type Routed = Assignment & { network: RoadNetwork };
 
-interface Wanted { network: RoadNetwork; locations: Location[]; hour: number; rate: number; weather: Weather }
+interface Wanted { project: string | null; network: RoadNetwork; locations: Location[]; hour: number; rate: number; weather: Weather }
 
 const NONE: Assignment = { links: [], trips: [], relativeGap: 0, iterations: 0, totalTravelTime: 0 };
 
@@ -33,20 +33,48 @@ let latest: Routed | null = null;
 let wanted: Wanted | null = null;
 /** What the worker is busy with. */
 let asked: { question: Wanted; links: Link[] } | null = null;
+/** What `latest` is the answer to. */
+let settled: Wanted | null = null;
 let worker: Worker | null = null;
 const listeners = new Set<() => void>();
 
-const same = (a: Wanted | null, b: Wanted) => a !== null && a.network === b.network
+const same = (a: Wanted | null, b: Wanted) => a !== null && a.project === b.project && a.network === b.network
   && a.locations === b.locations && a.hour === b.hour && a.rate === b.rate && a.weather === b.weather;
 
-function settle({ demand, solution }: Answer) {
+/** One project's traffic is never shown in another. */
+useCityStore.subscribe((now, before) => {
+  if (now.currentProjectId === before.currentProjectId || !latest) return;
+  latest = null;
+  listeners.forEach(tell => tell());
+});
+
+/** @param worked the answer, or null if none could be found: what is on screen stays. */
+function settle(worked: Answer | null) {
   if (!asked) return;
   const { question, links } = asked;
   asked = null;
-  latest = { ...describe(links, demand, solution), network: question.network };
-  listeners.forEach(tell => tell());
+  if (worked && question.project === useCityStore.getState().currentProjectId) {
+    latest = { ...describe(links, worked.demand, worked.solution), network: question.network };
+    settled = question;
+    listeners.forEach(tell => tell());
+  }
   // The city moved on while this was being worked out.
   if (wanted && !same(question, wanted)) ask(wanted);
+}
+
+/** Without a worker. One that fails must not leave the next question waiting for it. */
+function answerHere(message: Question): Answer | null {
+  try {
+    return answer(message);
+  } catch (error) {
+    console.error('The traffic could not be worked out:', error);
+    return null;
+  }
+}
+
+/** The traffic on screen, if it is that of this city in these conditions. */
+export function trafficFor(city: Omit<Wanted, 'project'>): Routed | null {
+  return latest && same(settled, { ...city, project: useCityStore.getState().currentProjectId }) ? latest : null;
 }
 
 function ask(question: Wanted) {
@@ -59,7 +87,7 @@ function ask(question: Wanted) {
   };
   asked = { question, links };
   if (typeof Worker === 'undefined') {
-    settle(answer(message));
+    settle(answerHere(message));
     return;
   }
   if (!worker) {
@@ -70,7 +98,7 @@ function ask(question: Wanted) {
   worker.onerror = worker.onmessageerror = () => {
     worker?.terminate();
     worker = null;
-    settle(answer(message));
+    settle(answerHere(message));
   };
   worker.postMessage(message);
 }
@@ -90,11 +118,12 @@ export function useAssignment(locations: Location[], roads: Road[]): Routed {
   const hour = useCityStore(s => Math.floor(s.timeOfDay));
   const rate = useCityStore(s => s.trafficRate);
   const weather = useCityStore(s => s.weather);
+  const project = useCityStore(s => s.currentProjectId);
 
   useEffect(() => {
-    const question = { network, locations, hour, rate, weather };
+    const question = { project, network, locations, hour, rate, weather };
     if (!same(wanted, question)) ask(question);
-  }, [network, locations, hour, rate, weather]);
+  }, [project, network, locations, hour, rate, weather]);
 
   return useSyncExternalStore(subscribe, () => latest) ?? nothingYet(network);
 }

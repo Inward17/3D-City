@@ -65,6 +65,7 @@ class TestScenarios:
         base = make(http)
         fork = http.post(f"{SCENARIOS}/{base}/fork").json()["id"]
         binary, meta = hf.paths_for(settings.DATA_DIR, base)
+        binary.parent.mkdir(parents=True, exist_ok=True)
         binary.write_bytes(b"x")
         meta.write_text("{}")
         http.delete(f"{SCENARIOS}/{base}")
@@ -190,3 +191,19 @@ class TestAssistant:
         monkeypatch.setattr(assistant, "MAX_TURNS_PER_MINUTE", 1)
         assert self.ask(http, "hi").status_code == 504
         assert self.ask(http, "hi").status_code == 429
+
+
+def test_ground_is_not_written_for_a_scenario_deleted_meanwhile(tmp_path):
+
+    with pytest.raises(RuntimeError):
+        hf.save(tmp_path, "gone", np.zeros((2, 2)), None, still_wanted=lambda: False)
+    assert list(tmp_path.rglob("*")) == []
+
+
+def test_a_known_area_does_not_wait_for_somebody_elses_question(monkeypatch):
+
+    monkeypatch.setattr(overpass, "_ask", lambda *_: [{"id": 1}])
+    overpass.fetch(18.5, 73.8, 500)
+    with overpass._asking:
+        # Would wait for ever if it queued.
+        assert overpass.fetch(18.5, 73.8, 500) == [{"id": 1}]

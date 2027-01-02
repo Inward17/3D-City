@@ -26,7 +26,7 @@ import { useWater } from '../hooks/useWater';
 import { TerrainPanel } from './TerrainPanel';
 import { ScenarioPanel } from './ScenarioPanel';
 import { useShallow } from 'zustand/react/shallow';
-import { notSaved, useCityStore } from '../store/cityStore';
+import { notRead, notSaved, useCityStore } from '../store/cityStore';
 import { savePlanFile } from '../lib/savePlanFile';
 import { ErrorBoundary } from './ErrorBoundary';
 import { onOtherTab } from '../lib/localRepo';
@@ -98,13 +98,14 @@ export function CityViewer() {
 
   // Initial data fetching
   useEffect(() => {
-    fetchProjects().catch(error => console.error('Projects could not be read:', error)).finally(() => setLooked(true));
-  }, [fetchProjects]);
+    setLooked(false);
+    fetchProjects(id).catch(error => console.error('Projects could not be read:', error)).finally(() => setLooked(true));
+  }, [fetchProjects, id]);
 
   // Changed in another tab: read it again, or the next change made here would
   // put back what this tab remembers.
   useEffect(() => onOtherTab(changed => {
-    if (changed === id) fetchProjects().catch(notSaved);
+    if (changed === id) fetchProjects(id).catch(notRead);
   }), [id, fetchProjects]);
 
   // Refetch when the sector selection changes too: newly activated sectors need
@@ -201,8 +202,8 @@ export function CityViewer() {
   };
 
   const exportPlan = () => {
-    const { locations, roads, crossingStyles, gradedRoads } = useCityStore.getState();
-    savePlanFile(project, { locations, roads, crossingStyles, gradedRoads });
+    const { locations, roads, crossingStyles, gradedRoads, comments } = useCityStore.getState();
+    savePlanFile(project, { locations, roads, crossingStyles, gradedRoads, comments });
   };
 
   return (
@@ -475,7 +476,6 @@ export function CityViewer() {
       {showComments && commentsLocationId && selectedLocation && (
         <LocationComments
           key={commentsLocationId}
-          projectId={project.id}
           locationId={commentsLocationId}
           locationName={selectedLocation.name}
           onClose={() => {

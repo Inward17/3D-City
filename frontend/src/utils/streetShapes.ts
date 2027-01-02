@@ -1,5 +1,6 @@
 import { Location, Road } from '../types/city';
 import { corridorSection } from './corridor';
+import { getEffectiveDimensions } from './buildingDimensions';
 import { boxOf, Grid } from './grid';
 import { structureSpans } from './roadCrossings';
 import { createCentreLine, createEmbankment, createRoadRibbon, createSideRibbon } from './roadGeometry';
@@ -100,7 +101,12 @@ export function streetsBuilt(
     return [w, n, e, s] as const;
   });
   for (const { point: { x, y }, ...c } of network.crossings) things.add(JSON.stringify([x, y, c]), x, y);
-  for (const { position: [x, , z], design, type, id } of locations) things.add(JSON.stringify([id, x, z, type, design]), x, z);
+  for (const location of locations) {
+    const { position: [x, , z], design, type, id } = location;
+    const { width, depth } = getEffectiveDimensions(location);
+    const out = Math.hypot(width, depth) / 2;
+    things.add(JSON.stringify([id, x, z, type, design]), x - out, z - out, x + out, z + out);
+  }
 
   const last = kept.epoch === epoch ? kept.streets : new Map<string, { from: string; built: Built }>();
   const from = roads.map((entry, i) =>

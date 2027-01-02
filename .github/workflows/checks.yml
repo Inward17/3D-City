@@ -33,6 +33,7 @@ jobs:
       - run: npm run lint -- --max-warnings 0
       - run: npm test
       - run: npm run build
+      - run: npm run size
 
   backend:
     runs-on: ubuntu-latest

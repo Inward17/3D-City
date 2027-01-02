@@ -1,9 +1,9 @@
-import type { Road } from '../types/city';
+import type { Location, Road } from '../types/city';
 import { corridorSection } from './corridor';
 import { planCrossings } from './drawStreet';
 import { bendRadius } from './irc';
 import { BRIDGE_RAMP, CrossingStyle } from './roadCrossings';
-import { nearestOnStreet, PlanPoint, simplify, streetLength } from './streets';
+import { buildingOn, nearestOnStreet, PlanPoint, simplify, streetKeepOuts, streetLength } from './streets';
 
 /** Changing streets that are already there. Every function returns new ones. */
 
@@ -20,11 +20,29 @@ const GENTLE = 0.35;
  * backwards. So the inside of every bend keeps clear of the street's own edge.
  *
  * `tight` when some corner has no room for such an arc.
+ *
+ * Bends are as wide as the design speed asks for, and tighter only where a side
+ * is too short for that or a building stands on the line. Such a street can be
+ * built, and its checks say that its bend is below the standard.
  */
-export function roundCorners(corners: PlanPoint[], type: Road['type']): { path: PlanPoint[]; tight: boolean } {
+export function roundCorners(
+  corners: PlanPoint[], type: Road['type'], buildings: Location[] = []
+): { path: PlanPoint[]; tight: boolean } {
+  const least = corridorSection(type).edge + 8;
+  const wanted = Math.max(least, bendRadius(type));
+  const widest = roundedTo(corners, type, wanted);
+  const clear = ({ path }: typeof widest) => !buildingOn(streetKeepOuts([{ path, type }]), buildings);
+  if (corners.length < 3 || buildings.length === 0 || clear(widest)) return widest;
+  for (const share of [0.75, 0.5, 0.25, 0]) {
+    const tighter = roundedTo(corners, type, least + (wanted - least) * share);
+    if (clear(tighter)) return tighter;
+  }
+  return widest;
+}
+
+/** @param wanted radius of every bend that has room for it, metres */
+function roundedTo(corners: PlanPoint[], type: Road['type'], wanted: number): { path: PlanPoint[]; tight: boolean } {
   const { edge } = corridorSection(type);
-  // What the design speed asks for; tighter only where there is no room.
-  const wanted = Math.max(edge + 8, bendRadius(type));
   const path: PlanPoint[] = [corners[0]];
   let tight = false;
 
@@ -75,8 +93,8 @@ export const endsOn = ({ path }: Road, other: Road): boolean =>
 
 const same = (a: PlanPoint, b: PlanPoint) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.5;
 
-const lay = (road: Road, corners: PlanPoint[], type = road.type): Road => {
-  const { path } = roundCorners(corners, type);
+const lay = (road: Road, corners: PlanPoint[], buildings: Location[], type = road.type): Road => {
+  const { path } = roundCorners(corners, type, buildings);
   return { ...road, type, corners, path, distance: Math.round(streetLength(path)) };
 };
 
@@ -86,10 +104,12 @@ const lay = (road: Road, corners: PlanPoint[], type = road.type): Road => {
  *
  * @returns the streets that changed, the edited one first.
  */
-export function reshapeStreet(roads: Road[], id: string, corners: PlanPoint[], type?: Road['type']): Road[] {
+export function reshapeStreet(
+  roads: Road[], id: string, corners: PlanPoint[], type?: Road['type'], buildings: Location[] = []
+): Road[] {
   const old = roads.find(r => r.id === id);
   if (!old) return [];
-  const next = lay(old, corners, type);
+  const next = lay(old, corners, buildings, type);
   const ends = (path: PlanPoint[]) => [path[0], path[path.length - 1]];
   const [oldEnds, newEnds] = [ends(old.path), ends(next.path)];
 
@@ -104,7 +124,7 @@ export function reshapeStreet(roads: Road[], id: string, corners: PlanPoint[], t
     const [from, to] = ends(r.path);
     const [start, finish] = [follow(from), follow(to)];
     if (same(start, from) && same(finish, to)) return [];
-    return [lay(r, [start, ...cornersOf(r).slice(1, -1), finish])];
+    return [lay(r, [start, ...cornersOf(r).slice(1, -1), finish], buildings)];
   });
   return [next, ...followers];
 }

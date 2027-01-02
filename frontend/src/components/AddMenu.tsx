@@ -223,7 +223,7 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
           </div>
           <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
             Click an outlined plot: the building stands at its street front. Anywhere else snaps to a 10 m grid.
-            Right-drag to pan, scroll to zoom.
+            Right-drag to pan, scroll to zoom. Or use the arrow keys, Shift for longer steps, and Enter.
           </p>
         </div>
       )}
@@ -256,7 +256,8 @@ export function AddMenu({ children }: { children?: React.ReactNode }) {
           <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
             {routePoints.length === 0
               ? 'Click the ground where the street starts. Points near a street land on it.'
-              : 'Click each bend, then click the last point again to finish.'}
+              : 'Click each bend, then click the last point again to finish.'}{' '}
+            Arrow keys and Enter work too.
           </p>
 
           {routeProblem && (

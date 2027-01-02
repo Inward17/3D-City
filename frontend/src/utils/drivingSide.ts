@@ -38,6 +38,7 @@ const RIGHT_HAND_EXCEPTIONS: Box[] = [
   { name: 'Afghanistan, west', bounds: [31.0, 60.8, 38.5, 66.3] },
   { name: 'Afghanistan, middle', bounds: [32.0, 66.3, 38.5, 69.3] },
   { name: 'Afghanistan, east', bounds: [34.1, 69.3, 38.5, 71.0] },
+  { name: 'Nimruz', bounds: [30.3, 60.8, 31.0, 62.5] },
   { name: 'Khost', bounds: [33.2, 69.3, 34.1, 70.0] },
   { name: 'Tibet, east', bounds: [28.3, 86.2, 37.1, 92.7] },
   { name: 'Tibet, middle', bounds: [30.5, 81.2, 37.1, 86.2] },
@@ -53,6 +54,10 @@ const RIGHT_HAND_EXCEPTIONS: Box[] = [
   { name: 'Laos and Vietnam, north', bounds: [18.45, 101.3, 23.6, 110.0] },
   { name: 'Laos and Vietnam, middle', bounds: [14.3, 105.5, 18.45, 110.0] },
   { name: 'Cambodia', bounds: [9.5, 102.55, 14.3, 110.0] },
+  { name: 'Ca Mau', bounds: [8.3, 104.4, 9.5, 107.0] },
+  // The Mekong is the border, with a town on each bank.
+  { name: 'Savannakhet', bounds: [16.2, 104.74, 17.0, 105.5] },
+  { name: 'Thakhek', bounds: [17.0, 104.79, 18.45, 105.5] },
   { name: 'Philippines, south', bounds: [4.5, 119.35, 7.5, 127.0] },
   { name: 'Timor-Leste', bounds: [-9.6, 124.0, -8.1, 127.4] },
 
@@ -90,6 +95,8 @@ const LEFT_HAND: Box[] = [
 
   { name: 'India, Pakistan, Nepal, Bhutan, Bangladesh', bounds: [5.0, 61.0, 37.1, 92.7] },
   { name: 'North-east India', bounds: [23.8, 92.7, 28.5, 94.5] },
+  { name: 'Mizoram', bounds: [21.9, 92.7, 23.8, 93.45] },
+  { name: 'Andaman and Nicobar Islands', bounds: [6.5, 92.2, 14.0, 94.0] },
   { name: 'Upper Assam', bounds: [26.6, 94.5, 28.6, 96.5] },
   { name: 'Sri Lanka', bounds: [5.8, 79.5, 10.0, 82.0] },
   { name: 'Maldives', bounds: [-1.0, 72.5, 7.2, 73.8] },

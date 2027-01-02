@@ -126,8 +126,8 @@ export function SectorAnalytics({
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={metrics.sectorData} margin={{ top: 4, right: 4, bottom: 4, left: -12 }}>
                 <CartesianGrid strokeDasharray="2 4" stroke="currentColor" className="text-slate-200 dark:text-slate-800" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'currentColor' }} className="text-slate-400" tickLine={false} axisLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: 'currentColor' }} className="text-slate-400" tickLine={false} axisLine={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'currentColor' }} className="text-slate-500 dark:text-slate-400" tickLine={false} axisLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: 'currentColor' }} className="text-slate-500 dark:text-slate-400" tickLine={false} axisLine={false} />
                 <Tooltip contentStyle={chartTooltip} cursor={{ fill: 'rgb(148 163 184 / 0.12)' }} />
                 <Legend wrapperStyle={{ fontSize: 11 }} />
                 <Bar dataKey="capacity" name="Capacity" fill="#a3aea6" radius={[3, 3, 0, 0]} />
@@ -179,8 +179,8 @@ export function SectorAnalytics({
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={metrics.hourlyData} margin={{ top: 4, right: 8, bottom: 4, left: -6 }}>
                 <CartesianGrid strokeDasharray="2 4" stroke="currentColor" className="text-slate-200 dark:text-slate-800" vertical={false} />
-                <XAxis dataKey="hour" interval={2} tick={{ fontSize: 11, fill: 'currentColor' }} className="text-slate-400" tickLine={false} axisLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: 'currentColor' }} className="text-slate-400" tickLine={false} axisLine={false} />
+                <XAxis dataKey="hour" interval={2} tick={{ fontSize: 11, fill: 'currentColor' }} className="text-slate-500 dark:text-slate-400" tickLine={false} axisLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: 'currentColor' }} className="text-slate-500 dark:text-slate-400" tickLine={false} axisLine={false} />
                 <Tooltip
                   contentStyle={chartTooltip}
                   formatter={(value: number) => [value.toLocaleString(), 'People']}

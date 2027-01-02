@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { Location, Road } from '../types/city';
 import { useCityStore } from '../store/cityStore';
 import { buildRoadNetwork, RoadNetwork } from '../utils/roadNetwork';
+import type { CrossingStyle } from '../utils/roadCrossings';
 
 /**
  * The road network, resolved once for whoever needs it.
@@ -35,6 +36,19 @@ let cache: {
   result: RoadNetwork;
 } | null = null;
 
+/** The network of this city, built again only if it is not the last one asked for. */
+export function networkFor(
+  locations: Location[], roads: Road[], styles: Record<string, CrossingStyle>, graded: string[], epoch: number
+): RoadNetwork {
+  if (
+    !cache || cache.locations !== locations || cache.roads !== roads || cache.styles !== styles ||
+    cache.graded !== graded || cache.epoch !== epoch
+  ) {
+    cache = { locations, roads, styles, graded, epoch, result: buildRoadNetwork(locations, roads, styles, graded) };
+  }
+  return cache.result;
+}
+
 export function useRoadNetwork(locations: Location[], roads: Road[]): RoadNetwork {
   const crossingStyles = useCityStore(s => s.crossingStyles);
   // Regrading rewrites a road's vertical profile, so a network built before it
@@ -49,22 +63,10 @@ export function useRoadNetwork(locations: Location[], roads: Road[]): RoadNetwor
   const epoch = useCityStore(s => s.terrainEpoch);
   const applyEarthworks = useCityStore(s => s.applyEarthworks);
 
-  const network = useMemo(() => {
-    if (
-      cache &&
-      cache.locations === locations &&
-      cache.roads === roads &&
-      cache.styles === crossingStyles &&
-      cache.graded === gradedRoads &&
-      cache.epoch === epoch
-    ) {
-      return cache.result;
-    }
-
-    const result = buildRoadNetwork(locations, roads, crossingStyles, gradedRoads);
-    cache = { locations, roads, styles: crossingStyles, graded: gradedRoads, epoch, result };
-    return result;
-  }, [locations, roads, crossingStyles, gradedRoads, epoch]);
+  const network = useMemo(
+    () => networkFor(locations, roads, crossingStyles, gradedRoads, epoch),
+    [locations, roads, crossingStyles, gradedRoads, epoch]
+  );
 
   /*
     Dig the cuttings the graded roads need.

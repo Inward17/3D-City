@@ -80,9 +80,18 @@ def fetch(
 ) -> list[dict]:
     """What the map has for a site, asked for at most once an hour unless `fresh`."""
     area = (round(center_lat, 6), round(center_lng, 6), extent_m)
+
+
+    def known() -> list[dict] | None:
+        kept = None if fresh else _kept.get(area)
+        return kept[1] if kept and time.monotonic() - kept[0] <= _KEEP_SECONDS else None
+
+    # Looked up first without waiting for whoever is asking about somewhere else,
+    # and again once it is our turn: they may have been asking about this.
+    if (elements := known()) is not None:
+        return elements
     with _asking:
-        when, elements = _kept.get(area, (0.0, []))
-        if fresh or not when or time.monotonic() - when > _KEEP_SECONDS:
+        if (elements := known()) is None:
             elements = _ask(center_lat, center_lng, extent_m)
             _kept.pop(area, None)
             _kept[area] = (time.monotonic(), elements)

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { Location, ZoneType, BuildingDesign } from '../types/city';
-import { localRepo } from '../lib/localRepo';
+import { localRepo, newId } from '../lib/localRepo';
+import type { Comment, Comments } from '../lib/comments';
 import { clampDesignToNeighbours, footprintOf, footprintsIntersect, isPlacementClear } from '../utils/buildingCollision';
 import { buildingOn, streetKeepOuts } from '../utils/streets';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
@@ -169,6 +170,10 @@ export interface CityStore extends StreetSlice, CameraSlice {
     modelType?: 'planning' | 'corporate',
     sectors?: string[]
   ) => Promise<void>;
+  /** What has been said about each building. */
+  comments: Comments;
+  /** Fails, with nothing changed, if they could not be saved. */
+  setComments: (locationId: string, comments: Comment[]) => Promise<void>;
   loading: boolean;
   /** Project currently open in the viewer; needed to persist placements. */
   currentProjectId: string | null;
@@ -257,6 +262,12 @@ export const useCityStore = create<CityStore>((set, get, store) => ({
     set({ isPlacingRoute: isPlacing, routePoints: [], routeProblem: null, ...(isPlacing ? NO_ROAD : {}) }),
   buildingTypeToPlace: null,
   setBuildingTypeToPlace: (type) => set({ buildingTypeToPlace: type }),
+  comments: {},
+  setComments: async (locationId, comments) => {
+    const { currentProjectId } = get();
+    if (currentProjectId) await localRepo.setComments(currentProjectId, locationId, comments);
+    if (get().currentProjectId === currentProjectId) set(s => ({ comments: { ...s.comments, [locationId]: comments } }));
+  },
   loading: false,
   currentProjectId: null,
   saveProblem: null,
@@ -275,11 +286,12 @@ export const useCityStore = create<CityStore>((set, get, store) => ({
   ) => {
     // Reading the open project again must not count as loading: the viewer would
     // take the scene down and build it all again, camera and messages included.
+    const again = get().currentProjectId === projectId && !get().loading;
     if (get().currentProjectId !== projectId) {
       // Nothing of the last project comes along: not its city, nor what was
       // selected in it, nor a street half drawn.
       set({
-        loading: true, currentProjectId: projectId, saveProblem: null, locations: [], roads: [], streetHistory: [],
+        loading: true, currentProjectId: projectId, saveProblem: null, locations: [], roads: [], comments: {}, streetHistory: [],
         selectedLocation: null, selectedCrossing: null, isPlacingBuilding: false, buildingTypeToPlace: null,
         isPlacingRoute: false, routePoints: [], routeProblem: null, ...NO_ROAD
       });
@@ -289,15 +301,13 @@ export const useCityStore = create<CityStore>((set, get, store) => ({
     try {
       // Materialise any active sector's template buildings into storage, so
       // everything on screen has a real, stable id.
-      const { locations, roads } = modelType && sectors
+      const { locations, roads, crossingStyles, gradedRoads, comments = {} } = modelType && sectors
         ? await localRepo.ensureSectorLocations(projectId, modelType, sectors)
-        : await localRepo.getCityData(projectId);
-      const crossingStyles = await localRepo.getCrossingStyles(projectId);
-      const gradedRoads = await localRepo.getGradedRoads(projectId);
+        : await localRepo.getCity(projectId);
       if (left()) return;
       const { selectedLocation } = get();
       set({
-        locations, roads, crossingStyles, gradedRoads, selectedCrossing: null, streetHistory: [], ...NO_ROAD,
+        locations, roads, crossingStyles, gradedRoads, comments, selectedCrossing: null, streetHistory: [], ...NO_ROAD,
         selectedLocation: locations.find(l => l.id === selectedLocation?.id) ?? null
       });
 
@@ -306,13 +316,18 @@ export const useCityStore = create<CityStore>((set, get, store) => ({
         there. The project has stored coordinates since it was created; nothing
         had ever read them.
       */
-      const project = (await localRepo.listProjects()).find(p => p.id === projectId);
+      const project = await localRepo.getProject(projectId);
       if (left()) return;
       if (project?.center_lat != null) get().setLatitude(project.center_lat);
       if (project?.center_lng != null) get().setLongitude(project.center_lng);
     } catch (error) {
       console.error('Error loading project data:', error);
       if (left()) return;
+      // Read before, and still on screen: that is worth keeping, and exporting.
+      if (again) {
+        notRead(error);
+        return;
+      }
       // With no project to save to, what is on screen cannot replace what could not be read.
       set({
         currentProjectId: null, locations: [], roads: [],
@@ -353,11 +368,11 @@ export const useCityStore = create<CityStore>((set, get, store) => ({
     // while the write is in flight.
     set({ isPlacingBuilding: false, buildingTypeToPlace: null });
 
-    let created: Location = { ...draft, id: `local-${Date.now()}` };
+    const created: Location = { ...draft, id: newId() };
 
     if (currentProjectId) {
       try {
-        created = await localRepo.addLocation(currentProjectId, draft);
+        await localRepo.addLocation(currentProjectId, created);
       } catch (error) {
         notSaved(error);
       }
@@ -436,7 +451,7 @@ export const useCityStore = create<CityStore>((set, get, store) => ({
     // interaction, so this deliberately doesn't block or revert the UI.
     void (async () => {
       try {
-        await localRepo.updateLocation(currentProjectId, locationId, { design: nextDesign });
+        await localRepo.updateLocation(currentProjectId, locationId, { design: nextDesign }, updated);
       } catch (error) {
         notSaved(error);
       }
@@ -444,6 +459,14 @@ export const useCityStore = create<CityStore>((set, get, store) => ({
   },
 
 }));
+
+/** Say that what another tab did could not be read. */
+export function notRead(error: unknown) {
+  console.error('Not read:', error);
+  useCityStore.setState({
+    saveProblem: 'This plan was changed in another tab, and the change could not be read. What is on screen may be out of date: reload the page.'
+  });
+}
 
 /** Say that a change is on screen but not in storage. */
 export const notSaved = (error: unknown) => useCityStore.setState(saveFailed(error));

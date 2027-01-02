@@ -7,6 +7,7 @@ request it builds, what it returns, who it answers, and how failures reach the
 browser.
 """
 
+import asyncio
 import os
 import tempfile
 from pathlib import Path
@@ -23,7 +24,7 @@ os.environ["DATA_DIR"] = str(_tmp)
 import anthropic                                   # noqa: E402
 import httpx2                                      # noqa: E402
 import pytest                                      # noqa: E402
-from fastapi import FastAPI                        # noqa: E402
+from fastapi import FastAPI, HTTPException         # noqa: E402
 from fastapi.testclient import TestClient          # noqa: E402
 
 from app.api.routes import assistant as route      # noqa: E402
@@ -304,3 +305,34 @@ def test_answers_only_to_its_own_host_name():
 
     assert status("localhost:8000") == status("127.0.0.1") == 200
     assert status("attacker.example") == 400
+
+
+def test_gives_up_a_turn_nobody_is_waiting_for(monkeypatch):
+    ended = []
+
+    async def slow(_messages):
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            ended.append(True)
+            raise
+
+    class Gone:
+        async def is_disconnected(self):
+            return True
+
+    monkeypatch.setattr(assistant, "respond", slow)
+
+    async def run():
+        with pytest.raises(HTTPException):
+            await route._while_wanted(Gone(), [])
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert ended == [True]
+
+
+def test_stops_at_a_day_of_turns(http, fake, monkeypatch):
+    monkeypatch.setattr(assistant, "MAX_TURNS_PER_DAY", 1)
+    assert turn(http).status_code == 200
+    assert turn(http).status_code == 429

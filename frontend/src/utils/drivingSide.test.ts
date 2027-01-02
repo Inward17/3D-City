@@ -36,6 +36,9 @@ const PLACES = {
   toronto: [43.65, -79.38],
   mexicoCity: [19.43, -99.13],
 
+  aizawl: [23.73, 92.72], portBlair: [11.67, 92.73], agartala: [23.83, 91.28], mukdahan: [16.54, 104.72], nakhonPhanom: [17.41, 104.78],
+  caMau: [9.18, 105.15], savannakhet: [16.56, 104.75], thakhek: [17.41, 104.83], zaranj: [30.96, 61.86], sittwe: [20.15, 92.9],
+
   // Close to a line between the two, or inside a neighbour's box.
   quetta: [30.18, 66.98], peshawar: [34.01, 71.52], lahore: [31.55, 74.35], kathmandu: [27.72, 85.32],
   leh: [34.15, 77.58], gangtok: [27.33, 88.61], imphal: [24.82, 93.94], dibrugarh: [27.47, 94.91],
@@ -53,6 +56,7 @@ const PLACES = {
 const LEFT: Array<keyof typeof PLACES> = [
   'pune', 'delhi', 'london', 'dublin', 'tokyo', 'sydney',
   'auckland', 'nairobi', 'johannesburg', 'singapore', 'bangkok',
+  'aizawl', 'portBlair', 'agartala', 'mukdahan', 'nakhonPhanom',
   'quetta', 'peshawar', 'lahore', 'kathmandu', 'leh', 'gangtok', 'imphal', 'dibrugarh',
   'khonKaen', 'ubon', 'udonThani', 'chiangRai', 'trat', 'fukuoka', 'sapporo', 'kotaKinabalu', 'hongKong',
   'kampala', 'mbarara', 'gulu', 'kitwe', 'kigoma', 'windhoek', 'nassau', 'bridgetown', 'portOfSpain', 'georgetown', 'dover'
@@ -61,6 +65,7 @@ const LEFT: Array<keyof typeof PLACES> = [
 const RIGHT: Array<keyof typeof PLACES> = [
   'newYork', 'losAngeles', 'paris', 'berlin', 'madrid', 'saoPaulo',
   'beijing', 'seoul', 'cairo', 'moscow', 'toronto', 'mexicoCity',
+  'caMau', 'savannakhet', 'thakhek', 'zaranj', 'sittwe',
   'kabul', 'kandahar', 'lhasa', 'yangon', 'hanoi', 'hoChiMinh', 'phnomPenh', 'siemReap', 'vientiane',
   'busan', 'vladivostok', 'shenyang', 'changchun', 'shenzhen', 'manila', 'davao',
   'juba', 'luanda', 'lubango', 'kinshasa', 'lubumbashi', 'kigali', 'addisAbaba',

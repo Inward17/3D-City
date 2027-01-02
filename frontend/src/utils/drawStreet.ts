@@ -67,7 +67,7 @@ export function streetProblems(
   corners: PlanPoint[], type: Road['type'], locations: Location[], roads: Road[]
 ): string[] {
   const problems: string[] = [];
-  const { path, tight } = roundCorners(corners, type);
+  const { path, tight } = roundCorners(corners, type, locations);
   // Of the line as drawn: rounding a hairpin leaves next to nothing of it.
   const length = streetLength(corners);
   if (length < MIN_LENGTH) problems.push(TOO_SHORT);

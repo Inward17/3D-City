@@ -82,6 +82,7 @@ export function touching(a: Pose, sizeA: Box, b: Pose, sizeB: Box, elbow = 0): b
 
 interface Leader { gap: number; speed: number; who?: Vehicle }
 const OPEN_ROAD: Leader = { gap: Infinity, speed: 0 };
+const NOBODY: Vehicle[] = [];
 
 /** One vehicle keeping out of another's way through a junction. */
 interface Yield {
@@ -171,6 +172,9 @@ export class Traffic {
   private turns = 0;
   /** Who is in each square of ground, as of the start of this step. */
   private squares = new Map<number, Vehicle[]>();
+  // Filled again for every vehicle of every frame, so not made again.
+  private readonly nearby: Vehicle[] = [];
+  private readonly moves: number[] = [];
 
   constructor(
     private paths: DrivablePath[],
@@ -357,11 +361,12 @@ export class Traffic {
 
   /** Bumper to bumper to whatever is ahead in the lane, and how fast that is going. */
   private ahead(v: Vehicle, look: number): Leader {
-    const near: Vehicle[] = [];
+    const near = this.nearby;
+    near.length = 0;
     const furthest = look + v.length + LONGEST;
     for (let i = Math.floor((v.x - furthest) / SQUARE); i <= (v.x + furthest) / SQUARE; i++) {
       for (let j = Math.floor((v.z - furthest) / SQUARE); j <= (v.z + furthest) / SQUARE; j++) {
-        for (const o of this.squares.get(squareOf(i, j)) ?? []) {
+        for (const o of this.squares.get(squareOf(i, j)) ?? NOBODY) {
           if (o === v || Math.abs(o.y - v.y) > HEADROOM * 2) continue;
           const reach = look + v.length + o.length;
           const x = o.x - v.x;
@@ -453,7 +458,8 @@ export class Traffic {
     }
 
     this.sort();
-    const moves: Array<{ v: Vehicle; speed: number; travelled: number }> = [];
+    const { moves } = this;
+    moves.length = 0;
     for (const v of this.vehicles) {
       if (!v.active) continue;
       const look = Math.max(45, desiredGap(v.speed, v.speed, v.driver) + 5);
@@ -465,10 +471,14 @@ export class Traffic {
       const next = stepVehicle(v.speed, gap, speed, delta, v.driver);
       // However hard it has to brake, never into what is in front.
       const room = Math.max(0, Math.min(line, leader.gap - 0.3 + leader.speed * delta));
-      moves.push(next.travelled > room ? { v, speed: Math.min(next.speed, speed), travelled: room } : { v, ...next });
+      if (next.travelled > room) moves.push(Math.min(next.speed, speed), room);
+      else moves.push(next.speed, next.travelled);
     }
 
-    for (const { v, speed, travelled } of moves) {
+    let m = 0;
+    for (const v of this.vehicles) {
+      if (!v.active) continue;
+      const [speed, travelled] = [moves[m++], moves[m++]];
       v.speed = speed;
       v.position += travelled;
       v.still = speed < 0.1 ? v.still + delta : 0;

@@ -23,7 +23,7 @@ from app.services import assistant
 
 router = APIRouter()
 
-#: When the turns of the last minute began.
+#: When the turns of the last day began.
 _started: deque[float] = deque()
 
 # Requests from this machine. Where the service is bound more widely, anyone on
@@ -97,7 +97,7 @@ async def post_turn(body: TurnRequest, request: Request) -> dict:
     try:
         # Cancelled when the time is up, so nothing carries on, or costs, unseen.
         async with asyncio.timeout(assistant.TURN_SECONDS):
-            return await assistant.respond(messages)
+            return await _while_wanted(request, messages)
     except TimeoutError as exc:
         raise HTTPException(
             status.HTTP_504_GATEWAY_TIMEOUT,
@@ -135,11 +135,31 @@ async def post_turn(body: TurnRequest, request: Request) -> dict:
             status.HTTP_502_BAD_GATEWAY,
             "Could not reach the Claude API. Check the network connection.",
         ) from exc
+
+
+async def _while_wanted(request: Request, messages: list[dict]) -> dict:
+    """Claude's turn, given up as soon as nobody is waiting for it: it is paid for."""
+    turn = asyncio.create_task(assistant.respond(messages))
+    try:
+        while not (await asyncio.wait({turn}, timeout=1))[0]:
+            if await request.is_disconnected():
+                # Nobody hears this; it only ends the request.
+                raise HTTPException(status.HTTP_408_REQUEST_TIMEOUT, "The browser stopped waiting.")
+        return turn.result()
+    finally:
+        turn.cancel()
+
+
 def _count_turn() -> None:
     now = time.monotonic()
-    while _started and now - _started[0] > 60:
+    while _started and now - _started[0] > 86_400:
         _started.popleft()
-    if len(_started) >= assistant.MAX_TURNS_PER_MINUTE:
+    if len(_started) >= assistant.MAX_TURNS_PER_DAY:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "The assistant has been asked as much as it may be in one day. Try again tomorrow.",
+        )
+    if sum(now - at <= 60 for at in _started) >= assistant.MAX_TURNS_PER_MINUTE:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
             "The assistant has been asked too much in the last minute. Wait a little.",

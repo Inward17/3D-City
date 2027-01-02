@@ -287,16 +287,19 @@ export function Weather({ locations }: { locations: Location[] }) {
     [locations, groundEpoch]
   );
 
-  const group = useUnmirrored<THREE.Group>();
+  // Left out of the river; the stone of a fountain is not.
+  const particles = useUnmirrored<THREE.Group>();
   const share = graphics === 'high' ? 1 : 0.4;
   return (
-    <group name="particles" ref={group}>
+    <>
+    <group name="particles" ref={particles}>
       {weather === 'rain' && <Rain count={Math.round(14_000 * share)} />}
       {weather === 'snow' && <Grains kind="snow" count={Math.round(16_000 * share)} />}
       {weather === 'clear' && sun.isUp && graphics === 'high' && <Grains kind="dust" count={800} />}
       <Emitters kind="steam" sources={vents} each={26} />
       <Emitters kind="spray" sources={spray} each={Math.round(700 * share)} />
-      {fountains.map((at, i) => <Fountain key={i} at={at} />)}
     </group>
+    {fountains.map((at, i) => <Fountain key={i} at={at} />)}
+    </>
   );
 }

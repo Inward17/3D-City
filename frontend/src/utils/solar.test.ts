@@ -169,7 +169,17 @@ describe('the clock', () => {
       ['London', 51.5, -0.13, 0], ['Brighton', 50.82, -0.14, 0], ['Paris', 48.86, 2.35, 1], ['Amsterdam', 52.37, 4.9, 1],
       ['Lisbon', 38.72, -9.14, 0], ['Madrid', 40.42, -3.7, 1], ['Berlin', 52.52, 13.4, 1], ['Istanbul', 41.01, 28.98, 3],
       ['Adelaide', -34.93, 138.6, 9.5], ['Sydney', -33.87, 151.21, 10],
-      ['New York', 40.71, -74.01, -5], ['Los Angeles', 34.05, -118.24, -8], ['Buenos Aires', -34.6, -58.38, -3]
+      ['New York', 40.71, -74.01, -5], ['Los Angeles', 34.05, -118.24, -8], ['Buenos Aires', -34.6, -58.38, -3],
+      ['Agartala', 23.83, 91.28, 5.5], ['Comilla', 23.46, 91.18, 6], ['Aizawl', 23.73, 92.72, 5.5], ['Port Blair', 11.67, 92.73, 5.5],
+      ['Thimphu', 27.47, 89.64, 6], ['Guwahati', 26.14, 91.74, 5.5], ['Siliguri', 26.72, 88.43, 5.5], ['Tbilisi', 41.72, 44.79, 4], ['Baku', 40.41, 49.87, 4],
+      ['Mexico City', 19.43, -99.13, -6], ['Detroit', 42.33, -83.05, -5], ['Atlanta', 33.75, -84.39, -5], ['Chicago', 41.88, -87.63, -6],
+      ['Nashville', 36.16, -86.78, -6], ['Denver', 39.74, -104.99, -7], ['Calgary', 51.05, -114.07, -7], ['Honolulu', 21.31, -157.86, -10],
+      ['Santiago', -33.45, -70.67, -4], ['La Paz', -16.5, -68.15, -4], ['Lima', -12.05, -77.04, -5], ['Recife', -8.05, -34.88, -3],
+      ['Dakar', 14.69, -17.44, 0], ['Accra', 5.56, -0.2, 0], ['Casablanca', 33.57, -7.59, 1], ['Algiers', 36.75, 3.06, 1], ['Windhoek', -22.56, 17.08, 2], ['Cape Town', -33.92, 18.42, 2], ['Luanda', -8.84, 13.23, 1],
+      ['Minsk', 53.9, 27.56, 3], ['Vilnius', 54.69, 25.28, 2], ['Kyiv', 50.45, 30.52, 2], ['Warsaw', 52.23, 21.01, 1], ['Helsinki', 60.17, 24.94, 2], ['Tallinn', 59.44, 24.75, 2],
+      ['Moscow', 55.76, 37.62, 3], ['Saint Petersburg', 59.93, 30.34, 3], ['Yekaterinburg', 56.84, 60.61, 5], ['Novosibirsk', 55.03, 82.92, 7], ['Irkutsk', 52.29, 104.3, 8], ['Vladivostok', 43.12, 131.89, 10],
+      ['Sapporo', 43.06, 141.35, 9], ['Harbin', 45.8, 126.53, 8], ['Almaty', 43.24, 76.89, 5], ['Tashkent', 41.3, 69.24, 5],
+      ['Ho Chi Minh City', 10.82, 106.63, 7], ['Kuching', 1.55, 110.34, 8], ['Jakarta', -6.2, 106.85, 7], ['Auckland', -36.85, 174.76, 12], ['Perth', -31.95, 115.86, 8]
     ];
     const wrong = places.filter(([, lat, lng, zone]) => clockOffset(lat, lng) !== zone).map(([n, lat, lng]) => [n, clockOffset(lat, lng)]);
     expect(wrong).toEqual([]);

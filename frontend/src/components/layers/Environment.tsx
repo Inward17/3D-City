@@ -36,8 +36,17 @@ function KeyLight({ direction, intensity, color, size }: {
     focus: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3()
   }), []);
 
+  const frame = useRef(0);
   useFrame(({ camera }) => {
     if (!light.current) return;
+    /*
+      Every other frame: the whole city is drawn again for it, and what moves in
+      it goes a few centimetres in between. The light can move as it likes, as
+      the map keeps the place it was drawn from.
+    */
+    const { shadow } = light.current;
+    shadow.autoUpdate = false;
+    shadow.needsUpdate = frame.current++ % 2 === 0;
     const { focus, right, up } = scratch;
     const controls = useCityStore.getState().cameraState.controls;
     focus.copy(controls?.target ?? focus.set(0, 0, 0));
@@ -69,6 +78,7 @@ function KeyLight({ direction, intensity, color, size }: {
       camera2.left = camera2.bottom = -half;
       camera2.right = camera2.top = half;
       camera2.updateProjectionMatrix();
+      shadow.needsUpdate = true;
       light.current.shadow.normalBias = texel * 1.6;
       // Contact-hardening shadows, where the map is fine enough to show them.
       light.current.shadow.radius = size > 2048 ? shadowSpread(SUN_DISTANCE * 2, texel) : 1;
@@ -173,17 +183,21 @@ export function EnvironmentLayer() {
     surfaceUniforms.uContours.value = showContours ? 1 : 0;
   });
 
+  // One fog for good: every material is looked at again when it is another one.
+  const fog = useMemo(() => new THREE.Fog('#ffffff'), []);
   useEffect(() => {
-    scene.fog = new THREE.Fog(config.horizon, ...[config.near, config.far].map(d => (d * PAINTED_EXTENT) / 1600));
+    scene.fog = fog;
+    return () => { scene.fog = null; };
+  }, [scene, fog]);
+
+  useEffect(() => {
+    fog.color.set(config.horizon);
+    [fog.near, fog.far] = [config.near, config.far].map(d => (d * PAINTED_EXTENT) / 1600);
     // Backs the dome, so anything it does not cover still matches the horizon
     // rather than showing the page through a transparent canvas.
     // Over the map there is nothing to back: the map is the ground and sky.
     scene.background = showGeoMap ? null : new THREE.Color(config.horizon);
-
-    return () => {
-      scene.fog = null;
-    };
-  }, [scene, config, showGeoMap]);
+  }, [scene, fog, config, showGeoMap]);
 
   return (
     <>

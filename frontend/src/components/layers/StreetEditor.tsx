@@ -34,11 +34,11 @@ function Handles({ road, locations, roads, hidden }: {
   const saved = useMemo(() => cornersOf(road), [road]);
   const corners = dragged ?? saved;
   const blocked = useMemo(
-    () => !!dragged && editProblem(reshapeStreet(roads, road.id, dragged), locations, roads) !== null,
+    () => !!dragged && editProblem(reshapeStreet(roads, road.id, dragged, undefined, locations), locations, roads) !== null,
     [dragged, roads, road.id, locations]
   );
   const line = useMemo(
-    () => overGround(dragged ? roundCorners(dragged, road.type).path : road.path), [dragged, road]
+    () => overGround(dragged ? roundCorners(dragged, road.type, locations).path : road.path), [dragged, road, locations]
   );
 
   /** Lets go of whatever is being dragged, changing nothing. */

@@ -3,6 +3,7 @@ import { DESIGN_LIMITS } from '../utils/buildingDimensions';
 import { CROSSING_STYLES, CrossingStyle } from '../utils/roadCrossings';
 import { streetLength } from '../utils/streets';
 import { isSiteScale, SiteScale } from '../utils/siteScale';
+import { Comments, commentsFrom, commentsOn } from './comments';
 import { incompatibility, StoredProject } from './localRepo';
 
 /** Everything that makes up a city's layout. */
@@ -11,6 +12,8 @@ export interface StoredCity {
   roads: Road[];
   crossingStyles: Record<string, CrossingStyle>;
   gradedRoads: string[];
+  /** What has been said about its buildings. */
+  comments?: Comments;
 }
 
 /** A layout kept under a name, to compare against or go back to. */
@@ -62,7 +65,7 @@ const within = (v: unknown, limit: number) =>
   typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= limit ? v : undefined;
 
 /** Several wards' worth. More is not a plan, and would only hang the page. */
-const MOST = { buildings: 20_000, streets: 10_000, points: 2_000 };
+const MOST = { buildings: 20_000, streets: 10_000, points: 2_000, junctions: 50_000, sectors: 100 };
 /** Nothing a plan holds stands further from the middle of its site, metres. */
 const FURTHEST = 20_000;
 const ROOFS: RoofStyle[] = ['flat', 'pitched', 'stepped'];
@@ -92,7 +95,8 @@ function designFrom(raw: unknown): BuildingDesign | undefined {
  * screen and took the viewer down with it.
  */
 function cleanCity(locations: Location[], roads: Road[]): Pick<StoredCity, 'locations' | 'roads'> {
-  if (locations.length > MOST.buildings || roads.length > MOST.streets || roads.some(r => r.path.length > MOST.points)) {
+  if (locations.length > MOST.buildings || roads.length > MOST.streets || 
+    roads.some(r => r.path.length > MOST.points || (r.corners?.length ?? 0) > MOST.points)) {
     throw new Error('That plan is too big to open.');
   }
   const far = ([x, z]: number[]) => Math.abs(x) > FURTHEST || Math.abs(z) > FURTHEST;
@@ -138,7 +142,7 @@ export function readPlanFile(contents: string): { project: PlanProject; city: St
     name: text(p.name).trim().slice(0, 200) || 'Imported plan',
     description: text(p.description),
     model_type: p.model_type as PlanProject['model_type'],
-    sectors: Array.isArray(p.sectors) ? p.sectors.filter((s): s is string => typeof s === 'string') : [],
+    sectors: Array.isArray(p.sectors) ? p.sectors.filter((s): s is string => typeof s === 'string' && s.length <= 100).slice(0, MOST.sectors) : [],
     theme: text(p.theme, 'default'),
     center_lat: within(p.center_lat, 90),
     center_lng: within(p.center_lng, 180),
@@ -155,14 +159,20 @@ export function readPlanFile(contents: string): { project: PlanProject; city: St
     throw new Error(`That plan cannot be opened: ${reason ?? 'its city is missing'}.`);
   }
 
+  const city = cleanCity(c.locations as Location[], c.roads as Road[]);
+  const styles = Object.entries(isObject(c.crossingStyles) ? c.crossingStyles : {}).filter(([, s]) => STYLES.has(s as string));
+  if (styles.length > MOST.junctions) throw new Error('That plan is too big to open.');
+  const graded = new Set(Array.isArray(c.gradedRoads) ? c.gradedRoads : []);
+  const said = commentsOn(city.locations, Object.fromEntries(
+    Object.entries(isObject(c.comments) ? c.comments : {}).map(([id, list]) => [id, commentsFrom(list)])
+  ));
   return {
     project,
     city: {
-      ...cleanCity(c.locations as Location[], c.roads as Road[]),
-      crossingStyles: Object.fromEntries(
-        Object.entries(isObject(c.crossingStyles) ? c.crossingStyles : {}).filter(([, s]) => STYLES.has(s as string))
-      ) as Record<string, CrossingStyle>,
-      gradedRoads: Array.isArray(c.gradedRoads) ? c.gradedRoads.filter((r): r is string => typeof r === 'string') : []
+      ...city,
+      crossingStyles: Object.fromEntries(styles) as Record<string, CrossingStyle>,
+      gradedRoads: city.roads.filter(r => graded.has(r.id)).map(r => r.id),
+      ...(Object.keys(said).length > 0 ? { comments: said } : {})
     }
   };
 }

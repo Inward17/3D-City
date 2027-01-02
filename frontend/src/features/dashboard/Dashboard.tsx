@@ -1,7 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { FolderOpen, LayoutGrid, List, Loader2, Plus, Search, X } from 'lucide-react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { removeLeftovers, unreadLeftovers } from '../../lib/localRepo';
+import { saveFile } from '../../lib/savePlanFile';
 import { PageShell } from '../../components/PageShell';
 import { ProjectCard } from './components/ProjectCard';
 import { useDashboard, SortOption, FilterType } from './hooks/useDashboard';
@@ -9,6 +11,8 @@ import { useDashboard, SortOption, FilterType } from './hooks/useDashboard';
 export function Dashboard() {
   useEffect(() => { document.title = 'Projects · 3D City Planner'; }, []);
   const filePicker = useRef<HTMLInputElement>(null);
+  const [leftovers, setLeftovers] = useState<string | null>(null);
+  const [removingLeftovers, setRemovingLeftovers] = useState(false);
   const {
     loading, total, unopenable, error, setError, success, searchTerm, setSearchTerm, sortBy, setSortBy,
     filterType, setFilterType, viewMode, setViewMode, openDropdown, setOpenDropdown,
@@ -16,6 +20,8 @@ export function Dashboard() {
     deleteConfirm, setDeleteConfirm, deleteLoading, handleDelete, filteredAndSortedProjects,
     handleExport, handleDuplicate, handleOpenFile
   } = useDashboard();
+  // Once the projects are read, as that is when the older ones are brought over.
+  useEffect(() => { if (!loading) setLeftovers(unreadLeftovers()); }, [loading]);
   const doomed = [...filteredAndSortedProjects, ...unopenable].find(p => p.id === deleteConfirm);
 
   return (
@@ -137,6 +143,29 @@ export function Dashboard() {
             ))}
           </ul>
         </section>
+      )}
+
+      {leftovers !== null && (
+        <section aria-labelledby="leftovers" className="mt-10 border-t border-[var(--rule)] pt-5 text-sm">
+          <h2 id="leftovers" className="font-semibold">Some older projects could not be read</h2>
+          <p className="mt-1 text-[var(--muted)]">
+            An earlier version of the planner left them in this browser, damaged. You can keep what is there as a file.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <button type="button" className="btn-ghost" onClick={() => saveFile(leftovers, 'older-projects.json')}>Download them</button>
+            <button type="button" className="btn-ghost" onClick={() => setRemovingLeftovers(true)}>Remove them</button>
+          </div>
+        </section>
+      )}
+
+      {removingLeftovers && (
+        <ConfirmDialog
+          title="Remove the older projects?" confirm="Remove them"
+          onConfirm={() => { removeLeftovers(); setLeftovers(null); setRemovingLeftovers(false); }}
+          onCancel={() => setRemovingLeftovers(false)}
+        >
+          This cannot be undone. Download them first if you might want them back.
+        </ConfirmDialog>
       )}
 
       {doomed && (

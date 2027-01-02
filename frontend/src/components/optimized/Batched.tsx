@@ -21,8 +21,10 @@ interface InstancesProps {
   onClick?: (event: ThreeEvent<MouseEvent>, placed: Placed | undefined) => void;
   onPointerOver?: (event: ThreeEvent<PointerEvent>, placed: Placed | undefined) => void;
   onPointerOut?: (event: ThreeEvent<PointerEvent>) => void;
-  /** The material. */
-  children: ReactNode;
+  /** A material the caller keeps, for one that changes: every tile wears the same one. */
+  material?: THREE.Material;
+  /** Or the material as an element, of which each tile makes its own. */
+  children?: ReactNode;
 }
 
 /** One shape in many places, a draw call for each tile. The shape is shared, so never disposed. */

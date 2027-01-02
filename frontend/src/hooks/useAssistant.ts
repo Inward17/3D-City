@@ -188,7 +188,9 @@ export function useAssistant(projectId: string | undefined) {
 /** What to show while a tool runs. */
 function activityFor(tool: string): string {
   switch (tool) {
-    case 'get_city_overview': return 'Reading the plan…';
+    case 'get_city_overview':
+    case 'find_buildings':
+    case 'find_roads': return 'Reading the plan…';
     case 'get_traffic_report': return 'Running the traffic model…';
     case 'get_crossings': return 'Comparing crossings…';
     case 'get_site_issues': return 'Checking gradients and zoning…';

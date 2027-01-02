@@ -73,23 +73,25 @@ it('the add menu opens, picks and closes from the keyboard', () => {
   expect(useCityStore.getState().isPlacingBuilding).toBe(false);
 });
 
-it('comments are added, kept, and never lost when there is no room', () => {
+it('comments are added, kept, and never lost when there is no room', async () => {
+  useCityStore.setState({ currentProjectId: 'p', comments: {} });
+  const saving = vi.spyOn(localRepo, 'setComments').mockResolvedValue();
   const close = vi.fn();
-  const show = () => render(<LocationComments projectId="p" locationId="b" locationName="Hall" onClose={close} />);
+  const show = () => render(<LocationComments locationId="b" locationName="Hall" onClose={close} />);
   show();
   const box = () => screen.getByRole('textbox', { name: 'New comment' });
   fireEvent.change(box(), { target: { value: 'Too tall' } });
   fireEvent.click(screen.getByRole('button', { name: /^Add/ }));
-  cleanup();
-  show();
-  expect(within(screen.getByRole('dialog')).getByText('Too tall')).toBeTruthy();
+  expect(await within(screen.getByRole('dialog')).findByText('Too tall')).toBeTruthy();
+  expect(saving).toHaveBeenCalledWith('p', 'b', [expect.objectContaining({ content: 'Too tall', type: 'note' })]);
+  expect((box() as HTMLTextAreaElement).value).toBe('');
 
-  const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+  saving.mockRejectedValue(new Error('This browser has no room left.'));
   fireEvent.change(box(), { target: { value: 'Keep me' } });
   fireEvent.click(screen.getByRole('button', { name: /^Add/ }));
-  expect(screen.getByRole('alert').textContent).toContain('not saved');
+  expect((await screen.findByRole('alert')).textContent).toBe('That was not saved. This browser has no room left.');
   expect((box() as HTMLTextAreaElement).value).toBe('Keep me');
-  full.mockRestore();
+  saving.mockRestore();
 
   fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
   expect(close).toHaveBeenCalled();

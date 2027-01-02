@@ -25,7 +25,8 @@ interface ProjectState {
   /** Kept, but not something this build can open. */
   unopenable: UnopenableProject[];
   loading: boolean;
-  fetchProjects: () => Promise<void>;
+  /** All of them, or only the one that is wanted now. */
+  fetchProjects: (only?: string) => Promise<void>;
   createProject: (project: Omit<Project, 'id' | 'created_at'>) => Promise<string>;
   /** As createProject, but starting from a finished city instead of a template. */
   createProjectWith: (project: Omit<Project, 'id' | 'created_at'>, city: StoredCity) => Promise<string>;
@@ -49,10 +50,14 @@ export const useProjectStore = create<ProjectState>((set) => ({
   unopenable: [],
   loading: false,
 
-  fetchProjects: async () => {
+  fetchProjects: async (only) => {
     set({ loading: true });
     try {
-      set(await localRepo.listEveryProject());
+      const found = await localRepo.listEveryProject(only);
+      set(s => only === undefined ? found : {
+        projects: [...found.projects, ...s.projects.filter(p => p.id !== only)],
+        unopenable: [...found.unopenable, ...s.unopenable.filter(p => p.id !== only)]
+      });
     } finally {
       set({ loading: false });
     }

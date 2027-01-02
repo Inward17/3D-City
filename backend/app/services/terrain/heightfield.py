@@ -99,7 +99,7 @@ def build_heightfield(
 
     images: dict[TileRef, np.ndarray] = {}
     for index, tile in enumerate(tiles):
-        images[tile] = decode_terrarium(fetch(tile))
+        images[tile] = decode_terrarium(fetch(tile)).astype(np.float32)
         if progress:
             progress((index + 1) / len(tiles), f"tile {index + 1} of {len(tiles)}")
 
@@ -159,7 +159,6 @@ def resolution_note(zoom: int, latitude: float, spacing_m: float) -> str:
 
 def paths_for(data_dir: Path, scenario_id: str) -> tuple[Path, Path]:
     directory = Path(data_dir) / "terrain"
-    directory.mkdir(parents=True, exist_ok=True)
     return directory / f"{scenario_id}.f32", directory / f"{scenario_id}.json"
 
 
@@ -187,16 +186,25 @@ def remove(data_dir: Path, scenario_id: str) -> None:
             path.unlink(missing_ok=True)
 
 
-def save(data_dir: Path, scenario_id: str, heights: np.ndarray, meta: HeightfieldMeta):
+def save(
+    data_dir: Path, scenario_id: str, heights: np.ndarray, meta: HeightfieldMeta,
+    still_wanted=lambda: True,
+):
     """
     Write the grid as raw little-endian float32 plus JSON metadata.
 
     Raw rather than an image format because the client reads it straight into a
     Float32Array — no decode step, no precision loss, and the byte order is
     fixed so it does not depend on the machine that wrote it.
+
+    @param still_wanted asked while nothing else can write or remove, so a
+        scenario deleted at this moment does not leave its ground behind.
     """
     binary_path, meta_path = paths_for(data_dir, scenario_id)
     with _writing:
+        if not still_wanted():
+            raise RuntimeError("scenario disappeared while its ground was being read")
+        binary_path.parent.mkdir(parents=True, exist_ok=True)
         _replace(binary_path, heights.astype("<f4").tobytes())
         _replace(meta_path, json.dumps(asdict(meta), indent=2).encode())
     return binary_path, meta_path

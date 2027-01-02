@@ -136,7 +136,7 @@ describe('roadEarthworks', () => {
       new THREE.Vector3(0, -4, 0), new THREE.Vector3(100, -4, 0), new THREE.Vector3(200, -4, 0)
     ];
 
-    expect(roadEarthworks(natural, graded, 10)).toEqual({ cut: 17_600, fill: 0 });
+    expect(roadEarthworks(natural, graded, 10)).toEqual({ cut: 12_800, fill: 0 });
 
     const lifted = graded.map(p => new THREE.Vector3(p.x, -p.y, p.z));
     expect(roadEarthworks(natural, lifted, 10)).toEqual({ cut: 0, fill: 17_600 });
@@ -153,7 +153,8 @@ describe('roadEarthworks', () => {
 
     const { cut, fill } = roadEarthworks(natural, graded, 10);
     // Two wedges, each 50 m long and 4 m deep at its far end, banks and all.
-    expect(cut).toBeCloseTo(1800, 6);
+    // The side of a cutting stands steeper than a bank.
+    expect(cut).toBeCloseTo(1400, 6);
     expect(fill).toBeCloseTo(1800, 6);
   });
 

@@ -1,4 +1,4 @@
-import { useRef, useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useCityStore } from '../../store/cityStore';
@@ -170,7 +170,11 @@ function signalAt(
 
 /** Every signal in the city. Heads on the same phase share their lamps. */
 function Signals({ signals }: { signals: Signal[] }) {
-  const lamps = useRef<Array<THREE.MeshStandardMaterial | null>>([]);
+  // Kept here and not as elements: a big site draws its signals in tiles, and
+  // each tile would have a lamp of its own that nothing switched.
+  const lamps = useMemo(() => [0, 1].flatMap(() => LENS_COLOURS.map(emissive =>
+    new THREE.MeshStandardMaterial({ emissive, emissiveIntensity: 0.05, toneMapped: false }))), []);
+  useEffect(() => () => lamps.forEach(lamp => lamp.dispose()), [lamps]);
 
   useFrame(({ clock }) => {
     /*
@@ -184,8 +188,8 @@ function Signals({ signals }: { signals: Signal[] }) {
     for (const phase of [0, 1] as const) {
       const lit = ['red', 'amber', 'green'].indexOf(aspectFor(clock.elapsedTime, phase));
       LENS_COLOURS.forEach((colour, i) => {
-        const lamp = lamps.current[phase * 3 + i];
-        if (!lamp || lamp.userData.lit === (i === lit)) return;
+        const lamp = lamps[phase * 3 + i];
+        if (lamp.userData.lit === (i === lit)) return;
         lamp.userData.lit = i === lit;
         lamp.emissiveIntensity = i === lit ? 4 : 0.05;
         lamp.color.set(i === lit ? colour : '#2a2a2a');
@@ -213,12 +217,7 @@ function Signals({ signals }: { signals: Signal[] }) {
         <meshStandardMaterial color="#22262c" roughness={0.7} />
       </Instances>
       {parts.lenses.map((placed, i) => (
-        <Instances key={i} geometry={LENS} placed={placed}>
-          <meshStandardMaterial
-            ref={(m: THREE.MeshStandardMaterial | null) => { lamps.current[i] = m; }}
-            emissive={LENS_COLOURS[i % 3]} emissiveIntensity={0.05} toneMapped={false}
-          />
-        </Instances>
+        <Instances key={i} geometry={LENS} placed={placed} material={lamps[i]} />
       ))}
     </>
   );

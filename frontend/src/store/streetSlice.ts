@@ -169,7 +169,7 @@ export const streetSlice: StateCreator<CityStore, [], [], StreetSlice> = (set, g
       // The first number not in use, so removing a street frees its name.
       let n = 1;
       while (roads.some(r => r.name === `New Street ${n}`)) n++;
-      const { path } = roundCorners(corners, type);
+      const { path } = roundCorners(corners, type, locations);
       const created: Road = {
         id: newId(), name: name || `New Street ${n}`, type, corners, path, distance: Math.round(streetLength(path))
       };
@@ -181,7 +181,7 @@ export const streetSlice: StateCreator<CityStore, [], [], StreetSlice> = (set, g
       const { locations, roads } = get();
       const road = roads.find(r => r.id === roadId);
       if (!road) return;
-      const changed = reshapeStreet(roads, roadId, corners ?? cornersOf(road), type);
+      const changed = reshapeStreet(roads, roadId, corners ?? cornersOf(road), type, locations);
       const problem = editProblem(changed, locations, roads);
       if (problem) {
         set({ roadProblem: problem });

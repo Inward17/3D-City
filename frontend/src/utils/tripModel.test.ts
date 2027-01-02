@@ -4,7 +4,7 @@ import {
   buildTripGraph, shortestRoute, shortestRoutesFrom, tripEnds, buildTrips,
   toDrivablePath, buildDrivablePaths, sampleByFlow, pathLength, advanceAlongTrip,
   nextTripFrom, BACKGROUND_CHURN, DETERRENCE_HALF_DISTANCE, DrivablePath,
-  tripsToDrivablePaths, legAt, zonesOf
+  tripsToDrivablePaths, legAt, zonesOf, GraphEdge
 } from './tripModel';
 import { buildRoadNetwork } from './roadNetwork';
 import { buildingCapacity } from './cityMetrics';
@@ -29,12 +29,21 @@ describe('zonesOf', () => {
   it('gathers a large one without losing a trip', () => {
     const locations = Array.from({ length: 600 }, (_, i) => at(`l${i}`, (i % 30) * 25, Math.floor(i / 30) * 25));
     const ends = locations.map((l, i) => ({ id: l.id, production: 1 + (i % 7), attraction: 1 + (i % 5) }));
-    const graph = new Map(locations.map(l => [l.id, []]));
+    const row = (ids: string[]) => ids.map((id, i): [string, GraphEdge[]] => [id, [ids[i - 1], ids[i + 1]]
+      .filter(Boolean).map(to => ({ to, linkId: `${id}${to}`, roadId: id, length: 25, time: 2, reversed: false }))]);
+    const ids = locations.map(l => l.id);
+    const graph = new Map(row(ids));
     const zones = zonesOf(ends, locations, graph);
     const total = (list: typeof ends) => list.reduce((n, e) => [n[0] + e.production, n[1] + e.attraction], [0, 0]);
 
     expect(zones.length).toBeLessThanOrEqual(150);
     expect(total(zones)).toEqual(total(ends));
+
+    // Two rows side by side with a river between them: neither stands for the other.
+    const [north, south] = [ids.slice(0, 300), ids.slice(300)];
+    const split = zonesOf(ends, locations, new Map([...row(north), ...row(south)]));
+    const pull = (list: typeof ends, side: string[]) => list.filter(e => side.includes(e.id)).reduce((n, e) => n + e.attraction, 0);
+    expect(pull(split, north)).toBe(pull(ends, north));
   });
 });
 

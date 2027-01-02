@@ -172,6 +172,12 @@ function roundDips(level: number[], run: number[], radius: number): void {
   }
 }
 
+/**
+ * Metres out per metre down of the side of a cutting. Ground that has never been
+ * moved stands steeper than a bank that was tipped there.
+ */
+export const CUT_BATTER = 1.5;
+
 export interface Earthworks {
   /** Material dug out, in cubic metres. */
   cut: number;
@@ -198,7 +204,7 @@ export function roadEarthworks(
   // The street itself, and a bank sloping down from each side of it: over a
   // stretch whose depth runs evenly from a to b, the mean of h² is (a²+ab+b²)/3.
   const add = (a: number, b: number, length: number) => {
-    const volume = (Math.abs(a + b) / 2 * width + EARTHWORK_BATTER * (a * a + a * b + b * b) / 3) * length;
+    const volume = (Math.abs(a + b) / 2 * width + (a + b < 0 ? CUT_BATTER : EARTHWORK_BATTER) * (a * a + a * b + b * b) / 3) * length;
     if (a + b < 0) cut += volume;
     else fill += volume;
   };

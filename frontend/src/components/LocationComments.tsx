@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle, Plus, X, Edit3, Trash2, User, Clock } from 'lucide-react';
 import { format } from 'date-fns';
-import { Comment, readComments, writeComments } from '../lib/comments';
+import type { Comment } from '../lib/comments';
+import { useCityStore } from '../store/cityStore';
 
 interface LocationCommentsProps {
-  projectId: string;
   locationId: string;
   locationName: string;
   onClose: () => void;
 }
+
+const NONE: Comment[] = [];
 
 const commentTypes = [
   { value: 'note', label: 'Note', color: 'blue' },
@@ -16,9 +18,10 @@ const commentTypes = [
   { value: 'suggestion', label: 'Suggestion', color: 'green' }
 ];
 
-export function LocationComments({ projectId, locationId, locationName, onClose }: LocationCommentsProps) {
-  const [comments, setComments] = useState(() => readComments(projectId, locationId));
-  const [problem, setProblem] = useState(false);
+export function LocationComments({ locationId, locationName, onClose }: LocationCommentsProps) {
+  const comments = useCityStore(s => s.comments[locationId]) ?? NONE;
+  const setComments = useCityStore(s => s.setComments);
+  const [problem, setProblem] = useState<string | null>(null);
   const [newComment, setNewComment] = useState('');
   const [newCommentType, setNewCommentType] = useState<Comment['type']>('note');
   const [editingComment, setEditingComment] = useState<string | null>(null);
@@ -28,19 +31,18 @@ export function LocationComments({ projectId, locationId, locationName, onClose 
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { dialog.current?.showModal?.(); }, []);
 
-  const saveComments = (updated: Comment[]) => {
+  const saveComments = async (updated: Comment[]) => {
     try {
-      writeComments(projectId, locationId, updated);
-    } catch {
-      setProblem(true);
+      await setComments(locationId, updated);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : '');
       return false;
     }
-    setProblem(false);
-    setComments(updated);
+    setProblem(null);
     return true;
   };
 
-  const addComment = () => {
+  const addComment = async () => {
     if (!newComment.trim()) return;
 
     const comment: Comment = {
@@ -52,12 +54,12 @@ export function LocationComments({ projectId, locationId, locationName, onClose 
     };
 
     const updatedComments = [...comments, comment];
-    if (saveComments(updatedComments)) setNewComment('');
+    if (await saveComments(updatedComments)) setNewComment('');
   };
 
   const deleteComment = (commentId: string) => {
     const updatedComments = comments.filter(c => c.id !== commentId);
-    saveComments(updatedComments);
+    void saveComments(updatedComments);
   };
 
   const startEdit = (comment: Comment) => {
@@ -65,7 +67,7 @@ export function LocationComments({ projectId, locationId, locationName, onClose 
     setEditContent(comment.content);
   };
 
-  const saveEdit = () => {
+  const saveEdit = async () => {
     if (!editContent.trim() || !editingComment) return;
 
     const updatedComments = comments.map(c => 
@@ -73,7 +75,7 @@ export function LocationComments({ projectId, locationId, locationName, onClose 
         ? { ...c, content: editContent.trim() }
         : c
     );
-    if (saveComments(updatedComments)) cancelEdit();
+    if (await saveComments(updatedComments)) cancelEdit();
   };
 
   const cancelEdit = () => {
@@ -173,7 +175,7 @@ export function LocationComments({ projectId, locationId, locationName, onClose 
                     />
                     <div className="flex gap-2">
                       <button
-                        onClick={saveEdit}
+                        onClick={() => void saveEdit()}
                         className="px-3 py-1 bg-sky-600 text-white text-xs rounded hover:bg-sky-700 transition-colors"
                       >
                         Save
@@ -203,9 +205,9 @@ export function LocationComments({ projectId, locationId, locationName, onClose 
         {/* Add Comment Form */}
         <div className="border-t border-slate-200 dark:border-slate-700 p-6">
           <div className="space-y-3">
-            {problem && (
+            {problem !== null && (
               <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">
-                That was not saved: this browser has no room left.
+                That was not saved. {problem}
               </p>
             )}
             <div className="flex gap-2" role="group" aria-label="Kind of comment">
@@ -236,7 +238,7 @@ export function LocationComments({ projectId, locationId, locationName, onClose 
                 rows={3}
               />
               <button
-                onClick={addComment}
+                onClick={() => void addComment()}
                 disabled={!newComment.trim()}
                 className="px-4 py-2 bg-sky-600 text-white rounded-lg hover:bg-sky-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center gap-2"
               >

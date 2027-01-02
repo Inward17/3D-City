@@ -68,7 +68,7 @@ def pixel_to_lonlat(x: float, y: float, zoom: int) -> tuple[float, float]:
     return lon, math.degrees(lat_rad)
 
 
-#: Most tiles one site may need, about 200 MB once joined together.
+#: Most tiles one site may need, about 100 MB once joined together.
 MAX_TILES = 400
 
 
@@ -134,7 +134,8 @@ def mosaic(
 
     # Nothing sensible to interpolate from where a tile is missing, so start at
     # sea level and let the caller notice the flat patch rather than a crash.
-    out = np.zeros((height * TILE_PIXELS, width * TILE_PIXELS), dtype=np.float64)
+    # Half the size of float64, and still to a few millimetres on Everest.
+    out = np.zeros((height * TILE_PIXELS, width * TILE_PIXELS), dtype=np.float32)
 
     for tile in tiles:
         data = images.get(tile)

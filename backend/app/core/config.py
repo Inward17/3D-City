@@ -79,7 +79,7 @@ class Settings(BaseSettings):
 
     # Host names the API answers to. Add the server's own name when other
     # machines are meant to reach it, e.g. ALLOWED_HOSTS='["city.example"]'.
-    ALLOWED_HOSTS: list[str] = ["localhost", "127.0.0.1"]
+    ALLOWED_HOSTS: list[str] = ["localhost", "127.0.0.1", "[::1]"]
 
     # App
     APP_NAME: str = "City Planning Platform"

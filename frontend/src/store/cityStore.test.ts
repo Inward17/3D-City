@@ -163,11 +163,19 @@ describe('when storage fails', () => {
   });
 
   it('leaves nothing open to save over a project it could not read', async () => {
-    vi.spyOn(localRepo, 'getCityData').mockRejectedValue(new Error('broken'));
+    vi.spyOn(localRepo, 'getCity').mockRejectedValue(new Error('broken'));
     useCityStore.setState({ currentProjectId: 'other', locations: [loc()] });
     await useCityStore.getState().fetchProjectData('p');
     expect(useCityStore.getState()).toMatchObject({ currentProjectId: null, locations: [], roads: [] });
     expect(useCityStore.getState().saveProblem).toBeTruthy();
+  });
+
+  it('keeps what is on screen when reading it a second time fails', async () => {
+    vi.spyOn(localRepo, 'getCity').mockRejectedValue(new Error('broken'));
+    useCityStore.setState({ currentProjectId: 'p', loading: false, locations: [loc()] });
+    await useCityStore.getState().fetchProjectData('p');
+    expect(useCityStore.getState()).toMatchObject({ currentProjectId: 'p', locations: [loc()], loading: false });
+    expect(useCityStore.getState().saveProblem).toContain('another tab');
   });
 });
 

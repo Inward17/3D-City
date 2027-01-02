@@ -103,7 +103,7 @@ docker compose up --build
 
 Open <http://localhost:8080>. The API and its docs are at <http://localhost:8000/docs>. The API's own data persists in the `planner-data` volume.
 
-To turn on the planning assistant, put `ANTHROPIC_API_KEY=...` in a `.env` file next to `docker-compose.yml` before starting. Both ports are bound to `127.0.0.1`, so only this computer can reach them, and therefore only you can use the key.
+To turn on the planning assistant, put `ANTHROPIC_API_KEY=...` in a `.env` file next to `docker-compose.yml` before starting. Both ports are bound to `127.0.0.1`, so only this computer can reach them, and therefore only you can use the key. That binding is the only thing keeping it private: requests reach the server through nginx, so Docker turns off the server's own check that they come from this machine (`ASSISTANT_ALLOW_REMOTE`). Put a sign-in in front before opening the ports to anyone else.
 
 ### Without Docker
 
@@ -158,7 +158,7 @@ The assistant needs the Python server in `backend/`, because it holds the API ke
 | `TERRAIN_ZOOM` | `13` | Terrarium tile zoom used for elevation |
 | `ANTHROPIC_API_KEY` | none | Enables the planning assistant |
 | `ASSISTANT_MODEL` | `claude-opus-5-5` | Model the assistant uses |
-| `ASSISTANT_ALLOW_REMOTE` | `false` | The assistant only answers requests from this machine unless set |
+| `ASSISTANT_ALLOW_REMOTE` | `false`; `true` under Docker | The assistant only answers requests from this machine unless set |
 | `CORS_ORIGINS` | `["http://localhost:5173", "http://localhost:4173"]` | Browser origins allowed to call the API |
 | `ALLOWED_HOSTS` | `["localhost", "127.0.0.1"]` | Host names the API answers to; add the server's own if other machines use it |
 

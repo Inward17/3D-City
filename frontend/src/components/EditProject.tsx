@@ -10,8 +10,8 @@ export function EditProject() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetchProjects().catch(error => console.error('Projects could not be read:', error)).finally(() => setLoading(false));
-  }, [fetchProjects]);
+    fetchProjects(id).catch(error => console.error('Projects could not be read:', error)).finally(() => setLoading(false));
+  }, [fetchProjects, id]);
 
   if (loading) {
     return (

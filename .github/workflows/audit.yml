@@ -1,0 +1,40 @@
+# Known vulnerabilities in what the project depends on. Apart from Checks, as
+# one can be published on any day without anything here having changed.
+name: Dependency audit
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  push:
+    branches: [main]
+    paths: ["frontend/package-lock.json", "backend/requirements*.txt", ".github/workflows/audit.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: npm audit --audit-level=moderate
+        working-directory: frontend
+
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # CVE-2026-137940 is in Pillow, which has no fixed version yet. The code it
+      # is in is never reached: only PNG tiles are opened (services/terrain/tiles.py).
+      # Take it off the list once there is a version to move to.
+      - run: >-
+          pipx run pip-audit==2.10.1 --disable-pip --require-hashes
+          -r requirements.txt --ignore-vuln CVE-2026-137940
+        working-directory: backend

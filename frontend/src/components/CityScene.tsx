@@ -74,12 +74,12 @@ const COMPILE_LIMIT_MS = 15000;
  * Has to come last in the scene, so that the sky's effect has lit it by now:
  * a shader is compiled for the lighting it finds.
  */
-function CompileFirst({ toScreen, onReady }: { toScreen: boolean; onReady: (toScreen: boolean) => void }) {
+function CompileFirst({ onReady }: { onReady: (ready: true) => void }) {
   const { gl, scene, camera } = useThree();
   useEffect(() => {
-    // Frames are drawn into the composer's buffer, not onto the screen, except
-    // over the street map, and the two need different shaders.
-    const target = toScreen ? null : new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+    // Frames are drawn into the composer's buffer, which needs other shaders
+    // than the screen does.
+    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
     gl.setRenderTarget(target);
     const compiling = gl.compile(scene, camera);
     gl.setRenderTarget(null);
@@ -94,18 +94,18 @@ function CompileFirst({ toScreen, onReady }: { toScreen: boolean; onReady: (toSc
       }
       if (compiling.size > 0 && performance.now() - started < COMPILE_LIMIT_MS) return;
       clearInterval(check);
-      onReady(toScreen);
+      onReady(true);
     }, 10);
     return () => {
       clearInterval(check);
-      target?.dispose();
+      target.dispose();
     };
-  }, [gl, scene, camera, toScreen, onReady]);
+  }, [gl, scene, camera, onReady]);
   return null;
 }
 
 function SceneContent({ locations, roads, showGeoMap, ready, onReady }: CitySceneProps & {
-  showGeoMap: boolean; ready: boolean; onReady: (toScreen: boolean) => void;
+  showGeoMap: boolean; ready: boolean; onReady: (ready: true) => void;
 }) {
   return (
     <Suspense fallback={null}>
@@ -151,29 +151,30 @@ function SceneContent({ locations, roads, showGeoMap, ready, onReady }: CityScen
       {/* UI layer - tooltips and overlays */}
       <UILayer locations={locations} />
 
-      {/*
-        Not over the map: the composer writes an opaque picture, and the map is
-        a separate element behind this canvas. The renderer's own tone mapping
-        takes over while it is away.
-      */}
-      {!showGeoMap && <EnhancedPostProcessing />}
+      <EnhancedPostProcessing overMap={showGeoMap} />
       {ready && <SlowComputerGuard />}
-      <CompileFirst toScreen={showGeoMap} onReady={onReady} />
+      <CompileFirst onReady={onReady} />
     </Suspense>
   );
 }
 
-/** The shadows and the grass are written for WebGL 2. Asked once: a browser allows few contexts. */
+/** The shadows and the grass are written for WebGL 2. Asked once, and let go: a browser allows few contexts. */
 let webgl2: boolean | null = null;
-const hasWebgl2 = () => (webgl2 ??= document.createElement('canvas').getContext('webgl2') !== null);
+const hasWebgl2 = () => {
+  if (webgl2 === null) {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    webgl2 = gl !== null;
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+  return webgl2;
+};
 
 /** Drawn again only for another city: the page around it changes far more often. */
 export const CityScene = memo(function CityScene({ locations, roads, paused = false }: CitySceneProps) {
   if (!hasWebgl2()) throw new Error('This browser has no WebGL 2.');
   const showGeoMap = useCityStore(s => s.showGeoMap);
-  /** What the shaders are compiled for: the street map needs its own set. */
-  const [readyFor, setReadyFor] = useState<boolean | null>(null);
-  const ready = readyFor === showGeoMap;
+  /** The shaders are compiled. */
+  const [ready, setReady] = useState(false);
 
   /*
     The graphics card can drop everything it holds: a driver restart, a laptop
@@ -183,7 +184,7 @@ export const CityScene = memo(function CityScene({ locations, roads, paused = fa
   const [lost, setLost] = useState(false);
   const [build, setBuild] = useState(0);
   const restart = () => {
-    setReadyFor(null);
+    setReady(false);
     setLost(false);
     setBuild(b => b + 1);
   };
@@ -220,7 +221,7 @@ export const CityScene = memo(function CityScene({ locations, roads, paused = fa
       dpr={[1, 2]}
       style={{ width: '100%', height: '100%' }}
     >
-      <SceneContent locations={locations} roads={roads} showGeoMap={showGeoMap} ready={ready} onReady={setReadyFor} />
+      <SceneContent locations={locations} roads={roads} showGeoMap={showGeoMap} ready={ready} onReady={setReady} />
     </Canvas>
   );
 });

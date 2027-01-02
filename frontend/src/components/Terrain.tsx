@@ -5,7 +5,8 @@ import { ThreeEvent } from '@react-three/fiber';
 import { Instances } from './optimized/Batched';
 import { getBuildingDimensions, getEffectiveDimensions } from '../utils/buildingDimensions';
 import { place, Placed } from '../utils/place';
-import { selectVisibleCity } from '../utils/selectVisibleCity';
+import { useKeyboardCursor } from '../hooks/useKeyboardCursor';
+import { useVisibleCity } from '../hooks/useVisibleCity';
 import { usePlots } from '../hooks/usePlots';
 import { Site, siteFor } from '../utils/plots';
 import { corridorSection } from '../utils/corridor';
@@ -160,7 +161,9 @@ export function Terrain() {
     return { w: ghost?.width ?? d.width, h: d.height, d: ghost?.depth ?? d.depth };
   }, [buildingTypeToPlace, ghost]);
 
-  const plots = usePlots(locations, roads);
+  // The same city the plots are drawn for: they are worked out for one at a time.
+  const visible = useVisibleCity();
+  const plots = usePlots(visible.locations, visible.roads);
   /** On the empty plot under the pointer, or else on the grid. */
   const siteAt = useCallback((x: number, z: number): Site => {
     const type = buildingTypeToPlace ?? 'Building';
@@ -170,22 +173,39 @@ export function Terrain() {
 
   const streetLand = useMemo(() => streetKeepOuts(roads), [roads]);
 
-  const activeSectors = useCityStore(s => s.activeSectors);
   const unseen = useMemo<Placed[]>(() => {
     if (!isPlacingBuilding) return [];
-    const seen = new Set(selectVisibleCity(locations, roads, activeSectors).locations);
+    const seen = new Set(visible.locations);
     return locations.filter(l => !seen.has(l)).map(l => {
       const { width, height, depth, angle } = getEffectiveDimensions(l);
       const [x, , z] = l.position;
       return { matrix: place([x, groundLevelFor(l) + height / 2, z], angle, [width, height, depth]) };
     });
-  }, [isPlacingBuilding, locations, roads, activeSectors]);
+  }, [isPlacingBuilding, locations, visible]);
 
   /** Does the ghost currently sit clear of every building and street? */
   const ghostIsValid = useMemo(() => {
     if (!ghost || !buildingTypeToPlace) return true;
     return isPlacementClear(ghost.position, buildingTypeToPlace, locations, streetLand, ghost);
   }, [ghost, buildingTypeToPlace, locations, streetLand]);
+
+  const placeAt = useCallback(async (x: number, z: number) => {
+    if (placingRef.current) return;
+    const site = siteAt(x, z);
+    // An occupied spot does nothing; the ghost has already shown it as invalid,
+    // so silently ignoring is less jarring than an error.
+    if (buildingTypeToPlace && !isPlacementClear(site.position, buildingTypeToPlace, locations, streetLand, site)) return;
+
+    placingRef.current = true;
+    setGhost(null);
+    try {
+      await addBuilding(site.position, `New ${buildingTypeToPlace ?? 'Building'}`, site);
+    } finally {
+      placingRef.current = false;
+    }
+  }, [buildingTypeToPlace, addBuilding, locations, streetLand, siteAt]);
+
+  useKeyboardCursor(isPlacingBuilding, (x, z) => setGhost(siteAt(x, z)), (x, z) => { void placeAt(x, z); });
 
   const handleTerrainClick = useCallback(
     async (event: ThreeEvent<MouseEvent>) => {
@@ -203,30 +223,12 @@ export function Terrain() {
         else setSelectedRoad(streetAt(event.point.x, event.point.z));
         return;
       }
-      if (placingRef.current) return;
       event.stopPropagation();
-
       // `point` comes from the analytic raycast above, so it is already on the
       // visible ground rather than on a flat plane through it.
-      const site = siteAt(event.point.x, event.point.z);
-
-      // Clicking an occupied spot does nothing; the ghost has already shown it
-      // as invalid, so silently ignoring is less jarring than an error.
-      if (buildingTypeToPlace && !isPlacementClear(site.position, buildingTypeToPlace, locations, streetLand, site)) {
-        return;
-      }
-
-      const name = `New ${buildingTypeToPlace ?? 'Building'}`;
-
-      placingRef.current = true;
-      setGhost(null);
-      try {
-        await addBuilding(site.position, name, site);
-      } finally {
-        placingRef.current = false;
-      }
+      await placeAt(event.point.x, event.point.z);
     },
-    [isPlacingBuilding, isPlacingRoute, buildingTypeToPlace, addBuilding, pickRoutePoint, locations, roads, streetLand, siteAt, streetAt]
+    [isPlacingBuilding, isPlacingRoute, pickRoutePoint, roads, placeAt, streetAt]
   );
 
   const handlePointerMove = useCallback(
@@ -257,7 +259,6 @@ export function Terrain() {
         onPointerMove={handlePointerMove}
         onPointerLeave={() => setGhost(null)}
         receiveShadow
-       
       >
         {showGeoMap ? (
           <meshBasicMaterial visible={false} />

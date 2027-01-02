@@ -108,6 +108,19 @@ export const networkLength = (network: RoadNetwork): number =>
  * looked better for it.
  */
 export function reachable(graph: TripGraph, ends: TripEnd[]): { ids: Set<string>; unserved: number } {
+  const groups = connected(graph, ends);
+
+  const drawnTo = (group: TripEnd[]) => group.reduce((sum, e) => sum + e.attraction, 0);
+  const everywhere = drawnTo(ends);
+  // Each group's people wanted to go all over the city, in proportion to its pull.
+  const unserved = everywhere === 0 ? 0 : groups.reduce((sum, group) =>
+    sum + group.reduce((people, e) => people + e.production, 0) * (1 - drawnTo(group) / everywhere), 0);
+  const largest = groups.reduce<TripEnd[]>((most, g) => (g.length > most.length ? g : most), []);
+  return { ids: new Set(largest.length > 1 ? largest.map(e => e.id) : []), unserved };
+}
+
+/** Trip ends sorted into those that can be driven between. */
+function connected(graph: TripGraph, ends: TripEnd[]): TripEnd[][] {
   const groups: TripEnd[][] = [];
   const endOf = new Map(ends.map(e => [e.id, e]));
   const seen = new Set<string>();
@@ -125,14 +138,7 @@ export function reachable(graph: TripGraph, ends: TripEnd[]): { ids: Set<string>
     }
     groups.push(group);
   }
-
-  const drawnTo = (group: TripEnd[]) => group.reduce((sum, e) => sum + e.attraction, 0);
-  const everywhere = drawnTo(ends);
-  // Each group's people wanted to go all over the city, in proportion to its pull.
-  const unserved = everywhere === 0 ? 0 : groups.reduce((sum, group) =>
-    sum + group.reduce((people, e) => people + e.production, 0) * (1 - drawnTo(group) / everywhere), 0);
-  const largest = groups.reduce<TripEnd[]>((most, g) => (g.length > most.length ? g : most), []);
-  return { ids: new Set(largest.length > 1 ? largest.map(e => e.id) : []), unserved };
+  return groups;
 }
 
 export interface Route {
@@ -250,8 +256,8 @@ const MAX_ZONES = 150;
  *
  * Every pair of ends is a journey to route, so an imported town of 600
  * buildings would have 360,000. Past `MAX_ZONES`, each building's trips are
- * counted at the busiest one close by. None are lost; they join the street a
- * few doors along.
+ * counted at the busiest one close by that it can be driven to from. None are
+ * lost; they join the street a few doors along, and never one across a river.
  */
 export function zonesOf(ends: TripEnd[], locations: Location[], graph: TripGraph): TripEnd[] {
   if (ends.length <= MAX_ZONES) return ends;
@@ -260,6 +266,10 @@ export function zonesOf(ends: TripEnd[], locations: Location[], graph: TripGraph
   const byWeight = ends.filter(e => graph.has(e.id))
     .sort((a, b) => b.production + b.attraction - a.production - a.attraction);
 
+  const groupOf = new Map(connected(graph, byWeight).flatMap((group, i) => group.map(e => [e.id, i] as const)));
+  // And one for each part of town that is cut off, however many there are.
+  const most = MAX_ZONES - 1 + new Set(groupOf.values()).size;
+
   for (let reach = 30; ; reach *= 1.25) {
     const zones: TripEnd[] = [];
     for (const end of byWeight) {
@@ -267,6 +277,7 @@ export function zonesOf(ends: TripEnd[], locations: Location[], graph: TripGraph
       let nearest: TripEnd | null = null;
       let distance = reach;
       for (const zone of zones) {
+        if (groupOf.get(zone.id) !== groupOf.get(end.id)) continue;
         const [zx, , zz] = at.get(zone.id)!;
         const d = Math.hypot(zx - x, zz - z);
         if (d < distance) { nearest = zone; distance = d; }
@@ -274,9 +285,9 @@ export function zonesOf(ends: TripEnd[], locations: Location[], graph: TripGraph
       if (nearest) {
         nearest.production += end.production;
         nearest.attraction += end.attraction;
-      } else if (zones.push({ ...end }) > MAX_ZONES) break;
+      } else if (zones.push({ ...end }) > most) break;
     }
-    if (zones.length <= MAX_ZONES) return zones;
+    if (zones.length <= most) return zones;
   }
 }
 

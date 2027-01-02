@@ -5,6 +5,11 @@ import backendSource from '../../../backend/app/services/assistant.py?raw';
 import { runTool, ToolContext } from './assistantTools';
 import { useCityStore } from '../store/cityStore';
 import { cityPlanningData } from '../data/cityPlanningData';
+import { answer as solve } from '../hooks/assignmentWorker';
+import { networkFor } from '../hooks/useRoadNetwork';
+import { buildLinks, describe as describeTraffic } from '../utils/assignment';
+import { PEOPLE_PER_CAR } from '../utils/trafficDemand';
+import { buildTripGraph } from '../utils/tripModel';
 import { summarise } from '../utils/scenarioCompare';
 
 /**
@@ -70,6 +75,27 @@ describe('reading the plan', () => {
     expect(overview.roads[0]).toMatchObject({ name: '1st Avenue', path: expect.any(Array) });
   });
 
+  it('gives a ward in parts, and finds the rest', async () => {
+    const [one] = cityPlanningData.locations;
+    useCityStore.setState({
+      locations: Array.from({ length: 15_000 }, (_, i) => ({
+        ...one, id: `b${i}`, name: `House ${i}`, type: 'Building' as const, position: [(i % 125) * 30, 0, Math.floor(i / 125) * 30] as [number, number, number]
+      })),
+      roads: []
+    });
+    const { content } = await runTool('get_city_overview', {}, yes);
+    expect(content.length).toBeLessThan(50_000);
+    const overview = parse(content);
+    expect(overview.totals).toMatchObject({ buildings: 15_000, byType: { Building: 15_000 } });
+    expect(overview.buildingsLeftOut).toContain('find_buildings');
+
+    const near = await runTool('find_buildings', { name: '', type: 'any', x: 3000, z: 3000 }, yes);
+    expect(near.content.length).toBeLessThan(50_000);
+    expect(parse(near.content).buildings[0]).toMatchObject({ x: 3000, z: 3000 });
+    const named = parse((await runTool('find_buildings', { name: 'house 14999', type: 'any', x: 0, z: 0 }, yes)).content);
+    expect(named).toMatchObject({ matching: 1, buildings: [{ id: 'b14999' }] });
+  });
+
   it('only shows what is drawn, not sectors that are switched off', async () => {
     useCityStore.setState({ activeSectors: [] });
     const overview = parse((await runTool('get_city_overview', {}, yes)).content);
@@ -89,8 +115,13 @@ describe('reading the plan', () => {
   });
 
   it('reports crossings with a delay for each style', async () => {
-    const crossings = parse((await runTool('get_crossings', {}, yes)).content);
-    expect(crossings.length).toBeGreaterThan(0);
+    const { crossings, total } = parse((await runTool('get_crossings', {}, yes)).content);
+    expect(crossings).toHaveLength(total);
+    expect(total).toBeGreaterThan(0);
+    const road = crossings[0].roads[0].id;
+    const on = parse((await runTool('get_crossings', { road_id: road }, yes)).content);
+    expect(on.total).toBeLessThan(total);
+    expect(on.crossings.every((c: typeof crossings[0]) => c.roads.some((r: { id: string }) => r.id === road))).toBe(true);
     expect(crossings[0].options.map((o: { style: string }) => o.style)).toContain('roundabout');
   });
 
@@ -108,6 +139,14 @@ describe('traffic', () => {
     const compared = summarise(locations, roads, { hour: Math.floor(timeOfDay), trafficRate: 1, weather: 'clear' });
     expect(report.totalVehicleHours).toBeGreaterThan(0);
     expect(report.totalVehicleHours).toBeCloseTo(compared.vehicleHours, 1);
+
+    // And as on screen, which is worked out somewhere else again.
+    const network = networkFor(locations, roads, {}, [], useCityStore.getState().groundEpoch);
+    const shown = solve({
+      links: buildLinks(network, 'clear'), graph: buildTripGraph(network), locations, hour: Math.floor(timeOfDay), rate: 1, occupantsPerVehicle: PEOPLE_PER_CAR
+    });
+    const hours = describeTraffic(buildLinks(network, 'clear'), shown.demand, shown.solution).totalTravelTime;
+    expect(hours).toBeCloseTo(compared.vehicleHours, 1);
   });
 });
 
@@ -193,7 +232,7 @@ describe('remove_building', () => {
 
 describe('the rest of the plan controls', () => {
   it('rebuilds a crossing, and refuses a key that does not exist', async () => {
-    const [crossing] = parse((await runTool('get_crossings', {}, yes)).content);
+    const { crossings: [crossing] } = parse((await runTool('get_crossings', {}, yes)).content);
     expect((await runTool('set_crossing_style', { crossing_key: 'nope', style: 'bridge' }, yes)).isError).toBe(true);
 
     const outcome = await runTool('set_crossing_style', { crossing_key: crossing.key, style: 'bridge' }, yes);
@@ -211,7 +250,7 @@ describe('the rest of the plan controls', () => {
   });
 
   it('leaves crossings and grades alone when the person says no', async () => {
-    const [crossing] = parse((await runTool('get_crossings', {}, yes)).content);
+    const { crossings: [crossing] } = parse((await runTool('get_crossings', {}, yes)).content);
     const styles = useCityStore.getState().crossingStyles;
     const graded = useCityStore.getState().gradedRoads;
     const bridge = await runTool('set_crossing_style', { crossing_key: crossing.key, style: 'bridge' }, no);

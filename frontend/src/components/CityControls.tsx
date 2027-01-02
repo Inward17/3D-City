@@ -183,7 +183,7 @@ export function CityControls() {
         <div className="mb-2 flex items-baseline justify-between">
           <h3 className="panel-heading">Traffic</h3>
           <span className="font-mono text-sm font-medium tabular-nums text-slate-800 dark:text-slate-100">
-            {demand.vehicles}
+            {demand.vehicles} <span className="font-sans text-[11px] font-normal text-slate-500 dark:text-slate-400">vehicles shown</span>
           </span>
         </div>
 
