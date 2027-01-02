@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ThreeEvent } from '@react-three/fiber';
 import type { Placed } from '../../utils/place';
-import { tilesOf } from '../../utils/tiles';
+import { useTiles } from '../../hooks/useTiles';
 
 /*
   Draw calls, not triangles, are what a frame of this city costs: each mesh is
@@ -29,7 +29,7 @@ interface InstancesProps {
 
 /** One shape in many places, a draw call for each tile. The shape is shared, so never disposed. */
 export function Instances({ placed, ...props }: InstancesProps) {
-  const tiles = useMemo(() => tilesOf(placed, p => [p.matrix.elements[12], p.matrix.elements[14]]), [placed]);
+  const tiles = useTiles(placed, p => [p.matrix.elements[12], p.matrix.elements[14]]);
   return <>{tiles.map(tile => <InstancesTile key={tile.key} placed={tile.items} {...props} />)}</>;
 }
 
@@ -74,12 +74,12 @@ interface MergedProps {
 
 /** Many shapes that share a material and never move, a draw call for each tile. */
 export function Merged({ shapes, ...props }: MergedProps) {
-  const tiles = useMemo(() => tilesOf(shapes, s => {
+  const tiles = useTiles(shapes, s => {
     const at = s.attributes.position;
     // A shape is filed by its middle vertex: near enough, as each tile is measured whole.
     const middle = at.count >> 1;
     return [at.getX(middle), at.getZ(middle)];
-  }), [shapes]);
+  });
   return <>{tiles.map(tile => <MergedTile key={tile.key} shapes={tile.items} {...props} />)}</>;
 }
 

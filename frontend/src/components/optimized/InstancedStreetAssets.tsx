@@ -14,6 +14,7 @@ import { levelAt, corridorSection } from '../../utils/corridor';
 import { distanceToNearestBuilding } from '../../utils/buildingCollision';
 import { RoadNetwork } from '../../utils/roadNetwork';
 import { roundaboutRadii } from '../../utils/roadCrossings';
+import { onGround } from '../../utils/onGround';
 import { useRoadNetwork } from '../../hooks/useRoadNetwork';
 import { Grid } from '../../utils/grid';
 import { tilesOf } from '../../utils/tiles';
@@ -235,7 +236,8 @@ function InstancedAsset({
   );
 }
 
-export function InstancedStreetAssets({ locations, roads }: InstancedStreetAssetsProps) {
+export function InstancedStreetAssets({ locations: buildings, roads }: InstancedStreetAssetsProps) {
+  const locations = onGround(buildings);
   // Same routed network the carriageways are drawn from, so the pavement
   // furniture follows exactly the road the user can see.
   const network = useRoadNetwork(locations, roads);

@@ -1,15 +1,16 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { useCityStore } from '../../store/cityStore';
 import { useSun } from '../../hooks/useSun';
 import type { Location, Road } from '../../types/city';
 import { usePlots } from '../../hooks/usePlots';
-import { facing } from '../../utils/plots';
+import { facing, Plot, Turn } from '../../utils/plots';
 import { gardenWall } from '../../utils/yards';
 import { facadeOf, FacadePart, FacadeWindow, litShare } from '../../utils/facade';
 import { surface, surfaceUniforms } from '../../render/surface';
-import { Tile, tilesOf } from '../../utils/tiles';
+import type { Tile } from '../../utils/tiles';
+import { useTiles } from '../../hooks/useTiles';
 import { Within } from './Tiles';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -65,9 +66,9 @@ const LAMPS = ['#ffcf8a', '#ffdca8', '#ffc070', '#dfe8ff', '#fff0d0'].map(c => n
 const FRAMES_SEEN = 350;
 const PARTS_SEEN = 1100;
 
-interface Fronts { windows: FacadeWindow[]; location: Location }
+interface Front { windows: FacadeWindow[]; parts: FacadePart[]; location: Location; turn: Turn }
 
-function Windows({ tile }: { tile: Tile<Fronts> }) {
+function Windows({ tile }: { tile: Tile<Front> }) {
   const windows = useMemo(() => tile.items.map(f => f.windows), [tile]);
   const locations = useMemo(() => tile.items.map(f => f.location), [tile]);
   const glass = useRef<THREE.InstancedMesh>(null);
@@ -141,7 +142,8 @@ function Windows({ tile }: { tile: Tile<Fronts> }) {
 }
 
 function Parts({ parts, shape }: { parts: FacadePart[]; shape: FacadePart['shape'] }) {
-  const tiles = useMemo(() => tilesOf(parts.filter(p => p.shape === shape), p => [p.x, p.z]), [parts, shape]);
+  const own = useMemo(() => parts.filter(p => p.shape === shape), [parts, shape]);
+  const tiles = useTiles(own, p => [p.x, p.z]);
   return <>{tiles.map(tile => <Within key={tile.key} tile={tile} reach={PARTS_SEEN}><PartsTile own={tile.items} shape={shape} /></Within>)}</>;
 }
 
@@ -186,15 +188,29 @@ export function InstancedFacades({ locations, roads }: { locations: Location[]; 
   const groundEpoch = useCityStore(s => s.groundEpoch);
   /* eslint-disable-next-line react-hooks/exhaustive-deps --
      groundEpoch versions the module-level ground facadeOf measures from. */
-  const facades = useMemo(() => locations.map(l => facadeOf(l, facing(l, roads))), [locations, roads, groundEpoch]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- as above.
-  const walls = useMemo(() => plots.flatMap(p => (p.building ? gardenWall(p, facing(p.building, roads)) : [])), [plots, roads, groundEpoch]);
-  const fronts = useMemo(() => tilesOf(
-    facades.map(({ windows }, i): Fronts => ({ windows, location: locations[i] })),
-    ({ location: { position: [x, , z] } }) => [x, z]
-  /* eslint-disable-next-line react-hooks/exhaustive-deps --
-     facades is made from these locations; with a new list it would pair old windows with new buildings. */
-  ), [facades]);
+  const kept = useMemo(() => ({ fronts: new WeakMap<Location, Front>(), walls: new WeakMap<Plot, FacadePart[]>() }), [groundEpoch]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- which way a building faces is by these streets.
+  const turns = useMemo(() => new WeakMap<Location, Turn>(), [roads]);
+  const turnOf = useCallback((l: Location) => {
+    let turn = turns.get(l);
+    if (turn === undefined) turns.set(l, turn = facing(l, roads));
+    return turn;
+  }, [turns, roads]);
+
+  // Made again only for a building that changed, or that a street edit turned round.
+  const facades = useMemo(() => locations.map(location => {
+    const turn = turnOf(location);
+    let front = kept.fronts.get(location);
+    if (front?.turn !== turn) kept.fronts.set(location, front = { ...facadeOf(location, turn), location, turn });
+    return front;
+  }), [locations, turnOf, kept]);
+  const walls = useMemo(() => plots.flatMap(plot => {
+    if (!plot.building) return [];
+    let wall = kept.walls.get(plot);
+    if (!wall) kept.walls.set(plot, wall = gardenWall(plot, turnOf(plot.building)));
+    return wall;
+  }), [plots, turnOf, kept]);
+  const fronts = useTiles(facades, ({ location: { position: [x, , z] } }) => [x, z]);
   const parts = useMemo(() => [...facades.flatMap(f => f.parts), ...walls], [facades, walls]);
 
   return (

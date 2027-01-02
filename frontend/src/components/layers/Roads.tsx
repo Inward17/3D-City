@@ -11,6 +11,7 @@ import { congestionColour, worstSaturationByLink } from '../../utils/assignment'
 import { structureSpans, pointAlong } from '../../utils/roadCrossings';
 import { GROUND_LAYER, groundLayer } from '../../utils/groundLayers';
 import { Stretch, streetsBuilt } from '../../utils/streetShapes';
+import { onGround } from '../../utils/onGround';
 import { surface as pbr } from '../../render/surface';
 import { NetworkRoad, RoadNetwork } from '../../utils/roadNetwork';
 import { JunctionsLayer } from './Junctions';
@@ -30,9 +31,10 @@ const BOX = new BoxGeometry(1, 1, 1);
 const present = <T,>(value: T | null): value is T => value !== null;
 
 /** Every street in the city, one draw call for each material and tile. */
-function Streets({ network, locations, congestion }: {
+function Streets({ network, locations: buildings, congestion }: {
   network: RoadNetwork; locations: Location[]; congestion: Map<string, Stretch[]> | null
 }) {
+  const locations = onGround(buildings);
   /*
     Which ground this geometry is standing on.
 

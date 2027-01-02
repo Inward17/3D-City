@@ -1,8 +1,9 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { leafMaterial, Plant, plantLibrary, PlantKind } from '../../render/foliage';
 import { surface } from '../../render/surface';
-import { Tile, tilesOf } from '../../utils/tiles';
+import { Tile } from '../../utils/tiles';
+import { useTiles } from '../../hooks/useTiles';
 import { Within } from './Tiles';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -32,10 +33,12 @@ function lumpOf(kind: PlantKind): THREE.BufferGeometry {
 }
 
 const at = (p: Plant): [number, number] => [p.x, p.z];
+const same = (a: Plant, b: Plant) =>
+  a.x === b.x && a.y === b.y && a.z === b.z && a.scale === b.scale && a.turn === b.turn && a.tint === b.tint;
 
 /** Every plant of one kind: lumps far off, and close by leaves and trunks. */
 export function Plants({ kind, plants }: { kind: PlantKind; plants: Plant[] }) {
-  const tiles = useMemo(() => tilesOf(plants, at), [plants]);
+  const tiles = useTiles(plants, at, undefined, same);
   return (
     <group name={`plants-${kind}`}>
       {tiles.map(tile => (
@@ -49,7 +52,7 @@ export function Plants({ kind, plants }: { kind: PlantKind; plants: Plant[] }) {
 
 /** A tile some of which is near enough for leaves, in smaller ones that each are or are not. */
 function Close({ kind, tile }: { kind: PlantKind; tile: Tile<Plant> }) {
-  const tiles = useMemo(() => (tile.centre ? tilesOf(tile.items, at, LEAF_TILE) : [tile]), [tile]);
+  const tiles = useTiles(tile.items, at, LEAF_TILE, same);
   return tiles.map(t => (
     <Within key={t.key} tile={t} reach={LEAVES_SEEN} far={<Lumps kind={kind} plants={t.items} />}>
       <Leaves kind={kind} plants={t.items} />

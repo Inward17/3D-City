@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from 'react';
 import { Location, Road } from '../types/city';
 import { useCityStore } from '../store/cityStore';
-import { buildRoadNetwork, RoadNetwork } from '../utils/roadNetwork';
+import { buildRoadNetwork, RoadNetwork, withBuildings } from '../utils/roadNetwork';
+import { onGround } from '../utils/onGround';
 import type { CrossingStyle } from '../utils/roadCrossings';
 
 /**
@@ -38,15 +39,19 @@ let cache: {
 
 /** The network of this city, built again only if it is not the last one asked for. */
 export function networkFor(
-  locations: Location[], roads: Road[], styles: Record<string, CrossingStyle>, graded: string[], epoch: number
+  buildings: Location[], roads: Road[], styles: Record<string, CrossingStyle>, graded: string[], epoch: number
 ): RoadNetwork {
-  if (
-    !cache || cache.locations !== locations || cache.roads !== roads || cache.styles !== styles ||
-    cache.graded !== graded || cache.epoch !== epoch
-  ) {
-    cache = { locations, roads, styles, graded, epoch, result: buildRoadNetwork(locations, roads, styles, graded) };
+  const locations = onGround(buildings);
+  const streets = cache?.roads === roads && cache.styles === styles && cache.graded === graded && cache.epoch === epoch
+    ? cache : null;
+  if (streets?.locations !== locations) {
+    cache = {
+      locations, roads, styles, graded, epoch,
+      result: (streets && withBuildings(streets.result, streets.locations, locations))
+        ?? buildRoadNetwork(locations, roads, styles, graded)
+    };
   }
-  return cache.result;
+  return cache!.result;
 }
 
 export function useRoadNetwork(locations: Location[], roads: Road[]): RoadNetwork {

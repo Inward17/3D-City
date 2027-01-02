@@ -1,9 +1,10 @@
-import { useEffect, useMemo } from 'react';
+import { useDeferredValue, useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { createNoise2D } from 'simplex-noise';
 import seedrandom from 'seedrandom';
 import { useCityStore } from '../../store/cityStore';
 import { Location, Road } from '../../types/city';
+import { onGround } from '../../utils/onGround';
 import { useRoadNetwork } from '../../hooks/useRoadNetwork';
 import { usePlots } from '../../hooks/usePlots';
 import { distanceToFootprint, footprintOf } from '../../utils/buildingCollision';
@@ -110,7 +111,10 @@ function plant(mask: GroundMask, locations: Location[], plots: Plot[]): Record<P
   return out;
 }
 
-export function InstancedVegetation({ locations, roads }: { locations: Location[]; roads: Road[] }) {
+export function InstancedVegetation(city: { locations: Location[]; roads: Road[] }) {
+  // Planted in a turn of its own, after the edit itself is on screen.
+  const locations = useDeferredValue(onGround(city.locations));
+  const roads = useDeferredValue(city.roads);
   const network = useRoadNetwork(locations, roads);
   const plots = usePlots(locations, roads);
   const graphics = useCityStore(s => s.graphics);

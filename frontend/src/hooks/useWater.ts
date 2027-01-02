@@ -4,6 +4,7 @@ import { GROUND_EXTENT, setWater } from '../utils/terrain';
 import { DryPad, GENERATED_RIVER, isNearWater, WaterShape } from '../utils/water';
 import { getEffectiveDimensions } from '../utils/buildingDimensions';
 import { fetchWater } from '../lib/waterTiles';
+import type { Location } from '../types/city';
 
 /**
  * Put water on whichever ground the city is standing on.
@@ -46,17 +47,23 @@ export function useWater(site: { lat: number; lng: number } | null) {
     Plots by the water, which it has to go round. Compared by value: moving a
     building across town must not re-cut the river and rebuild the ground.
   */
+  // Only a building that is new or changed has to be asked again.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the answers are about these shapes.
+  const asked = useMemo(() => new WeakMap<Location, DryPad | null>(), [shapes]);
   const dryKey = useMemo(() => {
     if (!shapes) return '[]';
-    const pads: DryPad[] = [];
-    for (const location of locations) {
+    const padOf = (location: Location): DryPad | null => {
       const { width, depth } = getEffectiveDimensions(location);
       const radius = location.type === 'Park' ? 34 : Math.hypot(width, depth) / 2 + 6;
       const [x, , z] = location.position;
-      if (isNearWater(shapes, x, z, radius + 20)) pads.push({ x, z, radius });
-    }
-    return JSON.stringify(pads);
-  }, [shapes, locations]);
+      return isNearWater(shapes, x, z, radius + 20) ? { x, z, radius } : null;
+    };
+    return JSON.stringify(locations.flatMap(location => {
+      let pad = asked.get(location);
+      if (pad === undefined) asked.set(location, pad = padOf(location));
+      return pad ?? [];
+    }));
+  }, [shapes, locations, asked]);
 
   useEffect(() => {
     if (!shapes) {

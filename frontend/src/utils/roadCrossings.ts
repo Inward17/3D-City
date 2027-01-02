@@ -154,6 +154,20 @@ export function fitRoundabout(junctionWidth: number, clearance: number): Roundab
   return { outer: minimum, fits: false };
 }
 
+const roomFor = (junctionWidth: number, x: number, z: number, buildings: Location[]) => fitRoundabout(
+  junctionWidth, distanceToNearestBuilding(x, z, buildings, naturalRoundabout(junctionWidth) + ROUNDABOUT_BUILDING_GAP)
+);
+
+/** Whether every junction near a changed building would still be given the same roundabout. */
+export function roomAsBefore(crossings: Crossing[], changed: Location[], buildings: Location[]): boolean {
+  return crossings.every(({ point: { x, y }, junctionWidth, roundaboutOuter, roundaboutFits }) => {
+    const reach = naturalRoundabout(junctionWidth) + ROUNDABOUT_BUILDING_GAP;
+    if (distanceToNearestBuilding(x, y, changed, reach) === Infinity) return true;
+    const { outer, fits } = roomFor(junctionWidth, x, y, buildings);
+    return outer === roundaboutOuter && fits === roundaboutFits;
+  });
+}
+
 /**
  * Intersection of segments p1->p2 and p3->p4, or null if they don't cross
  * within both spans.
@@ -274,12 +288,7 @@ export function findCrossings(
         );
 
         // A roundabout has to physically fit between the buildings around it.
-        const fit = fitRoundabout(
-          junctionWidth,
-          distanceToNearestBuilding(
-            hit.x, hit.y, buildings, naturalRoundabout(junctionWidth) + ROUNDABOUT_BUILDING_GAP
-          )
-        );
+        const fit = roomFor(junctionWidth, hit.x, hit.y, buildings);
 
         // Fall back to signals rather than drawing an island through a building.
         const style: CrossingStyle =

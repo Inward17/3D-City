@@ -454,7 +454,7 @@ export class Traffic {
     for (const v of this.vehicles) {
       if (!v.wanted) { v.active = false; v.holds = null; }
       // A few each frame: laying out a journey for all of them at once is a stall.
-      else if (!v.active && tries < 40) { tries++; this.spawn(v); }
+      else if (!v.active && tries < 10) { tries++; this.spawn(v); }
     }
 
     this.sort();

@@ -313,13 +313,57 @@ function divide(ring: Corner[], buildings: Location[]): Plot[] {
   return whole();
 }
 
-/** Every plot in the city, whether or not anything stands on it. */
+type Streets = Array<Pick<Road, 'path' | 'type'>>;
+/** The blocks of the last city asked about, and how each was divided for what stood on it. */
+let kept: {
+  roads: Streets; rings: string; streets: Grid<KeepOut>;
+  blocks: Array<{ ring: Corner[]; own: Location[]; plots: Plot[] | null }>;
+} | null = null;
+
+const sameItems = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((item, i) => item === b[i]);
+
+/**
+ * Every plot in the city, whether or not anything stands on it.
+ *
+ * Only a block whose streets or buildings changed is divided again; the plots
+ * of the others are the very same ones as before.
+ */
 export function plotsOf(
-  roads: Array<Pick<Road, 'path' | 'type'>>, locations: Location[],
+  roads: Streets, locations: Location[],
   /** Roundabouts, which take the corners off the plots round them. */
   rings: KeepOut[] = []
 ): Plot[] {
-  const land = rings.reduce((blocks, ring) => blocks.flatMap(block => {
+  const key = JSON.stringify(rings);
+  if (!kept || kept.rings !== key || !sameItems(kept.roads, roads)) {
+    kept = {
+      roads, rings: key,
+      // A street that is in a loop of its own inside a block, or strays off its
+      // line, still must not run through a plot.
+      streets: keepOutGrid(streetKeepOuts(roads)),
+      blocks: landOf(roads, rings).map(ring => ({ ring, own: [], plots: null }))
+    };
+  }
+  const { streets, blocks } = kept;
+  const buildings = new Grid<Location>(60);
+  for (const l of locations) buildings.add(l, l.position[0], l.position[2]);
+  const on = <T,>(grid: Grid<T>, ring: Corner[]) => {
+    const { x0, z0, x1, z1 } = ringBox(ring);
+    return grid.near(x0, z0, x1, z1);
+  };
+  return blocks.flatMap(block => {
+    const own = on(buildings, block.ring).filter(l => insideRing(block.ring, l.position[0], l.position[2]));
+    if (!block.plots || !sameItems(block.own, own)) {
+      block.own = own;
+      block.plots = divide(block.ring, own)
+        .filter(plot => !on(streets, plot.ring).some(s => insideRing(plot.ring, s.x, s.z)));
+    }
+    return block.plots;
+  });
+}
+
+/** The blocks, less the corners roundabouts take. */
+function landOf(roads: Streets, rings: KeepOut[]): Corner[][] {
+  return rings.reduce((blocks, ring) => blocks.flatMap(block => {
     const near = block.reduce((a, b) =>
       (Math.hypot(b.x - ring.x, b.z - ring.z) < Math.hypot(a.x - ring.x, a.z - ring.z) ? b : a));
     if (Math.hypot(near.x - ring.x, near.z - ring.z) >= ring.radius) return [block];
@@ -328,19 +372,6 @@ export function plotsOf(
     return cutRing(block, nx, nz, nx * ring.x + nz * ring.z + ring.radius).above
       .map(piece => piece.map(p => ({ ...p })));
   }), blocksOf(roads));
-
-  // A street that is in a loop of its own inside a block, or strays off its
-  // line, still must not run through a plot.
-  const streets = keepOutGrid(streetKeepOuts(roads));
-  const buildings = new Grid<Location>(60);
-  for (const l of locations) buildings.add(l, l.position[0], l.position[2]);
-  const on = <T,>(grid: Grid<T>, ring: Corner[]) => {
-    const { x0, z0, x1, z1 } = ringBox(ring);
-    return grid.near(x0, z0, x1, z1);
-  };
-  return land
-    .flatMap(ring => divide(ring, on(buildings, ring).filter(l => insideRing(ring, l.position[0], l.position[2]))))
-    .filter(plot => !on(streets, plot.ring).some(s => insideRing(plot.ring, s.x, s.z)));
 }
 
 export const plotAt = (plots: Plot[], x: number, z: number): Plot | undefined =>

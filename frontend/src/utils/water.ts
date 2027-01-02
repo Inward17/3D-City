@@ -1,3 +1,5 @@
+import { boxOf, toBox } from './grid';
+
 /**
  * Rivers and lakes, and what they do to the ground.
  *
@@ -297,6 +299,9 @@ export function isNearWater(shapes: WaterShape[], x: number, z: number, within: 
     return Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz);
   };
   return shapes.some(shape => {
+    // A mapped river has thousands of corners, and most buildings are far from it.
+    if (toBox(boxOf(shape.kind === 'line' ? shape.points : shape.rings[0] ?? []), x, z)
+      >= within + (shape.kind === 'line' ? shape.width / 2 : 0)) return false;
     if (shape.kind === 'line') {
       return shape.points.some((p, i) => i > 0 && toSegment(shape.points[i - 1], p) < within + shape.width / 2);
     }

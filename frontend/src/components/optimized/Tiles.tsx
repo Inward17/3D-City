@@ -1,7 +1,7 @@
 import { ReactNode, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { Tile } from '../../utils/tiles';
+import type { Tile } from '../../utils/tiles';
 
 /**
  * A tile's detail, while the camera is near enough to see it.

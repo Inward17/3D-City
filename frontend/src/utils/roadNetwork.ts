@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Location, Road } from '../types/city';
 import {
-  findCrossings, bridgeSpans, riseAt, elevatePath, roundaboutRadii, slicePath, BRIDGE_CLEARANCE,
+  findCrossings, roomAsBefore, bridgeSpans, riseAt, elevatePath, roundaboutRadii, slicePath, BRIDGE_CLEARANCE,
   Crossing, RoutedRoad, CrossingStyle
 } from './roadCrossings';
 import { ROAD_SURFACE_Y } from './scale';
@@ -222,6 +222,18 @@ export function buildRoadNetwork(
     }));
 
   return { roads: withBridges, crossings, earthworks, ...linksOf(withBridges, crossings, locations) };
+}
+
+/**
+ * The same streets with other buildings along them, or null if a building that
+ * came, went or moved leaves a junction more or less room for a roundabout.
+ * Then they have to be laid out again.
+ */
+export function withBuildings(network: RoadNetwork, before: Location[], locations: Location[]): RoadNetwork | null {
+  const [old, now] = [new Set(before), new Set(locations)];
+  const changed = [...before.filter(l => !now.has(l)), ...locations.filter(l => !old.has(l))];
+  if (changed.length === 0 || !roomAsBefore(network.crossings, changed, locations)) return null;
+  return { ...network, ...linksOf(network.roads, network.crossings, locations) };
 }
 
 /** Clear of the junction's own tarmac and crossings, metres. */
