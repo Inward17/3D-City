@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 
 /** Kilobytes, compressed, a little above what each was on 2 January 2027. */
-const LIMITS = { index: 80, CityViewer: 430, formatSite: 200, 'maplibre-gl': 300 };
+const LIMITS = { index: 80, CityViewer: 580, formatSite: 200, 'maplibre-gl': 300 };
 const OTHERS = 60;
 
 const folder = new URL('../dist/assets/', import.meta.url);

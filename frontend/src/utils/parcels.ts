@@ -4,6 +4,8 @@ import { getEffectiveDimensions, turned } from './buildingDimensions';
 import { RoadNetwork, roadKeepOuts } from './roadNetwork';
 import { cityPlots, facing, Plot } from './plots';
 import { Parcel } from './zoning';
+import { Grid } from './grid';
+import { keepOutGrid } from './streets';
 
 /**
  * Working out where one plot of land ends and the next begins.
@@ -158,8 +160,16 @@ export function parcelsFor(
   for (const plot of cityPlots(network, locations)) {
     if (plot.building) parcels.set(plot.building.id, parcelOn(plot, plot.building, streets));
   }
+  // Filed by place: a ward's ten thousand buildings against its eighty thousand
+  // stretches of street, each with each, took half a minute.
+  const land = keepOutGrid(keepOuts);
+  const buildings = new Grid<Location>(60);
+  for (const l of locations) buildings.add(l, l.position[0], l.position[2]);
   for (const location of locations) {
-    if (!parcels.has(location.id)) parcels.set(location.id, parcelFor(location, locations, keepOuts));
+    if (parcels.has(location.id)) continue;
+    const [x, , z] = location.position;
+    const reach = MAX_HALF_EXTENT * 2;
+    parcels.set(location.id, parcelFor(location, buildings.around(x, z, reach), land.around(x, z, MAX_HALF_EXTENT)));
   }
 
   return parcels;

@@ -31,7 +31,7 @@ describe('tiles', () => {
   const spots: Array<[number, number]> = [[10, 10], [-10, 10], [390, 20], [1000, -1000]];
 
   it('leaves a district whole', () => {
-    expect(tilesOf(spots, at)).toEqual([{ key: 'all', centre: null, items: spots }]);
+    expect(tilesOf(spots, at)).toEqual([{ key: 'all', centre: null, side: TILE, items: spots }]);
     expect(tilesOf([], at)).toEqual([]);
   });
 

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import {
+  currentGround, setGeneratedSite, setSiteScale, standOn,
   elevationAt, slopeAt, slopeDegreesAt, gradientAt, gradeOf, gradeFactors,
   earthworksFor, groundLevelFor, raycastTerrain,
   TERRAIN_RELIEF, GRADE_SPEED_PENALTY
@@ -286,5 +287,26 @@ describe('raycastTerrain', () => {
       expect(Math.abs(hit.y - elevationAt(hit.x, hit.z)), `angle ${angle}`)
         .toBeLessThan(0.05);
     }
+  });
+});
+
+describe('standOn', () => {
+  it('gives a worker the same ground as the page', () => {
+    setSiteScale('neighbourhood');
+    setGeneratedSite({ lat: 18.52, lng: 73.86 });
+    const at: Array<[number, number]> = [[0, 0], [333, -210], [-900, 1100]];
+    const here = at.map(([x, z]) => elevationAt(x, z));
+    const sent = structuredClone(currentGround());
+
+    // As a worker starts out.
+    setSiteScale('district');
+    setGeneratedSite({ lat: 0, lng: 0 });
+    expect(at.map(([x, z]) => elevationAt(x, z))).not.toEqual(here);
+
+    standOn(sent);
+    expect(at.map(([x, z]) => elevationAt(x, z))).toEqual(here);
+
+    setSiteScale('district');
+    setGeneratedSite({ lat: 0, lng: 0 });
   });
 });

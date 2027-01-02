@@ -1,7 +1,7 @@
 import { ReactNode, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { Tile, TILE } from '../../utils/tiles';
+import { Tile } from '../../utils/tiles';
 
 /**
  * A tile's detail, while the camera is near enough to see it.
@@ -20,7 +20,7 @@ export function Within({ tile, reach, lazy = false, far, children }: {
     if (!tile.centre) return;
     const [cx, cz] = tile.centre;
     // To the nearest corner of the tile, or its near side would lose detail first.
-    const close = Math.hypot(x - cx, y, z - cz) - TILE * Math.SQRT1_2 < reach;
+    const close = Math.hypot(x - cx, y, z - cz) - tile.side * Math.SQRT1_2 < reach;
     if (close && !made) setMade(true);
     if (near.current) near.current.visible = close;
     if (beyond.current) beyond.current.visible = !close;

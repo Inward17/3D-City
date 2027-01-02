@@ -225,10 +225,13 @@ export let GROUND_EXTENT = GROUND_SAMPLE * GROUND_SEGMENTS;
 /** Side of the square of ground the plots are painted over, metres. */
 export let PAINTED_EXTENT = SITE_SCALES.district.painted;
 
+let siteScale: SiteScale = 'district';
+
 /** Make the ground as big as a project needs. Set before anything stands on it. */
 export function setSiteScale(scale: SiteScale): void {
+  if (scale === siteScale) return;
+  siteScale = scale;
   const { sample, painted } = SITE_SCALES[scale];
-  if (painted === PAINTED_EXTENT) return;
   GROUND_SAMPLE = sample;
   GROUND_EXTENT = sample * GROUND_SEGMENTS;
   PAINTED_EXTENT = painted;
@@ -257,6 +260,25 @@ let waterBody: WaterBody | null = null;
 export function setWater(body: WaterBody | null): void {
   if (waterBody === body) return;
   waterBody = body;
+  epoch += 1;
+}
+
+/** All that decides the ground, in a form a worker can be sent. */
+export interface Ground {
+  scale: SiteScale;
+  measured: Heightfield | null;
+  generatedAt: [number, number];
+  water: WaterBody | null;
+}
+
+export const currentGround = (): Ground => ({ scale: siteScale, measured, generatedAt, water: waterBody });
+
+/** A worker starts on ground of its own: this puts it on the page's. */
+export function standOn(ground: Ground): void {
+  setSiteScale(ground.scale);
+  setHeightfield(ground.measured);
+  setWater(ground.water);
+  generatedAt = ground.generatedAt;
   epoch += 1;
 }
 

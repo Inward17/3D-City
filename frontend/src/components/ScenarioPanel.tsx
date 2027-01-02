@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useMemo, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
   AlertTriangle, Check, Copy, Download, Globe, Loader2, RotateCcw, Save, Scale, Trash2, type LucideIcon
@@ -10,7 +10,9 @@ import { PlanVersion, projectDetails, StoredCity } from '../lib/planFile';
 import { savePlanFile } from '../lib/savePlanFile';
 import { importCity, OSM_CREDIT } from '../lib/osm';
 import { SITE_SCALES, SiteScale } from '../utils/siteScale';
-import { summarise, compareScenarios, isImprovement, Change } from '../utils/scenarioCompare';
+import { isImprovement, type Change } from '../utils/scenarioCompare';
+import type { Comparison } from '../utils/compareWorker';
+import { currentGround } from '../utils/terrain';
 
 /**
  * Versions of a plan, what separates one from another, and the ways a whole
@@ -76,16 +78,25 @@ export function ScenarioPanel() {
   /*
     Both plans are measured through the same models the rest of the app uses, so
     the difference reported here cannot disagree with the panels beside it.
+    After an edit the last answer stays up until the new one is in.
   */
-  const changes = useMemo<Change[]>(() => {
-    if (!baseline) return [];
+  const [compared, setCompared] = useState<{ to: PlanVersion; changes: Change[] | null } | null>(null);
+  const groundEpoch = useCityStore(s => s.groundEpoch);
+  useEffect(() => {
+    if (!baseline) return;
     const at = { hour, weather, trafficRate };
     const { city } = baseline;
-    return compareScenarios(
-      summarise(city.locations, city.roads, { ...at, crossingStyles: city.crossingStyles, gradedRoads: city.gradedRoads }),
-      summarise(locations, roads, { ...at, crossingStyles, gradedRoads })
-    ).filter(change => change.delta !== 0);
-  }, [baseline, locations, roads, hour, weather, trafficRate, crossingStyles, gradedRoads]);
+    const worker = new Worker(new URL('../utils/compareWorker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data }: MessageEvent<Change[]>) =>
+      setCompared({ to: baseline, changes: data.filter(change => change.delta !== 0) });
+    worker.onerror = () => setCompared({ to: baseline, changes: null });
+    worker.postMessage({
+      baseline: [city.locations, city.roads, { ...at, crossingStyles: city.crossingStyles, gradedRoads: city.gradedRoads }],
+      variant: [locations, roads, { ...at, crossingStyles, gradedRoads }],
+      ground: currentGround()
+    } satisfies Comparison);
+    return () => worker.terminate();
+  }, [baseline, locations, roads, hour, weather, trafficRate, crossingStyles, gradedRoads, groundEpoch]);
 
   if (!projectId || !project) return null;
 
@@ -222,11 +233,15 @@ export function ScenarioPanel() {
               )}
 
               {comparing === version.id && (
-                changes.length === 0 ? (
+                compared?.to !== version ? (
+                  <p role="status" className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">Comparing…</p>
+                ) : !compared.changes ? (
+                  <p role="alert" className="mt-1.5 text-xs text-rose-700 dark:text-rose-400">The two could not be compared.</p>
+                ) : compared.changes.length === 0 ? (
                   <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">The same on every measure.</p>
                 ) : (
                   <dl className="mt-1.5 grid gap-0.5" aria-label={`Now, against ${version.name}`}>
-                    {changes.map(change => {
+                    {compared.changes.map(change => {
                       const better = isImprovement(change);
                       return (
                         <div key={change.key} className="flex items-baseline justify-between gap-2 text-[11px]">
@@ -236,7 +251,7 @@ export function ScenarioPanel() {
                               : better ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}
                           >
                             {change.delta > 0 ? '+' : '−'}{number(Math.abs(change.delta), change.unit)}
-                            {change.unit && change.unit !== '%' ? ` ${change.unit}` : ''}
+                            {change.unit && !['%', '/h'].includes(change.unit) ? ` ${change.unit}` : ''}
                           </dd>
                         </div>
                       );

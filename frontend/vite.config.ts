@@ -4,8 +4,16 @@ import tailwindcss from 'tailwindcss';
 import autoprefixer from 'autoprefixer';
 
 // https://vitejs.dev/config/ — one file for the dev server, the build and the tests.
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [react()],
+  /*
+    three.js comes as one file, which every page that adds up two points would
+    load whole. Built from its separate files, a page takes only what it uses.
+    `three` exactly: its add-ons are found the usual way, and share these files.
+  */
+  resolve: {
+    alias: command === 'build' ? [{ find: /^three$/, replacement: 'three/src/Three.js' }] : []
+  },
   css: {
     postcss: { plugins: [tailwindcss(), autoprefixer()] },
   },
@@ -35,4 +43,4 @@ export default defineConfig({
       include: ['src/utils/**', 'src/lib/**', 'src/store/**']
     }
   }
-});
+}));

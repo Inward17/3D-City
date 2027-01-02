@@ -7,6 +7,12 @@ import { Within } from './Tiles';
 
 const UP = new THREE.Vector3(0, 1, 0);
 
+/**
+ * Side of the tiles leaves are drawn in, metres. Leaves are most of what a
+ * wooded ward costs to draw, so they are left out more finely than all else.
+ */
+const LEAF_TILE = 200;
+
 /** How far off leaves are smaller than a pixel, metres. */
 const LEAVES_SEEN = 450;
 
@@ -25,60 +31,82 @@ function lumpOf(kind: PlantKind): THREE.BufferGeometry {
   return lump;
 }
 
+const at = (p: Plant): [number, number] => [p.x, p.z];
 
-/** Every plant of one kind, in two draw calls a tile however many there are. */
+/** Every plant of one kind: lumps far off, and close by leaves and trunks. */
 export function Plants({ kind, plants }: { kind: PlantKind; plants: Plant[] }) {
-  const tiles = useMemo(() => tilesOf(plants, p => [p.x, p.z]), [plants]);
-  return <group name={`plants-${kind}`}>{tiles.map(tile => <PlantsTile key={tile.key} kind={kind} tile={tile} />)}</group>;
+  const tiles = useMemo(() => tilesOf(plants, at), [plants]);
+  return (
+    <group name={`plants-${kind}`}>
+      {tiles.map(tile => (
+        <Within key={tile.key} tile={tile} reach={LEAVES_SEEN} lazy far={<Lumps kind={kind} plants={tile.items} />}>
+          <Close kind={kind} tile={tile} />
+        </Within>
+      ))}
+    </group>
+  );
 }
 
-function PlantsTile({ kind, tile }: { kind: PlantKind; tile: Tile<Plant> }) {
-  const plants = tile.items;
-  const lumpRef = useRef<THREE.InstancedMesh>(null);
+/** A tile some of which is near enough for leaves, in smaller ones that each are or are not. */
+function Close({ kind, tile }: { kind: PlantKind; tile: Tile<Plant> }) {
+  const tiles = useMemo(() => (tile.centre ? tilesOf(tile.items, at, LEAF_TILE) : [tile]), [tile]);
+  return tiles.map(t => (
+    <Within key={t.key} tile={t} reach={LEAVES_SEEN} far={<Lumps kind={kind} plants={t.items} />}>
+      <Leaves kind={kind} plants={t.items} />
+    </Within>
+  ));
+}
+
+function placed(plants: Plant[]): THREE.Matrix4[] {
+  const position = new THREE.Vector3();
+  const turn = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  return plants.map(p => {
+    turn.setFromAxisAngle(UP, p.turn);
+    // Height varies a little apart from spread, so no two are the same shape.
+    scale.set(p.scale, p.scale * (0.92 + ((p.tint * 7) % 1) * 0.2), p.scale);
+    return new THREE.Matrix4().compose(position.set(p.x, p.y, p.z), turn, scale);
+  });
+}
+
+function stand(mesh: THREE.InstancedMesh | null, matrices: THREE.Matrix4[]) {
+  if (!mesh) return;
+  matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.computeBoundingSphere();
+}
+
+function Lumps({ kind, plants }: { kind: PlantKind; plants: Plant[] }) {
+  const mesh = useRef<THREE.InstancedMesh>(null);
+  useLayoutEffect(() => stand(mesh.current, placed(plants)), [plants]);
+  return (
+    <instancedMesh key={plants.length} ref={mesh} args={[lumpOf(kind), undefined, plants.length]}>
+      <meshStandardMaterial color="#56663a" roughness={1} />
+    </instancedMesh>
+  );
+}
+
+function Leaves({ kind, plants }: { kind: PlantKind; plants: Plant[] }) {
   const canopyRef = useRef<THREE.InstancedMesh>(null);
   const trunkRef = useRef<THREE.InstancedMesh>(null);
   const { canopy, trunk } = plantLibrary()[kind];
   const count = plants.length;
 
-  const matrices = useMemo(() => {
-    const matrix = new THREE.Matrix4();
-    const position = new THREE.Vector3();
-    const turn = new THREE.Quaternion();
-    const scale = new THREE.Vector3();
-    return plants.map(p => {
-      turn.setFromAxisAngle(UP, p.turn);
-      // Height varies a little apart from spread, so no two are the same shape.
-      scale.set(p.scale, p.scale * (0.92 + ((p.tint * 7) % 1) * 0.2), p.scale);
-      return matrix.compose(position.set(p.x, p.y, p.z), turn, scale).clone();
-    });
-  }, [plants]);
-
   useLayoutEffect(() => {
-    const colour = new THREE.Color();
-    for (const mesh of [canopyRef.current, trunkRef.current, lumpRef.current]) {
-      if (!mesh) continue;
-      matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.computeBoundingSphere();
-    }
+    const matrices = placed(plants);
+    stand(trunkRef.current, matrices);
     const leaves = canopyRef.current;
     if (!leaves) return;
+    stand(leaves, matrices);
+    const colour = new THREE.Color();
     plants.forEach((p, i) => {
       leaves.setColorAt(i, colour.setHSL(0.17 + p.tint * 0.08, 0.20, 0.52 + p.tint * 0.18));
     });
     if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
-  }, [matrices, plants]);
+  }, [plants]);
 
-  if (count === 0) return null;
   return (
-    <Within
-      tile={tile} reach={LEAVES_SEEN}
-      far={(
-        <instancedMesh key={`lumps-${count}`} ref={lumpRef} args={[lumpOf(kind), undefined, count]}>
-          <meshStandardMaterial color="#56663a" roughness={1} />
-        </instancedMesh>
-      )}
-    >
+    <>
       <instancedMesh
         key={`leaves-${count}`} ref={canopyRef} args={[canopy, leafMaterial(), count]}
         castShadow receiveShadow
@@ -88,6 +116,6 @@ function PlantsTile({ kind, tile }: { kind: PlantKind; tile: Tile<Plant> }) {
           <meshStandardMaterial color="#6b5642" roughness={0.9} {...surface('bark')} />
         </instancedMesh>
       )}
-    </Within>
+    </>
   );
 }
